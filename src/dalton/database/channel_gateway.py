@@ -189,7 +189,6 @@ async def _lock_or_create_session_row(
     return row, inserted_new, db_now
 
 
-BOT_COMMAND_PLATFORMS: tuple[str, ...] = ("feishu", "discord")
 
 
 def _format_bot_fallback_notice() -> str:
@@ -305,7 +304,7 @@ async def _resolve_active_bot_override_in_tx(
     bots_enabled: bool | None = None,
 ) -> dict[str, Any] | None:
     """Resolve an active personal Home Bot override if the caller is in a verified DM."""
-    if not override_bot_id or platform not in BOT_COMMAND_PLATFORMS or not is_verified_dm:
+    if not override_bot_id or not is_verified_dm:
         return None
     enabled = await bots_service.enabled(dalton_user_id) if bots_enabled is None else bots_enabled
     if not enabled:
@@ -446,6 +445,47 @@ async def _resolve_current_workspace_override_in_tx(
     return override_ws_id, ws_name, False
 
 
+async def _replayed_bot_fields_in_tx(
+    cur: Any,
+    row: Mapping[str, Any],
+    *,
+    dalton_user_id: str,
+    home_workspace_id: str,
+) -> dict[str, str | None]:
+    """The Bot a stored message was routed to: as it is now, or as the message
+    recorded it once the Bot is gone. Empty for a message no Bot took."""
+    payload = row.get("raw_payload")
+    if (
+        not row.get("thread_id")
+        or row.get("external_thread_id")
+        or not isinstance(payload, dict)
+        or not payload.get("bot_id")
+    ):
+        return {}
+    bot_id = str(payload["bot_id"]).strip()
+    live = (
+        await _query_personal_home_bots(
+            cur,
+            dalton_user_id=dalton_user_id,
+            home_workspace_id=home_workspace_id,
+            bot_id=bot_id,
+        )
+        if bot_id and await bots_service.enabled(dalton_user_id)
+        else []
+    )
+    if live:
+        return {
+            "bot_id": live[0]["bot_id"],
+            "bot_handle": live[0]["handle"],
+            "bot_name": live[0]["name"],
+            "bot_reply_style": live[0]["reply_style"],
+        }
+    return {"bot_id": bot_id or None} | {
+        key: str(payload.get(key) or "").strip() or None
+        for key in ("bot_handle", "bot_name", "bot_reply_style")
+    }
+
+
 async def _handover_bot_thread_watch_in_tx(
     cur: Any,
     *,
@@ -455,25 +495,33 @@ async def _handover_bot_thread_watch_in_tx(
     target_address: str,
     scope_key: str,
     generation: int,
+    weixin_account_id: str | None = None,
+    weixin_recipient_id: str | None = None,
+    weixin_bot_generation: int | None = None,
 ) -> None:
     """Atomically transfer a personal Home Bot thread watch to the speaking DM session.
 
     Preserves existing ``last_seen_turn_index`` and ``pending_interrupt`` without
-    comparing independent DM generations.
+    comparing independent DM generations. The WeChat account belongs to the DM it
+    names, so a move to another platform clears it.
     """
     await cur.execute(
         """
         INSERT INTO dalton_channel_thread_watches (
             thread_id, dalton_user_id, platform, target_address,
             scope_key, generation, last_seen_turn_index, watch_active,
+            weixin_account_id, weixin_recipient_id, weixin_bot_generation,
             created_at, updated_at
         )
-        VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE, NOW(), NOW())
+        VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE, %s::uuid, %s, %s, NOW(), NOW())
         ON CONFLICT (thread_id) DO UPDATE SET
             platform = EXCLUDED.platform,
             target_address = EXCLUDED.target_address,
             scope_key = EXCLUDED.scope_key,
             generation = EXCLUDED.generation,
+            weixin_account_id = EXCLUDED.weixin_account_id,
+            weixin_recipient_id = EXCLUDED.weixin_recipient_id,
+            weixin_bot_generation = EXCLUDED.weixin_bot_generation,
             watch_active = TRUE,
             updated_at = NOW()
         WHERE dalton_channel_thread_watches.dalton_user_id = EXCLUDED.dalton_user_id
@@ -485,6 +533,9 @@ async def _handover_bot_thread_watch_in_tx(
             target_address,
             scope_key,
             generation,
+            weixin_account_id,
+            weixin_recipient_id,
+            weixin_bot_generation,
         ),
     )
 
@@ -3205,6 +3256,12 @@ async def _register_and_resolve_weixin_inbound(
                             user_tier=ex_tier,
                             generation=existing.get("session_generation"),
                             pending_interrupt=existing.get("pending_interrupt_snapshot"),
+                            **await _replayed_bot_fields_in_tx(
+                                cur,
+                                existing,
+                                dalton_user_id=ex_uid_str,
+                                home_workspace_id=get_home_workspace_id(ex_uid_str),
+                            ),
                         )
                         return out_rep
 
@@ -3583,23 +3640,42 @@ async def _register_and_resolve_weixin_inbound(
                         selection_init_at = gen_row.get("selection_initialized_at")
                         last_activity_at = gen_row.get("last_conversation_activity_at")
 
-                        if selection_init_at is None:
-                            if not inserted_new and override_ws_id is not None:
-                                generation += 1
-                                pending_interrupt = None
-                            override_ws_id = None
-                        elif _is_session_expired(last_activity_at, db_now):
-                            if override_ws_id is not None:
-                                override_ws_id = None
-                                generation += 1
-                                pending_interrupt = None
-
-                        if (
-                            isinstance(pending_interrupt, dict)
-                            and pending_interrupt.get("generation") is not None
-                            and int(pending_interrupt["generation"]) != generation
-                        ):
-                            pending_interrupt = None
+                        home_ws_id = get_home_workspace_id(acc_uid)
+                        (
+                            override_ws_id,
+                            override_bot_id,
+                            resolved_bot,
+                            pending_interrupt,
+                            need_advance,
+                            bot_fallback_notice,
+                        ) = await _normalize_session_state_in_tx(
+                            cur,
+                            platform="weixin",
+                            scope_key=cleaned_scope,
+                            dalton_user_id=acc_uid,
+                            home_workspace_id=home_ws_id,
+                            chat_type="dm",
+                            generation=generation,
+                            override_ws_id=override_ws_id,
+                            override_bot_id=(
+                                str(gen_row["override_bot_id"])
+                                if gen_row.get("override_bot_id")
+                                else None
+                            ),
+                            pending_interrupt=pending_interrupt,
+                            is_uninitialized=selection_init_at is None,
+                            inserted_new=inserted_new,
+                            is_expired=_is_session_expired(last_activity_at, db_now),
+                            is_verified_dm=_is_verified_dm_context(
+                                platform="weixin",
+                                chat_type="dm",
+                                chat_address=cleaned_address,
+                                scope_key=cleaned_scope,
+                                bound_platform_user_id=cleaned_puid,
+                                raw_payload=payload_dict,
+                            ),
+                            check_orphaned_interrupt=True,
+                        )
 
                         # Normal Weixin DM chat flow: resolve workspace & write permission
                         target_ws_id: str | None = None
@@ -3634,7 +3710,6 @@ async def _register_and_resolve_weixin_inbound(
                             workspace_status = ws_row.get("status")
                             workspace_owner_id = str(ws_row["user_id"])
                         if target_ws_id is None:
-                            home_ws_id = get_home_workspace_id(acc_uid)
                             target_ws_id = home_ws_id
                             home_row = await _fetch_workspace_row(cur, home_ws_id)
                             workspace_status = home_row.get("status") if home_row else None
@@ -3642,33 +3717,37 @@ async def _register_and_resolve_weixin_inbound(
                                 str(home_row["user_id"]) if home_row else acc_uid
                             )
 
-                        await cur.execute(
-                            """
-                            UPDATE dalton_channel_session_generations
-                            SET generation = %s,
-                                override_workspace_id = %s,
-                                pending_interrupt = %s,
-                                selection_initialized_at = COALESCE(selection_initialized_at, %s),
-                                last_conversation_activity_at = %s,
-                                updated_at = %s
-                            WHERE platform = 'weixin' AND scope_key = %s AND dalton_user_id = %s
-                            """,
-                            (
-                                generation,
-                                override_ws_id,
-                                Jsonb(pending_interrupt)
-                                if pending_interrupt is not None
-                                else None,
-                                db_now,
-                                db_now,
-                                db_now,
-                                cleaned_scope,
-                                acc_uid,
-                            ),
+                        generation, pending_interrupt = await _write_session_target_in_tx(
+                            cur,
+                            platform="weixin",
+                            scope_key=cleaned_scope,
+                            dalton_user_id=acc_uid,
+                            generation=generation,
+                            override_workspace_id=override_ws_id,
+                            override_bot_id=override_bot_id,
+                            pending_interrupt=pending_interrupt,
+                            db_now=db_now,
+                            advance_generation=need_advance,
                         )
 
-                        ext_tid = format_external_thread_id(
-                            "weixin", cleaned_scope, acc_uid, generation, "dm"
+                        # A Bot keeps one conversation of its own; anything else
+                        # gets this session's thread.
+                        bot_fields: dict[str, Any] = {}
+                        if resolved_bot is not None:
+                            bot_fields = {
+                                "bot_id": resolved_bot["bot_id"],
+                                "bot_handle": resolved_bot["handle"],
+                                "bot_name": resolved_bot["name"],
+                                "bot_reply_style": resolved_bot["reply_style"],
+                            }
+                            payload_dict.update(bot_fields)
+                        bot_tid = resolved_bot["thread_id"] if resolved_bot else None
+                        ext_tid = (
+                            None
+                            if resolved_bot is not None
+                            else format_external_thread_id(
+                                "weixin", cleaned_scope, acc_uid, generation, "dm"
+                            )
                         )
                         payload_dict["generation"] = generation
                         if has_media:
@@ -3677,6 +3756,7 @@ async def _register_and_resolve_weixin_inbound(
                                 f"""
                                 UPDATE dalton_channel_inbound_events
                                 SET workspace_id = %s,
+                                    thread_id = %s::uuid,
                                     external_thread_id = %s,
                                     session_generation = %s,
                                     pending_interrupt_snapshot = %s,
@@ -3688,6 +3768,7 @@ async def _register_and_resolve_weixin_inbound(
                                 """,
                                 (
                                     target_ws_id,
+                                    bot_tid,
                                     ext_tid,
                                     generation,
                                     Jsonb(pending_interrupt)
@@ -3704,6 +3785,7 @@ async def _register_and_resolve_weixin_inbound(
                                 """
                                 UPDATE dalton_channel_inbound_events
                                 SET workspace_id = %s,
+                                    thread_id = %s::uuid,
                                     external_thread_id = %s,
                                     session_generation = %s,
                                     pending_interrupt_snapshot = %s,
@@ -3714,6 +3796,7 @@ async def _register_and_resolve_weixin_inbound(
                                 """,
                                 (
                                     target_ws_id,
+                                    bot_tid,
                                     ext_tid,
                                     generation,
                                     Jsonb(pending_interrupt)
@@ -3724,6 +3807,19 @@ async def _register_and_resolve_weixin_inbound(
                                 ),
                             )
                         inbound_row = dict(await cur.fetchone())
+                        if resolved_bot is not None:
+                            await _handover_bot_thread_watch_in_tx(
+                                cur,
+                                thread_id=resolved_bot["thread_id"],
+                                dalton_user_id=acc_uid,
+                                platform="weixin",
+                                target_address=cleaned_address,
+                                scope_key=cleaned_scope,
+                                generation=generation,
+                                weixin_account_id=acc_id,
+                                weixin_recipient_id=cleaned_puid,
+                                weixin_bot_generation=acc_bot_gen,
+                            )
                         out_ok = _serialize_inbound_row(
                             inbound_row,
                             existing_status=None,
@@ -3735,6 +3831,8 @@ async def _register_and_resolve_weixin_inbound(
                             workspace_owner_id=workspace_owner_id,
                             generation=generation,
                             pending_interrupt=pending_interrupt,
+                            bot_fallback_notice=bot_fallback_notice,
+                            **bot_fields,
                         )
                         out_ok["weixin_account_id"] = acc_id
                         out_ok["weixin_bot_generation"] = acc_bot_gen
@@ -4114,47 +4212,12 @@ async def _register_and_resolve_inbound_once(
                         if gen_val is None or cur_gen == gen_val:
                             pending_int = gen_row.get("pending_interrupt")
 
-                    ex_bot_id: str | None = None
-                    ex_bot_handle: str | None = None
-                    ex_bot_name: str | None = None
-                    ex_bot_reply_style: str | None = None
-                    if (
-                        existing.get("thread_id")
-                        and not existing.get("external_thread_id")
-                        and isinstance(existing_payload, dict)
-                        and existing_payload.get("bot_id")
-                    ):
-                        raw_ex_bid = str(existing_payload["bot_id"]).strip()
-                        live_ex_bots = (
-                            await _query_personal_home_bots(
-                                cur,
-                                dalton_user_id=str(ex_uid),
-                                home_workspace_id=home_ws_id,
-                                bot_id=raw_ex_bid,
-                            )
-                            if raw_ex_bid and await bots_service.enabled(str(ex_uid))
-                            else []
-                        )
-                        live_ex_bot = live_ex_bots[0] if live_ex_bots else None
-                        if live_ex_bot is not None:
-                            ex_bot_id = live_ex_bot["bot_id"]
-                            ex_bot_handle = live_ex_bot["handle"]
-                            ex_bot_name = live_ex_bot["name"]
-                            ex_bot_reply_style = live_ex_bot["reply_style"]
-                        else:
-                            ex_bot_id = raw_ex_bid or None
-                            ex_bot_handle = (
-                                str(existing_payload.get("bot_handle") or "").strip()
-                                or None
-                            )
-                            ex_bot_name = (
-                                str(existing_payload.get("bot_name") or "").strip()
-                                or None
-                            )
-                            ex_bot_reply_style = (
-                                str(existing_payload.get("bot_reply_style") or "").strip()
-                                or None
-                            )
+                    ex_bot = await _replayed_bot_fields_in_tx(
+                        cur,
+                        existing,
+                        dalton_user_id=str(ex_uid or ""),
+                        home_workspace_id=home_ws_id,
+                    )
 
                     return _serialize_inbound_row(
                         existing,
@@ -4167,10 +4230,7 @@ async def _register_and_resolve_inbound_once(
                         workspace_owner_id=ws_owner_id,
                         generation=gen_val,
                         pending_interrupt=pending_int,
-                        bot_id=ex_bot_id,
-                        bot_handle=ex_bot_handle,
-                        bot_name=ex_bot_name,
-                        bot_reply_style=ex_bot_reply_style,
+                        **ex_bot,
                     )
 
                 inbound_row = dict(inserted)
@@ -6386,24 +6446,11 @@ async def _execute_session_command_once(
                     and bool(is_internal_query)
                     and not cleaned_msg_id
                 )
-                if (
-                    cleaned_cmd in ("bot_list", "bot_switch")
-                    and cleaned_platform not in BOT_COMMAND_PLATFORMS
-                ):
-                    bot_plat_deny = {
-                        "ok": False,
-                        "linked": False,
-                        "allowed": False,
-                        "deny_reason": "bot_platform_unsupported",
-                    }
-                    if existing_inbound is not None:
-                        return bot_plat_deny
-                    return await _deny_and_ignore_command(bot_plat_deny, uid_val=None)
                 # R5 (Decision #1): Reject Weixin group commands BEFORE any account lookup
-                # or first-message verification.
+                # or first-message verification. A direct message carries the sender's
+                # id as ``chat_id``, so that field says nothing about a group.
                 if cleaned_platform == "weixin" and (
                     cleaned_chat_type == "group"
-                    or bool(str(chat_id or "").strip())
                     or bool(str(payload_dict.get("group_id") or "").strip())
                     or cleaned_address.startswith("weixin:group:")
                     or cleaned_scope.startswith("chat:")
@@ -15340,8 +15387,8 @@ async def _update_inbound_progress_once(
                     clean_u = str(uid or "").strip()
                     if (
                         not clean_u
-                        or clean_ex_p not in BOT_COMMAND_PLATFORMS
-                        or clean_req_p not in BOT_COMMAND_PLATFORMS
+                        or clean_ex_p not in SUPPORTED_PLATFORMS
+                        or clean_req_p not in SUPPORTED_PLATFORMS
                     ):
                         return False
                     clean_ex_scope = str(existing_scope or "").strip()

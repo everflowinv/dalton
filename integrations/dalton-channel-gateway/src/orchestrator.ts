@@ -1,4 +1,4 @@
-import { basename } from "node:path";
+import { basename, extname } from "node:path";
 import type { AgentRoutesHandler } from "./agent-routes.js";
 import {
   buildChannelFallbackNoticeDeliveryKey,
@@ -1703,22 +1703,6 @@ export class ChannelGatewayOrchestrator {
       parsedCmd.kind === "session" &&
       (parsedCmd.cmd === "bot_list" || parsedCmd.cmd === "bot_switch")
     ) {
-      if (event.platform !== "feishu" && event.platform !== "discord") {
-        const unsupportedText = this.formatDenyNotice(
-          event.platform,
-          "bot_platform_unsupported",
-        );
-        if (event.platform === "weixin") {
-          await this.sendWeixinCommandHintViaPreflight(
-            event,
-            `notice:weixin:${event.messageId}:bot_unsupported`,
-            unsupportedText,
-          );
-          return true;
-        }
-        await this.sendDirectAdapterNotice(event, unsupportedText);
-        return true;
-      }
       if (event.chatType !== "dm") {
         await this.sendDirectAdapterNotice(
           event,
@@ -14539,8 +14523,6 @@ export class ChannelGatewayOrchestrator {
         return "The workspace bound to this conversation was not found. Use `/workspace` to switch to another workspace or Home.";
       case "bot_dm_only":
         return "`/bot` is only available in direct messages. Please message the bot in a 1:1 DM to list or switch bots.";
-      case "bot_platform_unsupported":
-        return "`/bot` is only supported in Feishu and Discord direct messages.";
       case "bots_disabled":
         return "Bots are not enabled for your account yet. Once enabled, you can create one in the web sidebar (Bots → +).";
       case "bot_handle_required":
@@ -14555,8 +14537,21 @@ export class ChannelGatewayOrchestrator {
   }
 
   private sanitizeFilename(filename: string): string {
-    const base = basename(filename).replace(/[^a-zA-Z0-9._-]/g, "_");
-    return base.length > 0 ? base : "attachment";
+    // Letters of any language stay, so a Chinese name is still readable.
+    const base = basename(filename)
+      .normalize("NFC")
+      .replace(/[^\p{L}\p{M}\p{N}._-]/gu, "_")
+      // A leading dot would make it a hidden file, which a shared workspace refuses.
+      .replace(/^\.+/, "");
+    if (!base) return "attachment";
+    // File systems allow 255 bytes; a same-name prefix may still be added.
+    if (Buffer.byteLength(base) <= 200) return base;
+    const ext = extname(base).slice(0, 20);
+    let stem = base.slice(0, base.length - extname(base).length);
+    while (Buffer.byteLength(stem + ext) > 200) {
+      stem = Array.from(stem).slice(0, -1).join("");
+    }
+    return stem + ext;
   }
 
   private parseConflictDetail(

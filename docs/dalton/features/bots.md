@@ -1,6 +1,6 @@
 # Bot（智能体机器人）与对话短名架构说明
 
-> **文档性质**：面向开发者的架构与实现参考文档，覆盖上游引入的 Bot（智能体机器人）与对话短名（Thread Handles）内核、Dalton 侧增强（预设插件、研究总监经确认卡建 Bot、背景调用计费、授权短链、交付文本与分享脱敏），以及飞书 / Discord 渠道网关的私聊 Bot 切换与线程监听交接。
+> **文档性质**：面向开发者的架构与实现参考文档，覆盖上游引入的 Bot（智能体机器人）与对话短名（Thread Handles）内核、Dalton 侧增强（预设插件、研究总监经确认卡建 Bot、背景调用计费、授权短链、交付文本与分享脱敏），以及飞书 / Discord / 微信渠道网关的私聊 Bot 切换与线程监听交接。
 > **关联文档**：`docs/dalton/features/standalone-core.md`、`docs/dalton/features/channel-phase2.md`、`integrations/dalton-channel-gateway/README.md`、`integrations/dalton-channel-gateway/PROTOCOL.md`
 
 ---
@@ -24,7 +24,7 @@
    - **同事工作区的短名解析**：`src/dalton/database/thread_handles.py`（同事共享工作区可见性过滤）与 `src/dalton/thread_handles.py`（授权短名查询 `authorized_thread_handle` 及工具入参解析 `resolve_thread_ref`）。
    - **Bot 交付文本、分享脱敏与删对话防误删**：`src/dalton/channels/deliverable_text.py` 处理 Bot 回合正文提取与 `posted_nothing`；`src/dalton/share_redaction.py` 脱敏分享页中出站 `send_message` 气泡目标标识；`src/dalton/tools/thread_settings.py` 的 `refuse_bot_conversation_delete` 在研究总监删除对话确认前拦截 Bot 自身持续对话。
 3. **渠道私聊 Bot 切换与监听交接（`src/dalton/migrations/versions/d085_channel_session_bot.py`、`src/dalton/database/channel_gateway.py`、`src/dalton/app/channels_router.py`、`integrations/dalton-channel-gateway/`）**：
-   - 为一对一私聊会话增加 `override_bot_id`（与 `override_workspace_id` 互斥），支持飞书与 Discord 私聊通过 `/bot` 查看与切换个人 `reach='all'` Home Bot，Discord 右键菜单私聊投递沿用当前 Bot，并在跨渠道私聊发言时交接 `dalton_channel_thread_watches`。
+   - 为一对一私聊会话增加 `override_bot_id`（与 `override_workspace_id` 互斥），支持飞书、Discord 与微信私聊通过 `/bot` 查看与切换个人 `reach='all'` Home Bot，Discord 右键菜单私聊投递沿用当前 Bot，并在跨渠道私聊发言时交接 `dalton_channel_thread_watches`。
 
 ---
 
@@ -98,8 +98,8 @@
 
 | 内部接口 | 关键行为与 Bot 扩展 |
 | :--- | :--- |
-| **I-1** `POST /api/v1/dalton/channels/internal/inbound/register-and-resolve` | 锁定 `dalton_channel_session_generations` 行后调用单入口 `_normalize_session_state_in_tx`：校验 `is_verified_dm` 与平台白名单 `BOT_COMMAND_PLATFORMS`（`feishu` / `discord`），解析 `override_bot_id`（仅匹配本人 `reach='all'` 且主对话未归档的 Home Bot，见 `_query_personal_home_bots`）。命中有效 Bot 时直接路由到 Bot 主对话 `thread_id`（`external_thread_id = NULL`），在同事务内调用 `_handover_bot_thread_watch_in_tx` 交接监听，并在响应附带 `bot_id`、`bot_handle`、`bot_name`、`bot_reply_style`。`bot_fallback_notice` 仅在两种情形产生：① `override_bot_id` 仍有值但 Bot 解析失败（如 `bots` 功能被关闭）；② `check_orphaned_interrupt=True` 且会话上留有指向该 Bot 线程的 `pending_interrupt`。若 Bot 已被正常删除且无遗留待确认中断，外键已将 `override_bot_id` 置空，下一条私聊直接按 Home 普通渠道会话应答，不附提示也不推进 `generation`。 |
-| **I-3** `POST /api/v1/dalton/channels/internal/session/command` | 支持 `bot_list` 与 `bot_switch`（要求必填 `message_id`，仅限飞书 / Discord 经校验私聊；群聊返回 `bot_dm_only`，微信等不支持平台返回 `bot_platform_unsupported`）。`bot_list` 返回 `bots_enabled`、`bots`、`current_target_type`、`current_bot`、`override_bot_id`；`bot_switch` 按 `clean_bot_handle` 查本人 Home Bot 后经单入口 `_write_session_target_in_tx` 写入 `override_bot_id` 并清空 `override_workspace_id`。会话状态规范化中，6 小时闲置过期仅清理 `override_workspace_id`，`override_bot_id` 长期保留；处于 Bot 持续对话时 `/new` 返回 `bot_continuous_conversation`；`/main` 与 `/workspace` 清空 `override_bot_id` 并推进会话 `generation` 切回普通渠道会话（按平台、私聊作用域与代次定位）；`/stop` 经 `_select_stoppable_channel_run_in_tx` 仅取消当前渠道会话发起的运行。 |
+| **I-1** `POST /api/v1/dalton/channels/internal/inbound/register-and-resolve` | 锁定 `dalton_channel_session_generations` 行后调用单入口 `_normalize_session_state_in_tx`：校验 `is_verified_dm`（三个平台的私聊同样处理），解析 `override_bot_id`（仅匹配本人 `reach='all'` 且主对话未归档的 Home Bot，见 `_query_personal_home_bots`）。命中有效 Bot 时直接路由到 Bot 主对话 `thread_id`（`external_thread_id = NULL`），在同事务内调用 `_handover_bot_thread_watch_in_tx` 交接监听，并在响应附带 `bot_id`、`bot_handle`、`bot_name`、`bot_reply_style`。`bot_fallback_notice` 仅在两种情形产生：① `override_bot_id` 仍有值但 Bot 解析失败（如 `bots` 功能被关闭）；② `check_orphaned_interrupt=True` 且会话上留有指向该 Bot 线程的 `pending_interrupt`。若 Bot 已被正常删除且无遗留待确认中断，外键已将 `override_bot_id` 置空，下一条私聊直接按 Home 普通渠道会话应答，不附提示也不推进 `generation`。 |
+| **I-3** `POST /api/v1/dalton/channels/internal/session/command` | 支持 `bot_list` 与 `bot_switch`（要求必填 `message_id`，用于飞书 / Discord / 微信经校验私聊；群聊返回 `bot_dm_only`）。`bot_list` 返回 `bots_enabled`、`bots`、`current_target_type`、`current_bot`、`override_bot_id`；`bot_switch` 按 `clean_bot_handle` 查本人 Home Bot 后经单入口 `_write_session_target_in_tx` 写入 `override_bot_id` 并清空 `override_workspace_id`。会话状态规范化中，6 小时闲置过期仅清理 `override_workspace_id`，`override_bot_id` 长期保留；处于 Bot 持续对话时 `/new` 返回 `bot_continuous_conversation`；`/main` 与 `/workspace` 清空 `override_bot_id` 并推进会话 `generation` 切回普通渠道会话（按平台、私聊作用域与代次定位）；`/stop` 经 `_select_stoppable_channel_run_in_tx` 仅取消当前渠道会话发起的运行。 |
 | **右键核销** `POST /api/v1/dalton/channels/internal/context-menu/consume` | 核销 Discord 右键弹窗草稿时，若投递模式为 `dm`（默认），对目标私聊会话执行同一 `_normalize_session_state_in_tx`；若该私聊已切换至某个人 Home Bot，则把本次右键研判直接绑定到该 Bot 的 `thread_id` 并返回 `bot_id` / `bot_handle` / `bot_name` / `bot_reply_style`。若投递模式为 `public_thread`（仅限已授权的 `GuildText` 普通文字频道及其 `PublicThread` 公开子区且点击者非外部成员），目标类型为 `group`（`is_verified_dm = False`），不命中个人 Bot，按常规公开子区创建对话。 |
 | **内部状态与短链** `get_channel_internal_state` | 在 `src/dalton/database/channel_gateway.py` 中仅对私聊候选对话调用 `authorized_thread_handle(user_id, thread_id)`（`src/dalton/thread_handles.py`），经 `src/server/services/thread_handles.py` 的 `resolve` 核验可读权限后才返回 `thread_handle`；无短名、未授权或查询失败时回退使用 UUID。 |
 
@@ -119,7 +119,7 @@
    - `validateNativeCommandOptions` 按 `DALTON_NATIVE_COMMAND_MAP` 校验 `/bot` 的可选 `bot` 参数（拒绝 autocomplete）。
    - `mapDiscordNativeCommandToSlashCommand` 将 Discord 原生 `/bot` 映射为统一的 `bot_list` / `bot_switch` 命令结构。
 4. **网关编排执行（`src/orchestrator.ts`）**：
-   - 入站前置检查：非飞书/Discord 平台直接返回 `bot_platform_unsupported`（个人微信走 `sendWeixinCommandHintViaPreflight`），群聊直接返回 `bot_dm_only`（原生交互返回私密回复）。
+   - 入站前置检查：群聊直接返回 `bot_dm_only`（原生交互返回私密回复）。
    - 调用 `I-3` 后由 `formatSessionCommandReply` 渲染当前对接对象、可用 Bot 列表（标记 `[current]`）、切换结果或拒绝原因（`bots_disabled`、`bot_not_found`、`bot_continuous_conversation` 等）。
    - 执行 `/workspace` 时同步展示当前若处于 Bot 会话的名称与 `@handle`，切换后清空 `override_bot_id`。
 
@@ -185,5 +185,5 @@
 | **`bots` 功能开关** | `src/config/features.py` + `config.<env>.yaml` | `config.dalton.yaml` 覆写为 `enabled: true, gate: none`，全员默认启用 | `config.core.yaml` 不覆写 `bots`，跟随上游默认 `enabled: true, gate: opt_out`（默认开启，网页设置不提供个人关闭入口）；管理员如需关闭或统一锁定，可在 `config.core.yaml` 的 `features.bots` 下设置 `enabled: false`（或 `enabled: true, gate: none`） |
 | **`thread_handles` 功能开关** | `src/config/features.py` | 默认 `enabled: true, gate: none`（开启） | 默认 `enabled: true, gate: none`（开启；仅控制新短名签发，已有短名始终可解析） |
 | **Bot 预设插件 `dalton-presets`** | `plugins/dalton_presets/plugin.json`、`src/dalton/capabilities.py`（`"dalton-presets": CORE_CAPABILITY`） | `bots` 开启时通过 `GET /api/v1/dalton/capabilities` 下发 `bot_presets`（含 `research-director`） | 插件本身归为 `CORE_CAPABILITY`（不绑定专有能力）；随 `bots` 默认开启自动下发已声明预设，部署级关闭 `bots` 后 `get_capabilities_payload` 返回空列表 `[]` |
-| **渠道 `/bot` 与右键菜单** | `CapabilityId.CHANNEL_GATEWAY` + `CapabilityId.CHANNEL_FEISHU` / `CapabilityId.CHANNEL_DISCORD`（`src/dalton/capabilities.py`） | 默认开启，飞书与 Discord 私聊支持 `/bot` 及 Discord 右键菜单对接当前 Bot | 渠道能力默认全部关闭，所有 `/api/v1/dalton/channels/*` 端点返回 `404`；当核心安装显式开启渠道能力、接入渠道网关且 `bots` 处于开启状态时，飞书与 Discord 私聊均支持 `/bot`（Discord 同步支持右键菜单） |
+| **渠道 `/bot` 与右键菜单** | `CapabilityId.CHANNEL_GATEWAY` + `CapabilityId.CHANNEL_FEISHU` / `CapabilityId.CHANNEL_DISCORD` / `CapabilityId.CHANNEL_WEIXIN`（`src/dalton/capabilities.py`） | 默认开启，飞书、Discord 与微信私聊支持 `/bot` 及 Discord 右键菜单对接当前 Bot | 渠道能力默认全部关闭，所有 `/api/v1/dalton/channels/*` 端点返回 `404`；当核心安装显式开启渠道能力、接入渠道网关且 `bots` 处于开启状态时，飞书、Discord 与微信私聊均支持 `/bot`（Discord 同步支持右键菜单） |
 | **同事共享短名解析** | `CapabilityId.COLLEAGUE_SHARING`（经 `src/dalton/sharing.py`） | 默认开启，同事共享工作区对话可通过短名解析 | 默认关闭，`visible_sql_parts` 返回空附加条件并保持上游原样 `LIMIT 2` |

@@ -127,7 +127,7 @@ flowchart LR
 3. **支持的消息类型与指令全集**：
    - **入站已支持**（`integrations/dalton-channel-gateway/src/channels/weixin/inbound.ts:185-212,332-449`）：文字、引用消息、开启微信语音转文字的语音、图片（`IMAGE`）、文档文件（`FILE`）及视频（`VIDEO`，下载解密为工作区 `.mp4` 文件），附件按单条消息随回合处理（与飞书一致）。
    - **出站已支持**（`integrations/dalton-channel-gateway/src/channels/weixin/send.ts:227-240,299-386`）：经 `filterWeixinMarkdown` 清洗的分段纯文本（`TEXT`）、经魔数校验的图片气泡（`IMAGE`）及通用文件气泡（`FILE`，承载 PDF〔Portable Document Format，便携式文档格式〕、Office、CSV〔Comma-Separated Values，逗号分隔值表格〕等各类非图片附件）。
-   - **斜杠指令全集**：`/workspace`、`/<工作区名称>`、`/main`、`/new`、`/stop`、`/unbind`。
+   - **斜杠指令全集**：`/workspace`、`/<工作区名称>`、`/main`、`/bot`、`/new`、`/stop`、`/unbind`。
 
 ---
 
