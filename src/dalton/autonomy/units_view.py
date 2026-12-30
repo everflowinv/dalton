@@ -290,6 +290,7 @@ def _compute_unit_action_flags(
     supabase_auth_enabled: bool | None = None,
     actor_has_ws_write: bool | None = None,
     workspace_owner_tier: str | None = None,
+    workspace_computer_kind: str | None = None,
 ) -> dict[str, bool]:
     supabase_auth = (
         _is_multiuser_auth_enabled()
@@ -328,6 +329,7 @@ def _compute_unit_action_flags(
         is_pm=is_pm,
         supabase_auth_enabled=supabase_auth,
         workspace_owner_tier=workspace_owner_tier,
+        workspace_computer_kind=workspace_computer_kind,
     )
 
 
@@ -413,9 +415,10 @@ async def build_units_view(
                        COALESCE(u.lead_analyst_user_id, u.owner_user_id) AS lead_analyst_user_id,
                        u.slug, u.display_name, u.workspace_id::text AS workspace_id,
                        u.ticker, w.user_id AS workspace_owner_id, w.status AS workspace_status,
-                       w.config AS workspace_config
+                       w.config AS workspace_config, c.kind AS workspace_computer_kind
                 FROM dalton_coverage_units u
                 LEFT JOIN workspaces w ON w.workspace_id = u.workspace_id
+                LEFT JOIN computers c ON c.computer_id = w.computer_id
                 WHERE u.status = 'active'
                   AND (
                       %s::text IS NULL
@@ -437,9 +440,10 @@ async def build_units_view(
                            COALESCE(u.lead_analyst_user_id, u.owner_user_id) AS lead_analyst_user_id,
                            u.slug, u.display_name, u.workspace_id::text AS workspace_id,
                            u.ticker, w.user_id AS workspace_owner_id, w.status AS workspace_status,
-                           w.config AS workspace_config
+                           w.config AS workspace_config, c.kind AS workspace_computer_kind
                     FROM dalton_coverage_units u
                     JOIN workspaces w ON w.workspace_id = u.workspace_id AND w.status <> 'deleted'
+                    LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE u.status = 'active'
                       AND (u.workspace_id = ANY(%s::uuid[]) OR w.user_id = %s)
                     ORDER BY u.kind, u.slug
@@ -491,6 +495,11 @@ async def build_units_view(
                         "user_id": str(u.get("workspace_owner_id") or ""),
                         "status": str(u.get("workspace_status") or ""),
                         "config": u.get("workspace_config"),
+                        **(
+                            {"computer_kind": u.get("workspace_computer_kind")}
+                            if "workspace_computer_kind" in u
+                            else {}
+                        ),
                     }
                     for u in unit_rows
                     if u.get("workspace_id")
@@ -578,6 +587,7 @@ async def build_units_view(
                 supabase_auth_enabled=supabase_auth,
                 actor_has_ws_write=actor_has_ws_write,
                 workspace_owner_tier=ws_owner_tier,
+                workspace_computer_kind=u.get("workspace_computer_kind"),
             )
 
             entry: dict[str, Any] = {
@@ -1006,9 +1016,11 @@ async def build_unit_detail(user_id: str, unit_id: str) -> dict[str, Any]:
             else:
                 await cur.execute(
                     """
-                    SELECT workspace_id::text AS workspace_id, user_id, status, config
-                    FROM workspaces
-                    WHERE workspace_id = %s::uuid
+                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                           c.kind AS computer_kind
+                    FROM workspaces w
+                    LEFT JOIN computers c ON c.computer_id = w.computer_id
+                    WHERE w.workspace_id = %s::uuid
                     """,
                     (ws_id,),
                 )
@@ -1070,6 +1082,7 @@ async def build_unit_detail(user_id: str, unit_id: str) -> dict[str, Any]:
                 supabase_auth_enabled=supabase_auth,
                 actor_has_ws_write=actor_has_ws_write,
                 workspace_owner_tier=ws_owner_tier,
+                workspace_computer_kind=(ws_row or {}).get("computer_kind"),
             )
             entry: dict[str, Any] = {
                 "unit_id": str(unit.get("unit_id")),

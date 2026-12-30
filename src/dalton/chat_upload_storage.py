@@ -437,12 +437,29 @@ def object_size(object_key: str) -> int | None:
         return None
 
 
-def sign_download_url(object_key: str, *, expires_in: int = 900) -> str | None:
-    """Presign a GET URL against ``signing_endpoint_url()`` for sandbox ``pull_direct``."""
+def sign_download_url(
+    object_key: str,
+    *,
+    expires_in: int = 900,
+    sandbox_provider: str | None = None,
+) -> str | None:
+    """Presign a GET URL against ``signing_endpoint_url()`` for sandbox ``pull_direct``.
+
+    Returns ``None`` (so the caller falls back to the backend streaming relay)
+    when ``sandbox_provider`` is a member's own computer and the signing
+    endpoint or resulting URL is an internal address.
+    """
     if not is_chat_upload_key(object_key):
         raise ValueError(f"Refusing non-chat-upload object key: {object_key!r}")
+    from src.dalton.own_computers import is_internal_url, is_own_computer_kind
+
+    own_computer = is_own_computer_kind(sandbox_provider)
+    if own_computer:
+        endpoint = signing_endpoint_url()
+        if endpoint and is_internal_url(endpoint):
+            return None
     try:
-        return _get_signing_client().generate_presigned_url(
+        url = _get_signing_client().generate_presigned_url(
             "get_object",
             Params={
                 "Bucket": _bucket_name(),
@@ -453,6 +470,9 @@ def sign_download_url(object_key: str, *, expires_in: int = 900) -> str | None:
     except Exception as exc:
         logger.error("Failed to sign download URL for %s: %s", object_key, exc)
         return None
+    if own_computer and is_internal_url(url):
+        return None
+    return url
 
 
 def compute_stored_object_digest(object_key: str) -> tuple[int, str] | None:

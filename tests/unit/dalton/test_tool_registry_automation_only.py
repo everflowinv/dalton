@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import AsyncExitStack, ExitStack
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 
@@ -367,6 +367,7 @@ async def _run_ptc_with_real_origin_classification(
     config.withheld_skills = set()
     config.turn_cli_available = False
     config.skills_signature = "sig"
+    config.run_speed = None
     config.filesystem = SimpleNamespace(enabled_tools=None)
     config.feature_enabled.return_value = False
 
@@ -504,6 +505,12 @@ async def _run_ptc_with_real_origin_classification(
                 carry,
                 "carried_delivery",
                 create_autospec(carry.carried_delivery, return_value=None),
+            )
+        )
+        stack.enter_context(
+            patch(
+                f"{_PTC}.waited_already",
+                new=AsyncMock(return_value=__import__("datetime").timedelta(0)),
             )
         )
         stack.enter_context(

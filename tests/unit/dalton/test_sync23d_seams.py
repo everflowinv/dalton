@@ -825,7 +825,7 @@ async def test_fork_thread_side_chat_passes_read_through_to_purge_fence(
         "title": "Main chat",
         "llm_model": "gpt-5",
         "reasoning_effort": None,
-        "fast_mode": False,
+        "speed": "standard",
         "is_side_chat": False,
         "metadata": {},
         "has_personal_integration_data": True,

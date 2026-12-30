@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -71,6 +72,7 @@ def _make_request():
     # would treat this as a real retry and hit the DB (get_run) — killing the
     # generator. request_key is likewise threaded into start_run.
     req.retry_of_run_id = None
+    req.waited_s = req.steer_job_id = req.fork_from_turn = None
     req.request_key = None
     # A truthy one would claim page comments in the DB.
     req.artifact_comment_ids = None
@@ -147,6 +149,8 @@ async def _run_to_sentinel(
     with (
         patch(f"{AGENT_RUN}.runtime") as mock_setup,
         patch(f"{AGENT_RUN}.carry.prior_attempt", new=AsyncMock(return_value=PriorAttempt(latest=None, retried=None))),
+        patch("src.server.database.runs.restart_resume.follows_a_wait", new=AsyncMock(return_value=False)),
+        patch(f"{AGENT_RUN}.waited_already", new=AsyncMock(return_value=timedelta(0))),
         patch(f"{AGENT_RUN}.ensure_thread", new=AsyncMock(return_value=PriorThread())),
         patch(
             f"{AGENT_RUN}._resolve_fork",
@@ -248,13 +252,14 @@ async def test_archived_path_emits_three_events_in_order():
     events = _parse_ws_status_events(lines)
 
     assert len(events) == 3, f"expected 3 workspace_status events, got {events}"
-    assert events[0] == {"status": "starting", "workspace_id": "ws-1"}
+    assert events[0] == {"status": "starting", "run_id": "r-1", "workspace_id": "ws-1"}
     assert events[1] == {
         "status": "starting",
+        "run_id": "r-1",
         "workspace_id": "ws-1",
         "sandbox_state": "archived",
     }
-    assert events[2] == {"status": "ready", "workspace_id": "ws-1"}
+    assert events[2] == {"status": "ready", "run_id": "r-1", "workspace_id": "ws-1"}
 
 
 @pytest.mark.asyncio
@@ -267,8 +272,8 @@ async def test_stopped_path_emits_two_events_no_refinement():
     events = _parse_ws_status_events(lines)
 
     assert len(events) == 2, f"expected 2 workspace_status events, got {events}"
-    assert events[0] == {"status": "starting", "workspace_id": "ws-1"}
-    assert events[1] == {"status": "ready", "workspace_id": "ws-1"}
+    assert events[0] == {"status": "starting", "run_id": "r-1", "workspace_id": "ws-1"}
+    assert events[1] == {"status": "ready", "run_id": "r-1", "workspace_id": "ws-1"}
     assert "sandbox_state" not in events[0]
 
 
@@ -335,8 +340,8 @@ async def test_warm_sibling_acquisition_does_not_wait_for_state_callback():
     ready = next(i for i, line in enumerate(lines) if '"status": "ready"' in line)
     assert stamps[ready] < 2.5
     assert _parse_ws_status_events(lines) == [
-        {"status": "starting", "workspace_id": "ws-1"},
-        {"status": "ready", "workspace_id": "ws-1"},
+        {"status": "starting", "run_id": "r-1", "workspace_id": "ws-1"},
+        {"status": "ready", "run_id": "r-1", "workspace_id": "ws-1"},
     ]
 
 
@@ -438,7 +443,7 @@ async def test_only_a_hand_off_keeps_explicit_effort_in_start(
     )
     conn = object()
     picks = ThreadPicks.for_send(request, {"reasoning_effort": "low"}, dispatched=dispatched)
-    keep = create_autospec(remember_picks, return_value=Tuning(model, effort or "low", False))  # DALTON-HOOK(test-autospec)
+    keep = create_autospec(remember_picks, return_value=Tuning(model, effort or "low", None))  # DALTON-HOOK(test-autospec)
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         events = await _run_to_sentinel(
             request,
@@ -461,7 +466,7 @@ async def test_only_a_hand_off_keeps_explicit_effort_in_start(
     if handoff and not refused:
         publish.assert_awaited_once_with(
             user_id="u-1", thread_id="t-1", workspace_id="ws-1",
-            llm_model=model, reasoning_effort=effort or "low", fast_mode=False,
+            llm_model=model, reasoning_effort=effort or "low", speed=None,
         )
     else:
         publish.assert_not_awaited()
@@ -475,7 +480,7 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
     send of the user's own is not held to the running turn's model."""
     from src.server.handlers.chat.request_prep import HandOffSteered
 
-    keep = create_autospec(remember_picks, return_value=Tuning("m-a", None, False))  # DALTON-HOOK(test-autospec)
+    keep = create_autospec(remember_picks, return_value=Tuning("m-a", None, None))  # DALTON-HOOK(test-autospec)
     named = Pick("m-a", seen="m-pin")
     with patch("src.server.handlers.chat.thread_picks.publish_thread_tuning") as publish:
         await _run_to_sentinel(
@@ -491,7 +496,7 @@ async def test_a_hand_off_steered_into_a_turn_on_its_model_keeps_it_on_the_threa
         keep.assert_awaited_once_with("t-1", model=named, effort=None)
         publish.assert_awaited_once_with(
             user_id="u-1", thread_id="t-1", workspace_id="ws-1",
-            llm_model="m-a", reasoning_effort=None, fast_mode=False,
+            llm_model="m-a", reasoning_effort=None, speed=None,
         )
     else:
         keep.assert_not_awaited()

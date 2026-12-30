@@ -27,6 +27,7 @@ from harness.core.project_context import ProjectContext
 from src.llms.claude_code import ClaudeCodeTarget, ClaudeTurnFailed, claude_replied_last, is_claude_code_model
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.run_times import run_settled_at
+from src.server.contracts.turn_kinds import RUN_SPEED_META
 from src.server.handlers.cancellation import cancellation_as_http
 from src.server.handlers.claude_code_refusals import (
     claude_code_failure,
@@ -544,6 +545,7 @@ async def _resolver(
     meta: dict,
     route,
     identity: TurnIdentity | None = None,
+    after: Mapping[str, Any] | None = None,
     *,
     ignore_custom_models: bool | None = None,  # DALTON-HOOK(cos-settings-tools)
     latest_attempt: Any = _UNSET_LATEST,  # DALTON-HOOK(cos-settings-tools)
@@ -551,22 +553,26 @@ async def _resolver(
     source_run_id: str | None = None,  # DALTON-HOOK(cos-settings-tools)
 ):
     """``thread_resolver`` for a call between turns, which no composer
-    started, so the thread's row sets its effort and fast mode, and its
-    latest run the subagents its tools name, as that run's build was given
-    them: tools that differ from the turn's miss its whole cached prefix. A
-    failed read builds the default subagents. A call made inside a turn
+    started, so the thread's row sets its effort, and its latest run the
+    speed and the subagents its tools name, as that run's build was given
+    them: another speed or other tools miss the turn's whole cached prefix. A
+    failed read takes the row's speed and builds the default subagents. A call made inside a turn
     hands that turn's ``identity``, which may carry the account an earlier
-    run was started for; one between turns reads the sender's own."""
+    run was started for, and ``after``, the run before it, since the latest is
+    then the turn itself; one between turns reads the sender's own."""
     from src.dalton.services.automation_thread_model import (
         get_run_model_and_system_only,
     )
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.account import own_access
+    from src.server.services.runs.pending_input import cache_clock_attempt
     from src.server.services.thread_agent import thread_resolver
 
     if latest_attempt is _UNSET_LATEST:
         try:
-            latest = await tl_db.get_latest_attempt(thread_id)
+            latest = await cache_clock_attempt(
+                thread_id, after or await tl_db.get_latest_attempt(thread_id)
+            )
         except Exception:
             # DALTON-HOOK(cos-settings-tools): propagate latest-attempt DB failure when strict_system_only is True and no source_run_id/ignore_custom_models was supplied
             if strict_system_only and ignore_custom_models is None and not source_run_id:
@@ -640,6 +646,7 @@ async def _resolver(
         identity=identity,
         thread=meta,
         is_byok=(await own_access(user_id, sign_ins=False)).api_keys,
+        speed=latest_meta.get(RUN_SPEED_META),
         enabled_subagents=latest_meta.get("subagents_enabled"),
         # DALTON-HOOK(cos-settings-tools): preserve system-only catalog resolution for compaction and model-switch handoff
         **({"ignore_custom_models": True} if effective_ignore_custom else {}),

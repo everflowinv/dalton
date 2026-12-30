@@ -207,10 +207,10 @@ async def _switch(args: dict, endpoint, cfg=None, meta=None) -> str:
     [
         ({"reasoning_effort": "High"}, {"reasoning_effort": "high"}),
         ({"reasoning_effort": "default"}, {"reasoning_effort": None}),
-        ({"fast_mode": True}, {"fast_mode": True}),
+        ({"fast_mode": True}, {"speed": "fast"}),
         (
             {"reasoning_effort": "low", "fast_mode": False},
-            {"reasoning_effort": "low", "fast_mode": False},
+            {"reasoning_effort": "low", "speed": "standard"},
         ),
     ],
     ids=["level", "default", "fast-on", "both"],

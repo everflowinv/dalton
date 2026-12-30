@@ -343,6 +343,12 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
 
     name = grant.get("server_name") or ""
     server = _builtin_server(name)
+    # DALTON-HOOK(own-computers): relay team-token built-ins with live visibility check and exact host networks
+    from src.dalton.own_computers import resolve_relayed_platform_server
+
+    server, extra_networks = await resolve_relayed_platform_server(
+        server, name, grant.get("user_id"), agent_config=runtime.agent_config
+    )
     if server is None or not server.relay_bound:
         raise builtin_parts.server_unconfigured(
             name, "the built-in is gone or is not reached through the relay"
@@ -381,6 +387,8 @@ async def platform_server(grant: Mapping[str, Any]) -> PlatformServer:
     # DNS answers.
     mcp = getattr(runtime.agent_config, "mcp", None)
     networks = mcp.allowed_networks if server.relay and isinstance(mcp, MCPConfig) else ()
+    if extra_networks:  # DALTON-HOOK(own-computers)
+        networks = tuple(dict.fromkeys((*networks, *extra_networks)))
     return PlatformServer(config=server, kind=kind, networks=networks)
 
 

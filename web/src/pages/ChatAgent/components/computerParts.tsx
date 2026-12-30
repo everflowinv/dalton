@@ -9,6 +9,7 @@ import { AlertCircle, Cloud, House, Laptop, Lock } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ToggleSwitch } from '@/components/ui/switch';
+import { useHereT } from '@/lib/hereT';
 import { cn } from '@/lib/utils';
 import type { Computer, ComputerStartFailure } from '@/types/api';
 
@@ -35,9 +36,9 @@ import { ArtFrame } from './machineArt/ArtFrame';
 import { MachineArt } from './machineArt/MachineArt';
 import { machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { railOrdinal } from './computerRailState';
-import { asTitle, ConnectionNotes, HelperCrashNote } from './connectionNote';
+import { asTitle, ConnectionNotes, HelperCrashNote, NetworkNote } from './connectionNote';
 import { MacTroubleLine, MacTroubleNotice } from './MacTroubleNotice';
-import { pairedElsewhere, startFailureView } from './startFailure';
+import { pairedElsewhere, remedyShown, startFailureView } from './startFailure';
 import type { SheetAction } from '@/components/modelAccess/tokenTarget';
 
 /**
@@ -109,7 +110,7 @@ interface MachineFrameProps {
 
 /** The drawing in its framed ground, with mono labels in the corners. */
 export function MachineFrame({ computer, index, thisMac, inert, onOpen, connectionSpokenElsewhere }: MachineFrameProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const preparing = isComputerPreparing(computer);
   const prepareStage = usePrepareStage(computer.computer_id);
   // The corner names the machine: its model, or the provider a hosted one runs on.
@@ -238,7 +239,9 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
   if (trouble) {
     notes.push(variant === 'card'
       ? <MacTroubleLine key="thisMac" trouble={trouble} className="computer-card-note" />
-      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy} className="mt-4" />);
+      // Alone in the remedy's panel, it reads as that panel rather than one inside it.
+      : <MacTroubleNotice key="thisMac" trouble={trouble} computer={computer} onSeeWhy={onSeeWhy}
+          className={panel && !shown?.failure ? 'bg-transparent! p-0' : 'mt-4'} />);
   }
   const settingUpPython = computer.status === 'starting' && !!computer.ssh?.runtime_profile;
   if (settingUpPython) {
@@ -258,8 +261,14 @@ export function ComputerNotes({ computer, thisMac, variant, prepareHintId, onKee
     // connection's notes it holds only a helper that keeps restarting, and
     // that only when nothing more pressing is said there. An outdated helper
     // waits for the details.
-    const crashes = ownConnection(computer)?.helper?.crashes;
-    return <>{notes[0] ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}</>;
+    const { network, crashes } = ownConnection(computer)?.helper ?? {};
+    return (
+      <>
+        {notes[0]
+          ?? (network && <NetworkNote trouble={network} className="computer-card-note" />)
+          ?? (crashes && <HelperCrashNote crashes={crashes} className="computer-card-note" />)}
+      </>
+    );
   }
   return (
     <>
@@ -355,14 +364,15 @@ export function SpecRow({ computer, onChangeSpec }: Pick<ComputerSpecRowsProps, 
  * another account, or that is away. The machine offers no Start, so it stands
  * alone, and quieter where turning the machine on may be all it needs.
  */
-export function StartFailureAction({ computer, actions }: {
+export function StartFailureAction({ computer, thisMac, actions }: {
   computer: Computer;
+  thisMac: ThisMac | null;
   actions: Pick<MachineActions, 'powerBusy' | 'reinstall' | 'reconnect'>;
 }) {
   const { t } = useTranslation();
   const view = startFailureView(computer);
-  const remedy = view?.remedy;
-  if (!remedy) return null;
+  const remedy = remedyShown(computer, thisMac?.trouble ?? null);
+  if (!view || !remedy) return null;
   return (
     // Held, disabled, beside a failure kept while an attempt runs, as Start
     // and Stop are held.

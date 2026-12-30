@@ -486,6 +486,8 @@ export interface WorkspaceSharingResponse {
   can_edit_team_memory?: boolean;
   /** True when the workspace owner is an external member: sharing does not apply. */
   owner_external?: boolean;
+  /** Stable reason code when sharing is disabled (e.g. "own_computer"). */
+  disabled_reason?: string | null;
   updated_by?: string | null;
   updated_at?: string | null;
 }

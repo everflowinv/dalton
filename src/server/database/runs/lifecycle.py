@@ -24,6 +24,7 @@ from src.server.database.conversation._sql import current_handle_join
 from src.server.database import pool
 from src.server.database import bot_chat_messages
 from src.server.database import thread_transcripts as tt_db
+from src.server.database.runs import resume_input
 from src.server.database.runs import subagent_repair
 from src.server.database.runs import subagent_runs as sr_db
 from src.server.services import pending_work
@@ -48,6 +49,7 @@ from src.server.contracts.status import (
     TERMINAL_STATUSES,
     Stopper,
     gives_back,
+    is_computer_lost_stop,
     is_restart_interrupted,
     stopper_of,
     stops_mark,
@@ -231,6 +233,9 @@ class RunOutcome:
     # Sandbox path -> URL of the images the run's saved text still names,
     # captured as it ended.
     images: Dict[str, str] = field(default_factory=dict)
+    # What the turn's message carried beside its text, kept for the resume of
+    # one stopped before it ran (``resume_input``).
+    sent_beside: Optional[Dict[str, Any]] = None
     # DALTON-HOOK(budget): proven zero LLM calls during this run so finalize may stamp usage_settled_at without a usage row.
     no_model_calls: bool = field(default=False, kw_only=True)
     # DALTON-HOOK(deliverable-text): per-message captured image URL map persisted for replay and I-7 :imgfix isolation.
@@ -1083,6 +1088,8 @@ async def finalize_run(
                     await enqueue_hooks(
                         conn, run_id=run_id, thread_id=thread_id, jobs=jobs
                     )
+                if outcome.sent_beside and is_restart_interrupted(run_row):
+                    await resume_input.keep(conn, run_id, outcome.sent_beside)
 
                 # Deferred report-backs (a task's, an analyst's) and market
                 # target alerts wait for exactly this event: a dead-turn
@@ -1129,6 +1136,8 @@ async def finalize_run(
                     run_id=run_id,
                     final_status=final_status,
                     stopper=stopper_of(run_row),
+                    resumes=is_restart_interrupted(run_row)
+                    and is_computer_lost_stop(run_row),
                 )
 
                 if conn.info.transaction_status == psycopg.pq.TransactionStatus.INERROR:
@@ -1553,6 +1562,7 @@ async def get_latest_attempt(
     thread_id: str,
     *,
     before_turn: Optional[int] = None,
+    before_run: Optional[int] = None,
     wait_for_finalize: bool = False,
     without_key: Optional[str | tuple[str, ...]] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -1565,6 +1575,7 @@ async def get_latest_attempt(
     ``before_turn`` narrows the search to attempts of earlier turns: a fork
     from turn N discards N and everything after it, so its predecessor is the
     latest attempt that will survive, not the latest attempt there is.
+    ``before_run`` narrows it to attempts started before that ``run_seq``.
 
     ``wait_for_finalize`` reads the row ``FOR SHARE``, which waits out a
     finalize in flight: its terminal CAS holds the row until it commits, so
@@ -1578,6 +1589,9 @@ async def get_latest_attempt(
     if before_turn is not None:
         clauses.append("turn_index < %s")
         params.append(before_turn)
+    if before_run is not None:
+        clauses.append("run_seq < %s")
+        params.append(before_run)
     for key in (without_key,) if isinstance(without_key, str) else without_key or ():
         clauses.append("NOT (COALESCE(metadata, '{}'::jsonb) ? %s)")
         params.append(key)

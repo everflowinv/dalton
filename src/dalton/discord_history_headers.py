@@ -12,6 +12,10 @@ from typing import Any
 
 _DISCORD_HISTORY_TOKEN_PLACEHOLDER = "${DALTON_DISCORD_HISTORY_MCP_TOKEN}"
 
+INTERNAL_ONLY_HIDDEN_MCP_SERVERS: frozenset[str] = frozenset(
+    {"dalton_discord_history"}
+)
+
 # Set only on the per-owner copy the per-user filter makes for an internal member
 # or automation; never shipped to the sandbox. The loaded global config already
 # holds the expanded token, so the token itself cannot tell owners apart.

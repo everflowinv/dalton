@@ -1953,7 +1953,8 @@ async def _acall_single_candidate_inner(
     stripped_ids: Callable[[Any, Any], list[str]],
     attempt_record_cls: Any,
 ) -> tuple[ModelCallResult | None, Any | None]:
-    req = request.override(model=client)
+    target = request if client is None else request.override(model=client)
+    req = mw._at_open_speed(request, target, name)
     base = req.model
     current = mw._current_client(base)
     if current is not base:
@@ -1995,7 +1996,8 @@ async def _acall_single_candidate_inner(
             horizon, frozen_refusal, frozen_expires_at = mw._evaluate_cooldown(
                 exc, now_epoch=now_epoch
             )
-            benched = horizon is not None and horizon > mw._retry_budget_s()
+            leaves_fast = recovery is not None and recovery.slowed is not None
+            benched = not leaves_fast and horizon is not None and horizon > mw._retry_budget_s()
             if benched:
                 recovery = None
             if recovery is not None and is_capacity_503:
@@ -2026,6 +2028,16 @@ async def _acall_single_candidate_inner(
                     capacity_retries_exhausted=is_capacity_503 and in_capacity_backoff,
                 )
                 return None, attempt_record_cls(name, exc, status, attempts)
+            if recovery.slowed is not None:
+                mw._leave_speed(
+                    attempt_record_cls(name, exc, status, attempts),
+                    req,
+                    recovery.slowed,
+                    from_is_primary=index == 0,
+                    main=mw._is_main(request),
+                )
+                req, attempts = recovery.slowed, 0
+                continue
             mw._emit_retry(name, attempts, exc, status, recovery.delay)
             if is_capacity_503:
                 in_capacity_backoff = True

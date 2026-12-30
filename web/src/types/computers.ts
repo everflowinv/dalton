@@ -134,6 +134,10 @@ export interface ComputerSshHealth {
   helper_version: string | null;
   /** Unclean ends of the helper in the last 24 hours. */
   crashes_24h: number;
+  /** Times its network lost the connection in the last 24 hours. Absent from an older server. */
+  drops_24h?: number;
+  /** It answered too late to be used in the last few minutes. Absent from an older server. */
+  slow?: boolean;
   /** When the helper last sent a failure report. */
   reported_at: string | null;
 }
@@ -629,6 +633,8 @@ export interface SshPairing {
   cli_command?: string | null;
   /** One line for PowerShell on a Windows PC. */
   windows_command?: string | null;
+  /** Opens, on a Windows PC that command connected, the program there that puts its connection right. */
+  windows_fix_link?: string | null;
   linux_helper_pairing_code?: string | null;
   script_url: string;
   expires_at: string;

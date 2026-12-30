@@ -536,7 +536,8 @@ async def resolve_automation_turn_llm_config(
     is_byok: bool | None = None,
     *,
     reasoning_effort: str | None = None,
-    fast_mode: bool | None = None,
+    speed: str | None = None,
+    use: str = "chat",
     thread_id: str | None = None,
     enabled_subagents: list[str] | None = None,
     workspace_id: str | None = None,
@@ -594,7 +595,7 @@ async def resolve_automation_turn_llm_config(
             model_pref=prefs_map,
             is_byok=bool(is_byok),
             reasoning_effort=reasoning_effort,
-            fast_mode=fast_mode,
+            speed=getattr(cfg_obj, "run_speed", None) or speed,
             initial_record=initial_rec,
         )
         try:
@@ -610,7 +611,8 @@ async def resolve_automation_turn_llm_config(
             model_name,
             is_byok,
             reasoning_effort=reasoning_effort,
-            fast_mode=fast_mode,
+            speed=speed,
+            use=use,
             thread_id=thread_id,
             enabled_subagents=enabled_subagents,
             workspace_id=workspace_id,
@@ -996,6 +998,15 @@ async def resolve_ptc_turn_llm_config(
 ) -> tuple[Any, dict[str, Any] | None]:
     """Resolve LLM config for ``ptc_run`` with automation or channel-chat subscription fallback."""
     ignore_custom = bool(getattr(request, "llm_model_system_only", False))
+    from src.server.contracts.turn_kinds import WAKE_QUERY_TYPES
+
+    query_type = getattr(request, "query_type", None) or (run_metadata or {}).get("query_type")
+    if (run_metadata or {}).get("automation_id"):
+        run_use = "automation"
+    elif query_type in WAKE_QUERY_TYPES:
+        run_use = "wakeup"
+    else:
+        run_use = "chat"
     from src.dalton.llm.unattended_fallback import (
         is_subscription_whitelist_active,
         is_unattended_turn,
@@ -1043,7 +1054,8 @@ async def resolve_ptc_turn_llm_config(
             getattr(request, "llm_model", None),
             is_byok,
             reasoning_effort=getattr(request, "reasoning_effort", None),
-            fast_mode=getattr(request, "fast_mode", None),
+            speed=getattr(request, "speed", None),
+            use=run_use,
             thread_id=thread_id,
             enabled_subagents=getattr(request, "subagents_enabled", None),
             workspace_id=workspace_id,
@@ -1067,7 +1079,8 @@ async def resolve_ptc_turn_llm_config(
         getattr(request, "llm_model", None),
         is_byok,
         reasoning_effort=getattr(request, "reasoning_effort", None),
-        fast_mode=getattr(request, "fast_mode", None),
+        speed=getattr(request, "speed", None),
+        use=run_use,
         thread_id=thread_id,
         enabled_subagents=getattr(request, "subagents_enabled", None),
         workspace_id=workspace_id,

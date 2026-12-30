@@ -46,7 +46,7 @@ def _colleague_source_meta(
         "msg_type": "ptc",
         "llm_model": "claude-sonnet-4-5",
         "reasoning_effort": None,
-        "fast_mode": None,
+        "speed": None,
         "title": "Colleague thread",
         "created_at": None,
     }

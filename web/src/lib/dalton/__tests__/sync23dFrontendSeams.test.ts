@@ -151,7 +151,7 @@ describe('sync23d frontend seams', () => {
       mentions: [],
       commands: [],
       message: 'hello',
-      modelOptions: { model: 'gpt-5', reasoningEffort: null, fastMode: null },
+      modelOptions: { model: 'gpt-5', reasoningEffort: null, speed: null },
     };
     dispatch(taken, 1);
 

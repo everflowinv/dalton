@@ -1,7 +1,6 @@
 import { BRAND_NAME } from '@/config/brand'; // DALTON-HOOK(brand-name)
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useTranslation } from 'react-i18next';
 // DALTON-HOOK(dalton-setup): Dalton build & team credentials imports
 import { ChevronRight, Cloud, ExternalLink, Laptop, Server } from 'lucide-react';
 import { isDaltonBuild } from '@/config/brand';
@@ -14,6 +13,7 @@ import { useProviderGate } from '@/pages/ChatAgent/hooks/useProviderGate';
 import { isProviderLocked } from '@/pages/ChatAgent/components/providerUi';
 import { useUser } from '@/hooks/useUser';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
+import { useHereT } from '@/lib/hereT';
 import { llmProviderArt } from '@/lib/providerArt';
 import { BrandMark } from '@/pages/ChatAgent/components/mcp/BrandMark';
 import { cn } from '@/lib/utils';
@@ -93,7 +93,7 @@ export default function UseStep() {
 }
 
 function UseForm() {
-  const { t } = useTranslation();
+  const t = useHereT();
   const navigate = useNavigate();
   const headingId = useId();
   const modelsId = useId();

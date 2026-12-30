@@ -517,6 +517,7 @@ For the user:
 
 - On a PC without WSL the command offers to install it. After the restart that takes, they need a new command from the app.
 - Workspaces are in the environment, not on `C:`. In the product's own one, "<environment> workspaces" in the Start menu opens `\\wsl$\<environment>\home\agent\langalpha`, where they are unless the user picked another folder.
+- "Fix <product>" in the Start menu checks what the connection needs (WSL, the environment, the task that keeps it running, the helper) and starts again what stopped. It deletes nothing, and says when the PC needs a restart or a new command. The app opens it from Reconnect… in a browser on that PC, and Windows shows a notification that opens it when the product's own environment does not start.
 - To remove it: Settings, Apps, Installed apps, "<product> on this PC". It offers to copy the workspaces to the user's folder first, since deleting the product's environment deletes them. A distribution of the user's own stays, with its workspaces.
 
 ## Reading why
@@ -526,6 +527,8 @@ For the user:
 - The user sees the same in the computer's details (Settings, Computers, then the computer), Connection section. On a connected machine whose helper has said hello (`helper_version` is set), a Mac or a Linux helper, Get diagnostics there runs the checks below, and "Include recent log lines" adds the helper's log.
 
 A tunneled machine comes back by itself once its tunnel is up; nobody needs to start it. A machine dialed directly is tried again the next time it is used.
+
+A message the user sends in the app while its machine is away waits up to a day and runs by itself once the machine is back; a task cut off partway pauses and goes on the same way. Under the chat the user can instead have it answered without the machine, carry on from the backup on a cloud computer, or cancel. A message from a chat app is tried for a minute, then fails.
 
 ## Reasons
 
@@ -567,7 +570,7 @@ A tunneled machine comes back by itself once its tunnel is up; nobody needs to s
 - **Linux helper**: runs at boot only if the person's systemd user service for `run --dir <folder>` is enabled and the account has lingering on (`loginctl show-user "$USER" -p Linger` must print `Linger=yes`; `sudo loginctl enable-linger "$USER"` turns it on). Otherwise it stays `stopped` or `silent` until someone logs in and starts it.
 - **Mac, pairing script**: the tunnel is a LaunchAgent, which also starts only at login.
 - **Linux, pairing script**: the tunnel is a systemd user service that starts at boot with no login when the account has lingering on. The script turns lingering on where it may; where it could not, it printed "The tunnel runs only while <user> is logged in". Without systemd it is an `@reboot` line in the account's crontab.
-- **Windows, connected by the app's PowerShell command**: a scheduled task holds the environment open, so it is back within a minute of the user signing in to Windows, or of WSL stopping, and the product's own environment most often within seconds. Nobody signed in, or the PC asleep or off, and it is away. In PowerShell, `Get-ScheduledTask 'langalpha-tunnel-*' | Format-List TaskName, State, Description` should show one `Running`; `Start-ScheduledTask <name>` starts it, and Reconnect… makes it again.
+- **Windows, connected by the app's PowerShell command**: a scheduled task holds the environment open, so it is back within a minute of the user signing in to Windows, or of WSL stopping, and the product's own environment most often within seconds. Nobody signed in, or the PC asleep or off, and it is away. In PowerShell, `Get-ScheduledTask 'langalpha-tunnel-*' | Format-List TaskName, State, Description` should show one `Running`; "Fix <product>" in the Start menu starts it, or makes it again where it was turned off or deleted. While the PC is connected, Check installation in the computer's details shows this as Automatic start, and turns it back on.
 - **Windows, connected by the Linux command inside WSL**: Reconnect… with the Windows command sets up that task. Without it, lingering and an enabled service are not enough. WSL does not start at Windows boot or sign-in by itself; something has to launch it. It also stops a distribution about 15 seconds after its last WSL process ends, as when the last WSL terminal closes, and systemd services, the helper's or the script's, do not keep it running. So the machine stays away after a restart, and goes away again once the user closes WSL, until they keep WSL running:
   - Check in PowerShell: `wsl.exe -l -v` shows the distribution's STATE as `Running`, and `Get-ScheduledTask | Where-Object { $_.Actions.Execute -match 'wsl' }` lists any task that starts it.
   - Make one, in PowerShell run as administrator. It starts WSL at boot without a sign-in and keeps a process in it (add `-d <distro>` to the argument for a distribution other than the default):
@@ -677,7 +680,7 @@ The same checks appear in `health.detail.checks`, in Get diagnostics and in `doc
 ## Pairing again
 
 - The computer offers Reconnect… on its card in Computers and in its details whenever it is offline (a Mac under Remote control excepted, which its own app brings back), and also when it is paired elsewhere, on `auth_failed` (our key is no longer authorized) and on `host_key_mismatch` (the machine was reinstalled). It keeps the computer, its folder and its workspaces.
-- For a Windows PC it shows a command for PowerShell, which finds the environment that holds the computer and repairs it.
+- For a Windows PC that went offline it first offers "Fix <product>" (see "On a Windows PC"). "Use a command" there shows one for PowerShell, which finds the environment that holds the computer and repairs it, or sets up a new one if it is gone or no longer starts, leaving that one and its files on the PC.
 - For a Linux helper it shows one command to run on the machine as the named account, `LANGALPHA_CODE=<code> npx langalpha@latest connect --server <url>`, or a script where the machine has no Node.js. It installs or repairs the helper and pairs it again, whether the helper is stopped, broken or deleted, needs no `sudo`, and works for 15 minutes. The user then confirms in the dialog. For a script or direct machine it shows the pairing script's command, run the same way.
 - For a Mac, the user opens the desktop app on that Mac and chooses Reconnect… there.
 - A server that offers no helper to install shows two steps instead, with that pairing's URL filled in: `systemctl --user start langalpha-helper`, then a command that leaves a `pairing` request in `<folder>`, as in "Pairing, first time or again".
@@ -872,12 +875,13 @@ A line of any other kind is dropped. The generic fields still matter: where the 
 | 重置全部偏好（整组清空） | 设置 → 投资画像 → 重置偏好 | **不能整组重置。** 仅能清空资料文件开放的字段，整组重置请用户到上述页面操作 |
 | 个人模型接入与个人自定义端点（绑定本人 API〔应用程序接口〕密钥、部署开启个人订阅时绑定本人订阅、配置自定义端点） | 设置 → 模型 → 个人模型接入，含「添加个人自定义端点（仅自己可用）」入口；绑定后仅本人可用，调用时优先使用本人凭据，凭据失效待重连时临时回退团队凭据 | **否。** 凭据与自定义端点由用户在上述设置页自行管理，研究总监仅指引设置路径 |
 | 账户默认模型、更改默认模型时的适用范围、后台模型 | 设置 → 模型（默认模型、更改默认模型时） | **默认模型与后台模型能（经确认）。** 用 `switch_thread_model(action="set_account_default", model=..., background_model=...)`，用户在确认卡片（列出改前 → 改后）上确认后生效；「更改默认模型时」的适用范围由用户在页面修改 |
-| 收藏的模型（快捷列表）、账户默认值与按模型调参（思考强度、提示词详细程度、快速模式、压缩预设、闲置压缩、下一条消息建议的读取范围） | 设置 → 模型（收藏的模型）；开启「高级模型设置」→ 展开「高级：账户默认值与按模型设置」内的「账户默认值」与「按模型设置」 | **账户默认思考强度能（经确认），其余由用户在页面修改。** 用 `switch_thread_model(action="set_account_default", reasoning_effort=...)`，用户在确认卡片上确认后生效 |
+| 收藏的模型（快捷列表）、账户默认值与按模型调参（思考强度、提示词详细程度、压缩预设、闲置压缩、下一条消息建议的读取范围） | 设置 → 模型（收藏的模型）；开启「高级模型设置」→ 展开「高级：账户默认值与按模型设置」内的「账户默认值」与「按模型设置」 | **账户默认思考强度能（经确认），其余由用户在页面修改。** 用 `switch_thread_model(action="set_account_default", reasoning_effort=...)`，用户在确认卡片上确认后生效 |
+| 对话、唤醒、自动化和后台任务的默认速度 | 设置 → 个人设置 → 模型 → 速度 | **否。** 由用户在页面修改 |
 | 模型路由（网页抓取、上下文压缩、备用模型） | 设置 → 模型 → 开启「高级模型设置」→「路由」 | **否。** 由用户在页面修改 |
 | 后台任务专用模型（数据核验、数据核验备用、单次核验超时、文字审校、轻量后台任务及其备用、独立复核候选） | 由管理员在部署配置中统一维护，全体成员共用系统默认 | **否。** 由管理员在部署配置中调整 |
 | 主助理搜索服务、搜索深度、子智能体（子 Agent）默认开关 | 设置 → 对话与助手（网络搜索引擎、搜索深度、子 Agent）；「网络搜索引擎」下拉列表只显示当前已接入且已配置密钥的服务商 | **搜索服务能（经确认），搜索深度与子智能体默认开关由用户在页面修改。** 用 `switch_thread_model(action="set_account_default", search_engine=...)`，用户在确认卡片上确认后生效；单个子智能体配置可编辑 `.agents/user/agents/<name>.md` |
 | 自动批准派发分析、自动批准新建工作区 | 设置 → 对话与助手（交给分析师前不再询问、创建工作区前不再询问） | **否。** 授权开关由用户在页面修改 |
-| 当前对话模型；单对话思考强度（含「持续」档）、快速模式、子智能体许可 | 当前对话模型、单对话思考强度、快速模式与子智能体（子 Agent）开关均可在对话输入区修改。支持持续推理的模型在思考强度菜单底部另提供「**持续**」档（持续推理，最长 24 小时），只用于当前这一轮对话，与设置页账户默认值、自动任务及子智能体默认值相互独立；使用 OpenAI API 密钥时需在新建的对话中选用。账户默认模型在「设置 → 模型」修改 | **模型、常规思考强度、快速模式能，「持续」档与子智能体许可由用户在页面切换。** 用户本轮明确要求时调用 `switch_thread_model`（参数 `model`、`reasoning_effort`、`fast_mode`），从用户下一条消息起生效 |
+| 当前对话模型；单对话思考强度（含「持续」档）、速度（Flex / 标准 / 快速）、子智能体许可 | 当前对话模型、单对话思考强度、速度与子智能体（子 Agent）开关均可在对话输入区修改。支持持续推理的模型在思考强度菜单底部另提供「**持续**」档（持续推理，最长 24 小时），只用于当前这一轮对话，与设置页账户默认值、自动任务及子智能体默认值相互独立；使用 OpenAI API 密钥时需在新建的对话中选用。账户默认模型在「设置 → 模型」修改 | **模型、常规思考强度、标准与快速的切换：能；Flex、「持续」档与子智能体许可由用户在页面切换。** 用户本轮明确要求时调用 `switch_thread_model`（参数 `model`、`reasoning_effort`、`fast_mode`），从用户下一条消息起生效 |
 | 对话改名、置顶 / 取消置顶、归档 / 取消归档 | 侧栏对话列表中的对话菜单 | **能，限用户自己发起的对话。** 调用 `manage_threads`，`action` 取 `rename`（附 `title`）、`pin`、`unpin`、`archive`、`unarchive` |
 | 新建 Bot；已有 Bot 的属性编辑与删除 | 新建：侧栏「Bots」→「新建 Bot（+）」；已有 Bot 设置与删除：侧栏「Bots」→ 对应 Bot →「Bot 设置」 | **新建能（经确认），已有 Bot 编辑与删除由用户在 Bot 设置页操作。** 仅在开启 `bots` 功能、本人发起的自有空间对话回合可用，调用 `manage_threads(action="create_bot", bot={...})`（支持显式字段或 `preset`），经确认卡片批准后创建 |
 | 交易权限（长期授权） | 当前版本不提供交易权限设置入口 | **否。** 当前版本不开放交易权限设置页 |

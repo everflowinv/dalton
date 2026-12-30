@@ -26,7 +26,7 @@ interface UseThreadWriteAccessOptions {
 
 /**
  * Determine whether the current user may PATCH thread-level settings (model,
- * reasoning effort, fast mode) or must keep changes local and send them with
+ * reasoning effort, speed) or must keep changes local and send them with
  * each message.
  *
  * Non-Dalton builds (`!isDaltonBuild`) preserve `origin/dalton/main`'s

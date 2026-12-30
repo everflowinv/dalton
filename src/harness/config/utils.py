@@ -173,6 +173,7 @@ def create_sandbox_config(
     """
     from harness.config.core import (
         DaytonaConfig,
+        DaytonaV2Config,
         DockerConfig,
         E2BConfig,
         LocalConfig,
@@ -189,6 +190,9 @@ def create_sandbox_config(
         daytona_cfg = DaytonaConfig.from_section(
             (sandbox_data["daytona"] or {}) if "daytona" in sandbox_data else None,
             environ=env_map,
+        )
+        daytona_v2_cfg = DaytonaV2Config.from_section(
+            sandbox_data.get("daytona_v2"), environ=env_map
         )
         e2b_cfg = E2BConfig.from_section(sandbox_data.get("e2b"), environ=env_map)
         docker_cfg = (
@@ -210,6 +214,7 @@ def create_sandbox_config(
         daytona_cfg = DaytonaConfig.from_section(
             config_data["daytona"] or {}, environ=env_map
         )
+        daytona_v2_cfg = DaytonaV2Config.from_section(None, environ=env_map)
         e2b_cfg = E2BConfig.from_section(None, environ=env_map)
         docker_cfg = DockerConfig()
         ssh_cfg = SSHConfig()
@@ -223,6 +228,10 @@ def create_sandbox_config(
             "in agent_config.yaml"
         )
 
+    # DALTON-HOOK(own-computers): offer members' own machines while the capability is on
+    from src.dalton.own_computers import with_own_computers
+    offered_providers = with_own_computers(offered_providers, env_map)
+
     if in_reach is not None:
         offered_providers = _offered_in_reach(
             offered_providers, in_reach, platform_secrets=bool(platform_secrets)
@@ -234,6 +243,7 @@ def create_sandbox_config(
         ),
         offered_providers=offered_providers,
         daytona=daytona_cfg,
+        daytona_v2=daytona_v2_cfg,
         e2b=e2b_cfg,
         docker=docker_cfg,
         ssh=ssh_cfg,

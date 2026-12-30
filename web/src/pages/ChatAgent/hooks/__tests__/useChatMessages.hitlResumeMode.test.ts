@@ -124,7 +124,7 @@ describe('useChatMessages: HITL resume freshness', () => {
 
   it("runs the composer's picks as they are now, not the asking send's", async () => {
     sendRaises(questionInterrupt);
-    let shown: ModelOptions = { model: 'model-a', reasoningEffort: 'high', fastMode: true };
+    let shown: ModelOptions = { model: 'model-a', reasoningEffort: 'high', speed: 'fast' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -134,20 +134,20 @@ describe('useChatMessages: HITL resume freshness', () => {
     await waitFor(() => expect(result.current.pendingInterrupt).not.toBeNull());
 
     // The thread's level and speed changed while the question was open.
-    shown = { model: 'model-a', reasoningEffort: 'low', fastMode: false };
+    shown = { model: 'model-a', reasoningEffort: 'low', speed: 'standard' };
     await act(async () => {
       result.current.handleAnswerQuestion('NVDA and AMD', 'int-ask', 'int-ask');
     });
 
     await waitFor(() => expect(mockSendHitl).toHaveBeenCalledTimes(1));
-    expect(mockSendHitl.mock.calls[0][3]).toMatchObject({ llmModel: 'model-a', reasoningEffort: 'low', fastMode: false });
+    expect(mockSendHitl.mock.calls[0][3]).toMatchObject({ llmModel: 'model-a', reasoningEffort: 'low', speed: 'standard' });
   });
 
   // DALTON-HOOK(antigravity-series): R2 — a stale_fork refusal frame after onRunIdResolved must not leave activeTurnModel marked admitted
   it('does not mark activeTurnModel admitted when a paused resume receives a stale_fork frame after onRunIdResolved', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 7, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 7, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -191,7 +191,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   ])('keeps activeTurnModel unadmitted and restores pause on START %s refusal frame', async (code, message) => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 11, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 11, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -254,7 +254,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   it('keeps requestKey unspent and pause card pending when real SSE transport receives retry/resend without run_id', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 21, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 21, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -346,7 +346,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   it('verifies pre-first-frame disconnect and empty-body close by run_id: confirms terminal/live runs, re-arms proven untouched pause, and reloads without confirming when indeterminate', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 12, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 12, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -405,7 +405,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   ])('confirms an already-completed HITL resume on %s via run_id liveness and triggers history reload', async (_label, disconnected) => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 14, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 14, reasoningEffort: null, speed: 'standard' };
     const admittedSnapshots: Array<boolean | undefined> = [];
     const { result } = renderChat({
       onFileArtifact: vi.fn(),
@@ -460,7 +460,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   ])('preserves history reload and keeps model pick unconfirmed on %s when status cannot prove outcome', async (_label, disconnected) => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 15, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 15, reasoningEffort: null, speed: 'standard' };
     const observedAdmitted: Array<boolean | undefined> = [];
     const { result } = renderChat({
       onFileArtifact: vi.fn(),
@@ -499,7 +499,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   it('marks activeTurnModel admitted on normal HITL resume completion after real admission signal', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 13, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 13, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -537,7 +537,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   it('confirms the first-submitted model and pickSeq (not the newly read pick) when a second HITL resume under the same requestKey adopts a 409 duplicate run', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    let shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 9, reasoningEffort: null, fastMode: false };
+    let shown: ModelOptions = { model: 'gemini-4-neon-high-oauth', modelPickSeq: 9, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -556,7 +556,7 @@ describe('useChatMessages: HITL resume freshness', () => {
     await waitFor(() => expect(result.current.pendingInterrupt).not.toBeNull());
 
     // User switches composer to Low (seq 10) before retrying the same answer.
-    shown = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 10, reasoningEffort: null, fastMode: false };
+    shown = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 10, reasoningEffort: null, speed: 'standard' };
 
     // Submission 2: reuses the same requestKey; server returns 409 duplicate_request pointing to the old High run.
     let resolveReconnect!: (v: { disconnected: boolean; aborted: boolean; contentLocation: string | null }) => void;
@@ -600,7 +600,7 @@ describe('useChatMessages: HITL resume freshness', () => {
   it('cross-checks errorInfo.llm_model on 409 duplicate_request and avoids confirming a mismatched pickSeq', async () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
-    const shown: ModelOptions = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 15, reasoningEffort: null, fastMode: false };
+    const shown: ModelOptions = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 15, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -644,7 +644,7 @@ describe('useChatMessages: HITL resume freshness', () => {
     brandMock.isDaltonBuild = true;
     sendRaises(questionInterrupt);
     // Submission 1 omits llm_model (model: null, relying on saved High on the thread row).
-    let shown: ModelOptions = { model: null, modelPickSeq: null, reasoningEffort: null, fastMode: false };
+    let shown: ModelOptions = { model: null, modelPickSeq: null, reasoningEffort: null, speed: 'standard' };
     const { result } = renderChat({ onFileArtifact: vi.fn(), readComposerOptions: () => shown });
     await settleMountEffect();
 
@@ -662,7 +662,7 @@ describe('useChatMessages: HITL resume freshness', () => {
     await waitFor(() => expect(result.current.pendingInterrupt).not.toBeNull());
 
     // User picks and saves Low (seq 20) before retrying the same answer.
-    shown = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 20, reasoningEffort: null, fastMode: false };
+    shown = { model: 'gemini-4-neon-low-oauth', modelPickSeq: 20, reasoningEffort: null, speed: 'standard' };
 
     let resolveReconnect!: (v: { disconnected: boolean; aborted: boolean; contentLocation: string | null }) => void;
     mockGetWorkflowStatus.mockResolvedValue({ can_reconnect: true, run_id: 'run-dup-unknown', status: 'in_progress', active_tasks: [] });

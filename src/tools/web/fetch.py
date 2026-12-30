@@ -20,6 +20,7 @@ from typing import Annotated, Any, List, Optional
 from langchain_core.tools import StructuredTool
 
 from src.llms import LLM, format_llm_content, make_api_call, maybe_disable_streaming
+from src.llms.api_call import ask_at_its_speed
 from src.tools.web.inhouse.sitemap import get_sitemap_summary
 from src.utils.tracking.tool_usage import log_io
 from src.tools.web.router import FetchRouter
@@ -295,13 +296,10 @@ async def _extract_with_llm(
     maybe_disable_streaming(llm)
 
     async def _call(extraction_llm: Any) -> Any:
-        return await asyncio.wait_for(
-            make_api_call(
-                llm=extraction_llm,
-                system_prompt=EXTRACTION_SYSTEM_PROMPT,
-                user_prompt=user_prompt,
-            ),
-            timeout=EXTRACTION_TIMEOUT,
+        return await make_api_call(
+            llm=extraction_llm,
+            system_prompt=EXTRACTION_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
         )
 
     # DALTON-HOOK(oauth-refresh-direct): this call bypasses the resilience
@@ -309,7 +307,11 @@ async def _extract_with_llm(
     # client needs the streaming flag applied again (mutation, not copy).
     from src.dalton.llm.oauth_refresh import call_with_oauth_refresh
 
-    result = await call_with_oauth_refresh(llm, _call, prepare=maybe_disable_streaming)
+    result = await call_with_oauth_refresh(
+        llm,
+        lambda c: ask_at_its_speed(c, _call, timeout=EXTRACTION_TIMEOUT),
+        prepare=maybe_disable_streaming,
+    )
 
     # Normalize content: extract text only, discard reasoning
     formatted = format_llm_content(result)

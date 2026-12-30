@@ -87,9 +87,10 @@ def _credential_kinds() -> Mapping[str, CredentialKind]:
 
 def _caller_values() -> Mapping[str, CallerValue]:
     from harness.config.core import USER_ID_VALUE
+    from src.dalton.sandbox_caller_identity import dalton_caller_values  # DALTON-HOOK(own-computers)
     from src.server.services.egress.builtin_parts import USER_ID
 
-    return {USER_ID_VALUE: USER_ID}
+    return {USER_ID_VALUE: USER_ID, **dalton_caller_values()}  # DALTON-HOOK(own-computers)
 
 
 def _relay_secret() -> None:

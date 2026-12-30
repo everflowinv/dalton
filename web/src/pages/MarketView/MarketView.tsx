@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useEffectEvent, useCallback, useMem
 import { NavigationType, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import * as z from 'zod/mini';
 import { Info, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { Loader } from '@/components/ui/loader';
 import { useToast } from '@/components/ui/use-toast';
@@ -71,29 +72,13 @@ import { layerAskContext } from './utils/layerAsk';
 import { draftKeys } from '@/lib/composerDrafts';
 import { navigateWithCrossPageSend, type CrossPageSendOptions } from '@/lib/dalton/crossPageSend'; // DALTON-HOOK(composer-drafts)
 import { SidebarReveal } from '@/components/Sidebar/SidebarReveal';
+import { useStableHandler } from '@/hooks/useStableHandler';
 import { usePageTabTitle } from '@/components/PageTabs/usePageTabTitle';
 
 // Stable identity for the pre-data render, so the reconcile effect's
 // `workspaces` dependency doesn't change on every render before the fetch
 // lands. React Query's structural sharing covers the loaded case.
 const EMPTY_WORKSPACES: Workspace[] = [];
-
-interface ChartMetadata {
-  chartMode?: string;
-  dateRange: { from: string; to: string };
-  dataPoints: number;
-  maDescription?: string;
-  rsiPeriod: number | null;
-  rsiValue?: string | null;
-  lastCandle: {
-    open: number;
-    high: number;
-    low: number;
-    close: number;
-    volume?: number;
-  };
-  [key: string]: unknown;
-}
 
 // Literal keys so the catalog key test sees every question.
 const QUICK_QUERY_KEYS = [
@@ -139,7 +124,7 @@ function MarketViewInner() {
   // spelling, so a `600519.SS` link, its header, pref and chart keys all read
   // `600519.SH` from the first render.
   const [selectedStock, setSelectedStock] = useState<string>(
-    () => displaySpelling(openingRoute.symbol || loadPref('symbol', 'GOOGL')) || 'GOOGL',
+    () => displaySpelling(openingRoute.symbol || loadPref('symbol', z.string(), 'GOOGL')) || 'GOOGL',
   );
   const [selectedStockDisplay, setSelectedStockDisplay] = useState<SymbolDisplayOverride | null>(null);
   usePageTabTitle(showWatchlistView ? null : selectedStock); // DALTON-HOOK(watchlist)
@@ -167,7 +152,7 @@ function MarketViewInner() {
     // back to the default instead of leaving the chart on an unknown key.
     const routed = openingRoute.timeframe;
     if (routed && INTERVALS.some(({ key }) => key === routed)) return routed;
-    const stored = loadPref('interval', '1day');
+    const stored = loadPref('interval', z.string(), '1day');
     return INTERVALS.some(({ key }) => key === stored) ? stored : '1day';
   });
   const layouts = useMarketLayouts(selectedStock);
@@ -254,7 +239,7 @@ function MarketViewInner() {
     setQuickQueryPicks(pickQuickQueryIndices());
   }, []);
 
-  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref<boolean>('chatHidden', false) === true);
+  const [chatHidden, setChatHidden] = useState(() => !openingRoute.returnTo && loadPref('chatHidden', z.boolean(), false));
   const showChat = useCallback(() => setChatHidden(false), []);
   const toggleChat = useCallback(() => {
     setChatHidden(!chatHidden);
@@ -282,7 +267,7 @@ function MarketViewInner() {
   // The Subagents pick lives here too, so a fold keeps it. The send carries
   // it into the thread it opens.
   const subagents = useThreadSubagents({ threadId: null });
-  // The thread's own effort and fast mode, held here for the same reason.
+  // The thread's own effort and speed, held here for the same reason.
   const tuning = useThreadTuning({ threadId: null });
   // DALTON-HOOK(model-picker-races): mirror ChatView/MarketChatPanel — clear local standard effort when mobile FAB picks an Antigravity variant
   const handlePickMobileModel = useDaltonModelPickerWithEffortClear(threadModel.pickModel, tuning.clearLocalEffort);
@@ -588,68 +573,23 @@ function MarketViewInner() {
       <button type="button" className="tap-target underline" onClick={cancelCapture}>{t('common.cancel')}</button>
     </div>
   );
-  const captureChart = useCallback(async (request: number) => {
-    const target = layoutRef.current;
-    if (target && layout) {
-      try {
-        const { captureLayoutContext } = await import('@/packs/finance/marketLayouts/captureLayout');
-        const image = await captureLayoutContext(target, readLayout);
-        if (!image || request !== captureRequest.current || target !== layoutRef.current) return;
-        setChartImage(image.png);
-        setChartImageDesc([selectedStock, layout.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + image.context + '\n' + image.report);
-      } catch {
-        if (request !== captureRequest.current || target !== layoutRef.current) return;
-        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      }
-      return;
-    }
-    const dataUrl = await chartRef.current?.captureChartAsDataUrl();
-    if (request !== captureRequest.current) return;
-    if (!dataUrl || !chartRef.current) {
-      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
-      return;
-    }
-
-    // Build rich description from available metadata
-    const meta = chartRef.current.getChartMetadata?.() as ChartMetadata | null;
-    const intervalLabel = selectedInterval === '1day' ? 'Daily' : selectedInterval;
-    const companyName = stockInfo?.Name || selectedStockDisplay?.name || selectedStock;
-    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange || '';
-
-    const parts = [`Chart: ${selectedStock} (${companyName})${exchange ? ` — ${exchange}` : ''}`];
-    if (meta?.chartMode) parts.push(`Chart mode: ${meta.chartMode}`);
-    parts.push(`Interval: ${intervalLabel}`);
-
-    if (meta) {
-      parts.push(`Date range: ${meta.dateRange.from} to ${meta.dateRange.to} (${meta.dataPoints} bars)`);
-
-      if (meta.maDescription) {
-        parts.push(`Moving Averages shown: ${meta.maDescription}`);
-      }
-      if (meta.rsiPeriod != null) parts.push(`RSI(${meta.rsiPeriod}): ${meta.rsiValue ?? 'N/A'}`);
-
-      const c = meta.lastCandle;
-      // Prompt text for the model, not display: pinned so it reads the same
-      // digits whatever the browser's locale.
-      parts.push(`Latest candle — O: ${c.open} H: ${c.high} L: ${c.low} C: ${c.close} Vol: ${c.volume?.toLocaleString('en-US')}`);
-    }
-
+  const layoutWords = useStableHandler(() => {
+    const data = readLayout();
+    return data && [selectedStock, layout?.name, INTERVAL_LABEL[layoutInterval]].join(' · ') + '\n' + data;
+  });
+  // What the page around the single chart says of it, for the picture's description.
+  const quoteLines = useStableHandler((): string[] => {
+    const companyName = stockInfo?.Name || selectedStockDisplay?.name;
+    const exchange = stockInfo?.Exchange || selectedStockDisplay?.exchange;
+    const lines = companyName ? [`Company: ${companyName}${exchange ? ` (${exchange})` : ''}`] : [];
     // A bar replay shows the chart as it stood at a past bar: every figure
     // here is as of that bar, never today's.
     const replayed = describeReplay(replayView.get(), quote);
-    if (replayed) {
-      parts.push(...replayed);
-      setChartImage(dataUrl);
-      setChartImageDesc(parts.join('\n'));
-      return;
-    }
+    if (replayed) return [...lines, ...replayed];
 
-    const overview = overviewData;
-    if (overview?.quote) {
-      if (overview.quote.yearHigh != null) parts.push(`52-week high: ${overview.quote.yearHigh}`);
-      if (overview.quote.yearLow != null) parts.push(`52-week low: ${overview.quote.yearLow}`);
-    }
-
+    const range = overviewData?.quote;
+    if (range?.yearHigh != null) lines.push(`52-week high: ${range.yearHigh}`);
+    if (range?.yearLow != null) lines.push(`52-week low: ${range.yearLow}`);
     if (displayPrice) {
       // The header's own currency: the row's code, or none for an index level.
       const code = quote.currency;
@@ -657,12 +597,34 @@ function MarketViewInner() {
       const change = displayPrice.change != null && displayPrice.changePercent != null
         ? ` (${formatMoney(displayPrice.change, code, 'en-US', { signed: true, upTo })} / ${displayPrice.changePercent.toFixed(2)}%)`
         : '';
-      parts.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
+      lines.push(`Real-time price: ${formatMoney(displayPrice.price, code, 'en-US', { upTo })}${change}`);
     }
-
-    setChartImage(dataUrl);
-    setChartImageDesc(parts.join('\n'));
-  }, [layout, layoutInterval, readLayout, toast, t, selectedStock, selectedInterval, stockInfo, selectedStockDisplay, overviewData, displayPrice, quote, replayView]);
+    return lines;
+  });
+  const captureChart = useCallback(async (request: number) => {
+    const target = layoutRef.current;
+    if (target && layout) {
+      try {
+        const { captureLayout } = await import('@/packs/finance/chartCapture/captureChart');
+        const image = await captureLayout(target, layoutWords);
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        setChartImage(image.png);
+        setChartImageDesc(image.report);
+      } catch {
+        if (request !== captureRequest.current || target !== layoutRef.current) return;
+        toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      }
+      return;
+    }
+    const image = await chartRef.current?.snapshot(quoteLines).catch(() => null);
+    if (request !== captureRequest.current) return;
+    if (!image) {
+      toast({ variant: 'destructive', title: t('context.quote.imageFailed') });
+      return;
+    }
+    setChartImage(image.png);
+    setChartImageDesc(image.report);
+  }, [layout, layoutWords, toast, t, quoteLines]);
 
   const handleCaptureChartForContext = useCallback(async () => {
     // DALTON-HOOK(chat-attachment-count): reject capturing a new screenshot when already at MAX_FILES
@@ -683,7 +645,7 @@ function MarketViewInner() {
   }, [captureChart, chartImage, t, toast]);
 
   const handleSendMessage = useCallback(async ({ message, files, commands, modelOptions }: ComposerSend) => { // DALTON-HOOK(composer-drafts)
-    const { model, reasoningEffort, fastMode, ...crossPageSend } = modelOptions as typeof modelOptions & CrossPageSendOptions;
+    const { model, reasoningEffort, speed, ...crossPageSend } = modelOptions as typeof modelOptions & CrossPageSendOptions;
     const send = buildMarketSendContexts(selectedStock || '', visibleInterval, collectViews(), readLayout(), commands);
     const { contexts } = send;
     if (chartImage) {
@@ -732,7 +694,7 @@ function MarketViewInner() {
           ...(attachmentMeta ? { attachmentMeta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...tuning.toSend,
       });
     } catch (error) {
@@ -968,7 +930,7 @@ function MarketViewInner() {
               onToggleSubagents={subagents.setAllowed}
               tuning={tuning.tuning}
               onPickReasoningEffort={tuning.setReasoningEffort}
-              onPickFastMode={tuning.setFastMode}
+              onPickSpeed={tuning.setSpeed}
               workspaces={selectableWorkspaces}
               selectedWorkspaceId={selectedWorkspaceId}
               onWorkspaceChange={pickWorkspace}

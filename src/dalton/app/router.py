@@ -1129,7 +1129,9 @@ async def get_workspace_sharing_endpoint(
     from src.server.database.home_workspace import is_home_stand_in_row, is_reserved_row
     from src.dalton.access_tiers import classify_owner_tier, get_user_tier, is_admin_user
     from src.dalton.settings import is_dalton_auth_enabled
+    from src.dalton.own_computers import is_own_computer_kind
     from src.dalton.sharing import (
+        OWN_COMPUTER_SHARING_REASON,
         can_edit_workspace_sharing,
         get_workspace_sharing,
         is_former_home_row,
@@ -1233,6 +1235,21 @@ async def get_workspace_sharing_endpoint(
             "updated_at": None,
         }
 
+    if is_own_computer_kind(ws.get("computer_kind")):
+        if owner_id != uid:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        return {
+            "workspace_id": str(ws["workspace_id"]),
+            "shared": False,
+            "is_home": False,
+            "can_edit": False,
+            "can_edit_team_memory": False,
+            "owner_external": False,
+            "disabled_reason": OWN_COMPUTER_SHARING_REASON,
+            "updated_by": None,
+            "updated_at": None,
+        }
+
     can_edit = can_edit_workspace_sharing(ws, uid)
     if not can_edit:
         if is_dalton_auth_enabled():
@@ -1274,7 +1291,9 @@ async def update_workspace_sharing_endpoint(
     from src.dalton.access_tiers import is_admin_user
     from src.dalton.auth_guards import raise_external_member_forbidden
     from src.dalton.settings import is_dalton_auth_enabled
+    from src.dalton.own_computers import is_own_computer_kind
     from src.dalton.sharing import (
+        OWN_COMPUTER_SHARING_REASON,
         can_edit_workspace_sharing,
         is_former_home_row,
         require_team_reader,
@@ -1342,6 +1361,17 @@ async def update_workspace_sharing_endpoint(
         if owner_id != uid:
             raise HTTPException(status_code=404, detail="Workspace not found")
         raise_external_member_forbidden("外部成员的工作区不支持共享")
+
+    if is_own_computer_kind(ws.get("computer_kind")):
+        if owner_id != uid:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": OWN_COMPUTER_SHARING_REASON,
+                "message": "这个工作区在你自己的电脑上，只有你能看到。",
+            },
+        )
 
     if not can_edit_workspace_sharing(ws, uid):
         raise HTTPException(

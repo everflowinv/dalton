@@ -32,6 +32,7 @@ from src.server.services.history.replay.pages import PageBudget, ReplayPage
 from src.server.services.history.replay import borrowed as borrowed_mod
 from src.server.services.history.replay.lines import Line, line_of
 from src.server.services.shared_workspaces import access as shared_ws_access
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

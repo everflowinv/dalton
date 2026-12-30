@@ -33,11 +33,13 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "DALTON_CALLER_TOKEN_VALUE",
     "abound_caller_from_config",
     "bound_caller",
     "bound_caller_from_config",
     "caller_env",
     "clamp_caller_tier",
+    "dalton_caller_values",
     "is_system_caller_id",
     "normalize_caller_tier",
     "resolve_caller_tier",
@@ -47,6 +49,9 @@ __all__ = [
     "verify_caller_token",
     "verify_caller_token_live",
 ]
+
+DALTON_CALLER_TOKEN_VALUE = "dalton_caller_token"
+_RELAYED_CALLER_TOKEN_TTL_S = 300
 
 _CALLER_TOKEN_HKDF_INFO = b"dalton-bridge-caller-v1"
 _DEFAULT_EXP_FALLBACK_S = 21600
@@ -566,3 +571,23 @@ def caller_env() -> dict[str, str]:
         if signed:
             env["DALTON_CALLER_TOKEN"] = signed
     return env
+
+
+async def _sign_relayed_caller_token(caller: Any) -> str:
+    """Mint a short-lived ``X-Dalton-Caller-Token`` for one relayed request.
+
+    Raises instead of returning ``None`` so a signing failure never downgrades
+    the relayed request into an anonymous call.
+    """
+    exp = int(time.time()) + _RELAYED_CALLER_TOKEN_TTL_S
+    token = await sign_caller_token_for_user(caller.user_id, exp=exp)
+    if not token:
+        raise RuntimeError("failed to sign caller token for relayed request")
+    return token
+
+
+def dalton_caller_values() -> dict[str, Any]:
+    """CallerValue registrations contributed by Dalton to ``server.mcp``."""
+    from src.server.services.egress.builtin_parts import CallerValue
+
+    return {DALTON_CALLER_TOKEN_VALUE: CallerValue(value=_sign_relayed_caller_token)}

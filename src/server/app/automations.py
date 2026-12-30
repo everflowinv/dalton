@@ -665,7 +665,7 @@ async def update_automation(
         expected_cv = extract_expected_config_version(request)
         if unchanged_rp_observed_cv is not None:
             expected_cv = unchanged_rp_observed_cv
-        fields = request.model_dump(exclude_none=True)
+        fields = request.saved_fields()
         # DALTON-HOOK(report-delivery): never persist an explicit null report_profile key
         if (
             report_profile_plan is None

@@ -7,7 +7,7 @@ import { authSessionCheck } from '@/lib/authResets';
 import type { PromptSuggestion } from '@/lib/promptSuggestions';
 import { api } from '@/api/client';
 import { writePackContext, type PackRequestContext } from '@/packs/wire';
-import type { ArtifactCommentSendFields, CommentSend, WorkflowRunStatus } from '@/types/api';
+import type { ArtifactCommentSendFields, CommentSend, Speed, WorkflowRunStatus } from '@/types/api';
 import type { CancelOutcome, HeldSteer } from '../cancelOutcome';
 import { bearerTokenOf, refreshAccessToken } from '@/lib/authToken';
 import { PING_STREAM_BEAT_MS, RUN_STREAM_BEAT_MS, watchStreamSilence } from '@/lib/streamSilence';
@@ -72,7 +72,7 @@ interface StreamTurnOptions {
   onEvent?: OnStreamEvent;
   llmModel?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /** Called with the run id from the response headers, before the first
    *  event, so a disconnect that early still knows which run to rejoin. */
   onRunIdResolved?: ((runId: string, threadId: string | null) => void) | null;
@@ -97,6 +97,8 @@ export interface SendChatMessageOptions extends StreamTurnOptions {
   /** Only steer a running turn: with none running the server refuses the
    *  send as `not_running` instead of starting one. */
   steerOnly?: boolean;
+  /** Queue the message for the next turn should one be running. */
+  nextTurn?: boolean;
   /** File comments the message sends, which the server takes under the
    *  request key: a retransmit under the same key sends them once. The
    *  message is then the note typed with them, and may be empty. Where the
@@ -145,7 +147,7 @@ export async function sendChatMessageStream(
     expectedLatestRunId = null,
     llmModel = null,
     reasoningEffort = null,
-    fastMode = null,
+    speed = null,
     platform = null,
     device = null,
     onRunIdResolved = null,
@@ -154,6 +156,7 @@ export async function sendChatMessageStream(
     threadSettings = {},
     requireSideChat = false,
     steerOnly = false,
+    nextTurn = false,
     artifactComments = null,
     keepFullContext = false,
     packContext = null,
@@ -171,6 +174,7 @@ export async function sendChatMessageStream(
   if (requestKey) body.request_key = requestKey;
   if (requireSideChat) body.require_side_chat = true;
   if (steerOnly) body.steer_only = true;
+  if (nextTurn) body.next_turn = true;
   if (artifactComments?.ids.length) {
     const fields: ArtifactCommentSendFields = { artifact_comment_ids: [...artifactComments.ids], reading: artifactComments.reading };
     Object.assign(body, fields);
@@ -189,7 +193,7 @@ export async function sendChatMessageStream(
   }
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (platform) body.platform = platform;
   if (device) body.device = device;
   if (threadSettings.subagentsAllowed !== undefined) body.subagents_allowed = threadSettings.subagentsAllowed;
@@ -221,7 +225,7 @@ export async function sendRetryStream(
   onEvent: (event: Record<string, unknown>) => void = () => {},
   llmModel: string | null = null,
   reasoningEffort: string | null = null,
-  fastMode: boolean | null = null,
+  speed: Speed | null = null,
   onRunIdResolved: ((runId: string, threadId: string | null) => void) | null = null,
   signal: AbortSignal | null = null,
   requestKey: string | null = null,
@@ -235,7 +239,7 @@ export async function sendRetryStream(
   if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (requestKey) body.request_key = requestKey;
   if (runId) body.run_id = runId;
   if (additionalContext) body.additional_context = additionalContext;
@@ -277,6 +281,15 @@ export async function cancelWorkflow(
     params: runId ? { run_id: runId } : undefined,
   });
   return data;
+}
+
+/** Runs the turn that waits for its computer now, on what it can do without
+ *  it. Refused with a 409 once the wait is over. */
+export async function answerWithoutComputer(threadId: string, runId: string): Promise<void> {
+  await api.post(`/api/v1/threads/${threadId}/answer-without-computer`, undefined, {
+    // Bounded, as the cancel call is: the row offers no way out while it asks.
+    timeout: 15_000, params: { run_id: runId },
+  });
 }
 
 /** A settled run's times, epoch ms on the server's clock, as a replay gives
@@ -395,6 +408,9 @@ export type WorkflowStatusResponse = Partial<ThreadReportBackStatus> & {
   // backend's read failed.
   token_totals?: ThreadTokenTotals | null;
   next_summary?: NextSummary | null;
+  // The latest run ended for want of its computer and runs again by itself
+  // once that is back (`readComputerWait`); null when it does not wait.
+  waiting_for_computer?: unknown;
   // The user's steers an errored turn left queued, oldest first: the next
   // turn on the thread reads them. Absent on older backends.
   pending_steers?: HeldSteer[];
@@ -900,6 +916,15 @@ export async function sendSteerNow(threadId: string, requestKey: string): Promis
   return data?.sent_now === true;
 }
 
+/** Takes back a message no turn has read: the message, or null when a turn
+ *  already has it. */
+export async function takeBackSteer(threadId: string, requestKey: string): Promise<HeldSteer | null> {
+  const { data } = await api.delete(
+    `/api/v1/threads/${encodeURIComponent(threadId)}/steers/${encodeURIComponent(requestKey)}`,
+  );
+  return data?.returned ?? null;
+}
+
 /** {@link sendSteerNow} for a message to a background task, by its `input_id`. */
 export async function sendSubagentMessageNow(threadId: string, taskId: string, inputId: string): Promise<boolean> {
   const { data } = await api.post(
@@ -1020,7 +1045,7 @@ export async function sendHitlResponse(
     onEvent = () => {},
     llmModel = null,
     reasoningEffort = null,
-    fastMode = null,
+    speed = null,
     onRunIdResolved = null,
     signal = null,
     requestKey = null,
@@ -1035,7 +1060,7 @@ export async function sendHitlResponse(
   if (requireSideChat) body.require_side_chat = true;
   if (llmModel) body.llm_model = llmModel;
   if (reasoningEffort) body.reasoning_effort = reasoningEffort;
-  if (fastMode != null) body.fast_mode = fastMode;
+  if (speed != null) body.speed = speed;
   if (requestKey) body.request_key = requestKey;
   return await postSSEStream(`/api/v1/threads/${threadId}/messages`, body, { onEvent, onRunIdResolved, signal });
 }

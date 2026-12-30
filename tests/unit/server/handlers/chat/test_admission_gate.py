@@ -594,3 +594,20 @@ async def test_a_hand_off_naming_a_model_steers_only_a_turn_running_on_it(
                 )
             assert exc_info.value.status_code == 409
             admit.assert_not_awaited()
+
+
+def test_a_message_held_for_the_next_turn_may_carry_files():
+    from src.server.handlers.chat.admission_gate import steer_allowed
+    from src.server.models.chat import ChatRequest
+
+    def allowed(**over):
+        request = ChatRequest(
+            messages=[{"role": "user", "content": "read this"}],
+            additional_context=[{"type": "image", "data": "data:image/png;base64,AA=="}],
+            **over,
+        )
+        return steer_allowed(request, dispatched=False, steerable=True)
+
+    # DALTON-HOOK(chat-large-upload): Dalton stages inline files on steers too (needs_own_turn skips them).
+    assert allowed()
+    assert allowed(next_turn=True)

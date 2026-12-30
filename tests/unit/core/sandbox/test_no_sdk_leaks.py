@@ -18,6 +18,11 @@ ALLOWED_DAYTONA_IMPORTS = {
     "src/harness/core/sandbox/providers/_daytona_stream.py",
     "src/harness/core/sandbox/providers/daytona_runtime.py",
     "src/harness/core/sandbox/providers/daytona_secrets.py",
+    "src/harness/core/sandbox/providers/_daytona_v2_client.py",
+    "src/harness/core/sandbox/providers/_daytona_v2_exec.py",
+    "src/harness/core/sandbox/providers/daytona_v2.py",
+    "src/harness/core/sandbox/providers/daytona_v2_runtime.py",
+    "src/harness/core/sandbox/providers/daytona_v2_secrets.py",
 }
 
 SRC_ROOT = Path(__file__).resolve().parents[4] / "src"
@@ -146,6 +151,7 @@ ALLOWED_ASYNCSSH_IMPORTS = {
     "src/harness/core/sandbox/providers/_ssh_algorithms.py",
     # The tunnel gateway is an SSH server of its own, run beside the backend.
     "src/server/ssh_gateway/server.py",
+    "src/server/ssh_gateway/uplink.py",
     "src/server/ssh_gateway/admission.py",
     "src/server/ssh_gateway/algorithms.py",
     "src/server/ssh_gateway/relay.py",

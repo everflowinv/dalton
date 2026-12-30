@@ -1,4 +1,6 @@
 import { api, ApiError } from '@/api/client';
+import type { HeldFile } from '@/components/ui/chat-input.types';
+import type { Attachment } from '@/types/sse';
 import { inferImageMimeType, type AttachmentMeta } from '@/pages/ChatAgent/utils/fileUpload';
 import {
   CHAT_UPLOAD_PART_SIZE,
@@ -450,6 +452,37 @@ export function applyRestagedMeta(
       readyAt: fresh.readyAt,
     };
   });
+}
+
+/**
+ * Splits server attachment metadata from a returned/edited steer (after refresh,
+ * when this tab no longer holds the original `QueuedSend`) into files that can
+ * still be restored via their live server reference (`upload_id` / `attachment_id`)
+ * and whether any attachment could not be restored.
+ */
+export function returnedSteerFilesOf(
+  attachments: readonly Attachment[] | undefined,
+): { files: HeldFile[]; lost: boolean } {
+  if (!attachments?.length) return { files: [], lost: false };
+  const files: HeldFile[] = [];
+  let lost = false;
+  for (const a of attachments) {
+    const uploadId = typeof a.upload_id === 'string' && a.upload_id ? a.upload_id : undefined;
+    const attachmentId = typeof a.attachment_id === 'string' && a.attachment_id ? a.attachment_id : undefined;
+    if (a.missing === true || a.status === 'missing' || (!uploadId && !attachmentId)) {
+      lost = true;
+      continue;
+    }
+    const mime = (typeof a.mime_type === 'string' && a.mime_type)
+      || (a.type === 'pdf' ? 'application/pdf' : a.type === 'image' ? 'image/png' : 'application/octet-stream');
+    files.push({
+      file: new File([], a.name, { type: mime }),
+      type: mime,
+      ...(uploadId ? { uploadId } : {}),
+      ...(attachmentId ? { attachmentId } : {}),
+    });
+  }
+  return { files, lost };
 }
 
 /**

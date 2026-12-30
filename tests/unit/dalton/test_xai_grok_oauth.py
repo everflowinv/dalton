@@ -1185,6 +1185,8 @@ async def test_responses_stream_failed_error_zero_chunks_billing_fallback_and_no
         request_model: str | None = None,
         is_byok: bool = True,
         reasoning_effort: str | None = None,
+        waited_on: bool = False,
+        timeout: float | None = None,
         disable_tracing: bool = True,
         return_token_usage: bool = True,
         ignore_custom_models: bool = False,

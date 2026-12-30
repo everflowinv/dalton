@@ -1,7 +1,8 @@
 """What a turn takes over from the turn before it: the report-back pair of an
 interrupted summary, the automation run and the group chat call a resumed or
 retried turn answers, and the automation firing of a turn a restart stopped
-and whether anyone was watching it.
+and whether anyone was watching it, and the speed of a run whose work it
+carries on.
 
 Each is a pure function of the attempts the turn may continue, read once at
 its start (``prior_attempt``). A read failure fails the turn start: a turn
@@ -11,12 +12,22 @@ expires, or send as if it had no run.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field  # DALTON-HOOK(automation-continuation-identity)
 from typing import Any, Dict, Optional
 
+from src.llms.preferences import RunUse
 from src.server.contracts.handoff_keys import report_back_meta, report_back_thread_of
-from src.server.contracts.status import is_restart_interrupted, restart_resume_expired
-from src.server.contracts.turn_kinds import run_unwatched
+from src.server.contracts.status import (
+    is_computer_lost_stop,
+    is_restart_interrupted,
+    restart_resume_expired,
+)
+from src.server.contracts.turn_kinds import (
+    RUN_SPEED_META,
+    WAKE_QUERY_TYPES,
+    is_notification_type,
+    run_unwatched,
+)
 from src.server.database.runs.hook_jobs import MENTION_RUN_META
 
 
@@ -114,14 +125,14 @@ def carried_run(request, prior: PriorAttempt) -> Optional[str]:
 
 def answers_on(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
     """The attempt this turn continues (``_continued``) and answers the group
-    chat calls of. Past the hour a restart's resume may come in, the
+    chat calls of. Past the time its resume may come in, the
     server's own turn is another matter's."""
     prev = _continued(request, prior)
     if (
         prev is not None
         and getattr(request, "query_type", None) == "system"
         and is_restart_interrupted(prev)
-        and restart_resume_expired(prev["cancel_requested_at"])
+        and restart_resume_expired(prev)
     ):
         return None
     return prev
@@ -196,6 +207,16 @@ async def _report_source_firing(request, thread_id: str) -> dict:
     }
 
 
+def carried_wait(request, prior: PriorAttempt) -> Optional[Dict[str, Any]]:
+    """The stopped attempt this turn continues, whose wait for its computer
+    goes on in this one (``computer_wait.ComputerWait.begin``), or whose wait
+    ran out and whose message is sent again, as old as it is."""
+    sent_again = prior.retried if getattr(request, "retry_of_run_id", None) else None
+    if is_computer_lost_stop(sent_again):
+        return sent_again
+    return _continued(request, prior)
+
+
 def carried_firing(request, prior: PriorAttempt) -> dict:
     """START metadata naming the automation firing of a turn a restart
     stopped, which settled nothing, for the turn that takes it over: its
@@ -223,6 +244,54 @@ def carried_firing(request, prior: PriorAttempt) -> dict:
     return {}
 
 
+async def turn_speed(
+    request, thread: Optional[Dict[str, Any]], thread_id: str, *, resent: bool = False
+) -> tuple[Optional[str], RunUse]:
+    """The speed a turn asks for, None for its chat's, and what the turn is
+    for, whose own setting can stand in front of it (``RunUse``).
+
+    A speed the request names is the turn's. One it does not is that of the
+    thread's latest run, on a turn the server posts to go on with it:
+
+    - the resume of a run a restart stopped, or its input sent again
+      (``resent``), which is that same run, so no setting stands in front;
+    - a report posted right after an automation's run, on what it left going;
+    - on a thread an automation started, any such turn until a person writes
+      there. In a person's own chat a wake is the chat's.
+
+    A group chat's call is its caller's, whatever ran before it. Asked before
+    the turn starts, so it reads the latest run itself.
+    """
+    query_type = getattr(request, "query_type", None)
+    use: RunUse = "wakeup" if query_type in WAKE_QUERY_TYPES else "chat"
+    if named := getattr(request, "speed", None):
+        return named, "chat"
+    report = getattr(request, "report_source", None)
+    posted = is_notification_type(query_type) and getattr(report, "kind", None) != "mention"
+    if not (posted or resent):
+        return None, use
+    from src.server.database.conversation.senders import person_wrote
+    from src.server.database.runs import lifecycle as tl_db
+
+    latest = await tl_db.get_latest_attempt(thread_id)
+    meta = (latest or {}).get("metadata") or {}
+    ran = meta.get(RUN_SPEED_META)
+    if ran is None:
+        return None, use
+    if (
+        (resent or query_type == "system")
+        and is_restart_interrupted(latest)
+        and not restart_resume_expired(latest)
+    ):
+        return ran, "chat"
+    if posted and (
+        (query_type == "system" and meta.get("automation_id"))
+        or ((thread or {}).get("started_by") == "automation" and not await person_wrote(thread_id))
+    ):
+        return ran, use
+    return None, use
+
+
 def carried_unwatched(request, prior: PriorAttempt) -> Optional[bool]:
     """Whether nobody watched the turn a restart stopped, as recorded on its
     run, for the server's own turn that resumes it; None for any other turn,
@@ -242,9 +311,7 @@ def carried_unwatched(request, prior: PriorAttempt) -> Optional[bool]:
     if getattr(request, "query_type", None) != "system":
         return None
     prev = prior.latest
-    if not is_restart_interrupted(prev) or restart_resume_expired(
-        prev["cancel_requested_at"]
-    ):
+    if not is_restart_interrupted(prev) or restart_resume_expired(prev):
         return None
     return run_unwatched(prev)
 

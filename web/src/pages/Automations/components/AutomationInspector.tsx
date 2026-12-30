@@ -7,6 +7,7 @@ import { HeaderButton, ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useLocale } from '@/hooks/useLocale';
 import { useModelName } from '@/hooks/useModelName';
+import { SPEED_LABELS } from '@/lib/modelTuning';
 import { useNow } from '@/hooks/useNow';
 // DALTON-HOOK(automation-effort): format stored reasoning_effort label in automation inspector
 import { effortLabelFor } from '@/lib/modelTuning';
@@ -366,6 +367,12 @@ export default function AutomationInspector({
             <>
               <dt>{t('chatView:chat.modelSelector.reasoningEffort')}</dt>
               <dd>{effortLabelFor(t, a.reasoning_effort) ?? a.reasoning_effort}</dd>
+            </>
+          )}
+          {a.speed && (
+            <>
+              <dt>{t('automation:speed')}</dt>
+              <dd>{t(SPEED_LABELS[a.speed])}</dd>
             </>
           )}
           <dt>{t('automation:threadStrategy')}</dt>

@@ -1,33 +1,14 @@
-# Takes off this PC what connecting it added.
+# Takes off this PC what connecting it added. -Disconnect, which the desktop app
+# runs, leaves our environment with its files, for the next connection to use,
+# and this in Installed apps to delete it with.
+param([switch]$Disconnect)
 $ErrorActionPreference = 'Stop'
-$product = PRODUCT
-$deployment = DEPLOYMENT
-$folder = $PSScriptRoot
-$registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+# include windows_common.ps1
 $env:WSL_UTF8 = '1'
 $env:WSLENV = 'LANGALPHA_RUN/u:LANGALPHA_TO/up'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$key = "langalpha-$deployment"
-$helpers = "`$HOME/.langalpha/helpers/$deployment"
 
 function Get-Name($id) { (Get-ItemProperty "$registry\Lxss\$id" -ErrorAction SilentlyContinue).DistributionName }
-function Invoke-Linux($name, $user, $script) {
-  $env:LANGALPHA_RUN = $script.Replace("`r", '')
-  $as = @(if ($user) { '-u', $user })
-  & wsl.exe -d $name @as --exec sh -c 'printenv LANGALPHA_RUN >/dev/null || exit 8; printenv LANGALPHA_RUN | sh'
-}
-
-function Get-Keeper($id) { Get-ScheduledTask "$key-$id" -ErrorAction SilentlyContinue }
-
-# Stopping a task ends conhost, not what it holds the environment open with.
-function Stop-Keeper($task) {
-  $null = $task | Disable-ScheduledTask -ErrorAction Stop
-  $task | Stop-ScheduledTask -ErrorAction Stop
-  $held = $task.Actions[0].Arguments -replace '^--headless ', ''
-  # With all it started, or what starts the environment again would.
-  Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe' OR Name = 'cmd.exe'" | Where-Object { $_.CommandLine -eq $held } |
-    ForEach-Object { & cmd.exe /d /c "taskkill.exe /f /t /pid $($_.ProcessId) >nul 2>nul" }
-}
 
 # Copies the home, and any workspaces in a hidden folder there or outside it.
 # Says "copied" only once every path listed here is there and no other, none
@@ -126,9 +107,10 @@ function Stop-Linux($name) {
 $lock = $null
 try {
   try { $lock = [IO.File]::Open("$folder\lock", 'OpenOrCreate', 'ReadWrite', 'None') }
-  catch { throw "$product is being set up or removed in another window. Finish there first." }
-  $id = Get-Content -LiteralPath "$folder\environment" -ErrorAction SilentlyContinue
+  catch { throw (Say "$product is being set up, fixed or removed in another window. Finish there first." "$product 正在另一个窗口中安装、修复或移除。请先在那里完成。") }
+  $id = (Get-Own).Id
   $own = if ($id) { Get-Name $id }
+  $stays = if ($Disconnect) { $own; $own = $null }
   Write-Host "This disconnects this PC from $product at $(SERVER)."
   $typed = ''
   if ($own) {
@@ -137,7 +119,7 @@ try {
     Write-Host "  1  First copy the workspaces to $copy (recommended)"
     Write-Host '  2  Delete them'
     do { $typed = (Read-Host 'Type a number, press Enter for 1, or Ctrl+C to stop').Trim() } until ($typed -in '', '1', '2')
-  } else {
+  } elseif (-not $Disconnect) {
     $null = Read-Host 'Press Enter to continue, or Ctrl+C to stop'
   }
 
@@ -172,40 +154,50 @@ try {
       if ($left -ne $folder -and (Test-Path -LiteralPath $left) -and -not (Get-ChildItem -LiteralPath $left -Force)) { Remove-Item -LiteralPath $left }
     }
   }
-  foreach ($line in @(Get-Content -LiteralPath "$folder\connected" -ErrorAction SilentlyContinue)) {
+  $connected = @(Get-Content -LiteralPath "$folder\connected" -ErrorAction SilentlyContinue)
+  # One that does not start has nothing running to take out.
+  if ($stays -and (Test-Starts (Get-Own))) { $connected += "$id agent" }
+  foreach ($line in $connected) {
     $linux, $login = $line -split ' ', 2
     $name = Get-Name $linux
     if ($name) {
       # 1 is no such login, which left nothing connected.
       Invoke-Linux $name root "id -- '$login'" | Out-Null
       if ($LASTEXITCODE -eq 1) { continue }
-      Invoke-Linux $name $login @"
-cd "$helpers" 2>/dev/null || exit 0
-if [ -e package-id ]; then /usr/bin/langalpha-helper disconnect $deployment
-elif [ -e uninstall.sh ]; then sh uninstall.sh; fi
-"@ | Out-Host
-      if ($LASTEXITCODE) { throw "The helper in $name could not be removed. Start $name and try again." }
+      if (-not (Remove-Helper $name $login)) { throw (Say "The helper in $name could not be removed. Start $name and try again." "无法移除 $name 中的助手。请启动 $name 后重试。") }
     }
   }
   # Every one made here, as a distribution deleted by hand leaves its own.
   Get-Content -LiteralPath "$folder\tasks" -ErrorAction SilentlyContinue | ForEach-Object { Get-Keeper $_ } | ForEach-Object { Stop-Keeper $_; $_ | Unregister-ScheduledTask -Confirm:$false -ErrorAction Stop }
-  $link = Get-Content -LiteralPath "$folder\shortcut" -Encoding UTF8 -ErrorAction SilentlyContinue
-  if ($link) { Remove-Item -LiteralPath $link -ErrorAction SilentlyContinue }
-  $lock.Dispose()
-  Remove-Item "$registry\Uninstall\$key" -ErrorAction SilentlyContinue
+  if ($stays) { $null = Test-Wsl "--terminate $stays" 30 }
+  Get-Content -LiteralPath "$folder\shortcut" -Encoding UTF8 -ErrorAction SilentlyContinue |
+    ForEach-Object { Remove-Item -LiteralPath $_ -ErrorAction SilentlyContinue }
+  foreach ($entry in $(if (-not $stays) { "$registry\Uninstall\$key" }), "$registry\Notifications\Settings\$key", "$classes\AppUserModelId\$key", "$classes\$key" | Where-Object { $_ }) {
+    Remove-Item $entry -Recurse -ErrorAction SilentlyContinue
+  }
+  if ($stays) {
+    Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -notin 'environment', 'uninstall.ps1', 'lock' } | Remove-Item
+    Write-Result ok
+    return
+  }
   # A disk nothing here accounts for is not this script's to delete.
   $disks = @(Get-ChildItem -LiteralPath $folder -Recurse -Filter *.vhdx)
-  if ($disks) { Write-Host "Left in place, as Windows does not list what it belongs to: $($disks.FullName -join ', ')" }
-  else {
-    Remove-Item -LiteralPath $folder -Recurse -Force
-    $shared = Split-Path $folder
-    if (-not (Get-ChildItem -LiteralPath $shared)) { Remove-Item -LiteralPath $shared }
+  $left = @($disks.FullName; Get-Added | ForEach-Object { "$($_.Disk)\ext4.vhdx" }) | Where-Object { $_ } | Select-Object -Unique
+  if ($left) { Write-Host "Left in place, as it is not in use here and may hold files: $($left -join ', ')" }
+  if (-not $disks) { Get-ChildItem -LiteralPath $folder -Force | Where-Object { $_.Name -ne 'lock' } | Remove-Item -Recurse -Force }
+  # Last, as a setup may be waiting for it, whose folder this then is.
+  $lock.Dispose()
+  Remove-Item -LiteralPath "$folder\lock" -ErrorAction SilentlyContinue
+  foreach ($empty in $folder, (Split-Path $folder)) {
+    if (-not (Get-ChildItem -LiteralPath $empty -Force)) { Remove-Item -LiteralPath $empty }
   }
   if ($own -and $typed -ne '2') { Invoke-Item -LiteralPath $copy }
   Write-Host "Done. The computer stays listed in $product, offline, until you remove it there."
+  Write-Result ok
 } catch {
   Write-Host $_.Exception.Message -ForegroundColor Red
+  Write-Result failed $_.Exception.Message
 } finally {
   if ($lock) { $lock.Dispose() }
 }
-$null = Read-Host 'Press Enter to close'
+if (-not $app) { $null = Read-Host 'Press Enter to close' }

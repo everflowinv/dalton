@@ -1055,6 +1055,21 @@ async def republish_workspace_monitor(
         raise
 
     workspace_owner_id = await _resolve_workspace_owner_id(monitor)
+    if caller_id != workspace_owner_id and monitor.workspace_id:
+        from src.dalton.own_computers import is_own_computer_kind
+        from src.dalton.sharing import (
+            OWN_COMPUTER_SHARING_REASON,
+        )
+
+        ws = await db_get_workspace(monitor.workspace_id)
+        if ws and is_own_computer_kind(ws.get("computer_kind")):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": OWN_COMPUTER_SHARING_REASON,
+                    "message": "这个工作区在所有者的个人电脑上，只有所有者可以重新发布。",
+                },
+            )
     artifact = await artifacts_db.get_artifact(
         monitor.artifact_id, user_id=workspace_owner_id
     )

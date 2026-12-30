@@ -218,7 +218,7 @@ async def update_thread_share(
         thread_id, existing_perms, effective_req_permissions,
         is_shared=request.is_shared, shared_at=kwargs.get("shared_at"),
         x_user_id=x_user_id, require_admin_fn=_require_internal_for_share_files,
-        enforce_public_no_files=True,
+        enforce_public_no_files=True, workspace_id=thread.get("workspace_id"),
     )
     _record_share_change(x_user_id, thread_id, thread, updated)
     share_token = updated.get("share_token")

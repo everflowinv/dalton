@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
+import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(own-computers)
 import { queryKeys } from '@/lib/queryKeys';
 import type { SshRuntimeChoice, SshErrorCode, SshPairingMachine, SshPairingStatus, SshTarget } from '@/types/api';
 
@@ -44,7 +45,12 @@ export interface HelperInstaller {
   /** The same through the CLI on npm, where this server's is that one. */
   cliCommand: string | null;
   /** The one for PowerShell on a Windows PC, where this server can set one up. */
-  windows: { command: string; scriptUrl: string } | null;
+  windows: {
+    command: string;
+    scriptUrl: string;
+    /** Opens the program that command left on a PC, which puts its connection right. */
+    fixLink: string | null;
+  } | null;
 }
 
 /** A refusal as the server coded it, with what we know about where it happened. */
@@ -165,7 +171,7 @@ export function useSshReadyFields(ready: SshReady | null) {
   // On unless the user says otherwise: a folder lost on their machine can then
   // be restored.
   const [runtime, setRuntime] = useState<SshRuntimeChoice>({ runtime_profile: 'full', reuse_dependencies: false });
-  const [filesBackup, setFilesBackup] = useState(true);
+  const [filesBackup, setFilesBackup] = useState(!isDaltonBuild); // DALTON-HOOK(own-computers): off until the member asks for a copy on the server
 
   const folder = typedFolder ?? ready?.probe.suggested_root_dir ?? '';
   // The machine's part of the create body, or null until a supported one is in.
@@ -245,7 +251,11 @@ export function useSshSetup(
     scriptUrl: mint.data.script_url.replace(/\/script$/, '/linux-helper'),
     cliCommand: mint.data.cli_command ?? null,
     windows: mint.data.windows_command
-      ? { command: mint.data.windows_command, scriptUrl: mint.data.script_url.replace(/\/script$/, '/windows') }
+      ? {
+          command: mint.data.windows_command,
+          scriptUrl: mint.data.script_url.replace(/\/script$/, '/windows'),
+          fixLink: mint.data.windows_fix_link ?? null,
+        }
       : null,
   } : null;
   const reported = token ? status.data : undefined;

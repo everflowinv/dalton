@@ -172,13 +172,16 @@ def pm_can_write_bound_workspace(
     workspace_owner_tier: str | None,
     is_pm: bool,
     multiuser_auth_enabled: bool,
+    workspace_computer_kind: str | None = None,
 ) -> bool:
     """Single-source predicate for whether PM privilege grants write on a bound workspace.
 
-    Shared by ``_require_ws_write`` and ``compute_unit_action_flags`` so UI flags and write
-    enforcement can never drift when a workspace owner's tier changes (e.g. demotion from
-    ``internal`` to ``external``).
+    Shared by ``_require_ws_write``, ``can_write_bound_unit_workspaces_batch`` and
+    ``compute_unit_action_flags`` so UI flags and write enforcement can never drift
+    when a workspace owner's tier changes or a workspace moves off a provided computer.
     """
+    from src.dalton.own_computers import is_own_computer_kind
+
     if not (is_pm and multiuser_auth_enabled):
         return False
     actor_uid = str(actor_user_id or "").strip()
@@ -187,6 +190,8 @@ def pm_can_write_bound_workspace(
         return False
     if not ws_owner or ws_owner == actor_uid:
         return True
+    if is_own_computer_kind(workspace_computer_kind):
+        return False
     return str(workspace_owner_tier or "").strip().lower() in ("admin", "internal")
 
 
@@ -200,7 +205,11 @@ async def _require_ws_write(
 ) -> None:
     """Enforce ``channel='web', need='write'`` inside a locked transaction."""
     from src.dalton.access_tiers import classify_owner_tier
-    from src.dalton.sharing import require_workspace_access
+    from src.dalton.own_computers import is_own_computer_kind
+    from src.dalton.sharing import (
+        get_workspace_computer_kind,
+        require_workspace_access,
+    )
     from src.server.database.home_workspace import is_reserved_row
 
     if str(ws_row.get("status") or "") == "deleted":
@@ -218,6 +227,7 @@ async def _require_ws_write(
     multiuser_auth = is_coverage_multiuser_auth_enabled()
 
     owner_tier: str | None = None
+    computer_kind: str | None = None
     if multiuser_auth and ws_owner and ws_owner != uid:
         if owner_tiers is not None and ws_owner in owner_tiers:
             owner_tier = owner_tiers[ws_owner]
@@ -231,6 +241,17 @@ async def _require_ws_write(
             raise _WorkspaceAccessError(
                 "workspace belongs to another user", code="workspace_not_owned"
             )
+        computer_kind = (
+            ws_row.get("computer_kind")
+            if "computer_kind" in ws_row
+            else await get_workspace_computer_kind(
+                str(ws_row.get("workspace_id") or ""), conn=conn
+            )
+        )
+        if is_own_computer_kind(computer_kind):
+            raise _WorkspaceAccessError(
+                "workspace does not exist or is hidden", code="workspace_hidden"
+            )
 
     # Closed-auth deployments only allow the workspace owner (even explicit PM).
     if pm_can_write_bound_workspace(
@@ -239,6 +260,7 @@ async def _require_ws_write(
         workspace_owner_tier=owner_tier,
         is_pm=is_pm,
         multiuser_auth_enabled=multiuser_auth,
+        workspace_computer_kind=computer_kind,
     ):
         return
 
@@ -304,8 +326,10 @@ async def can_write_bound_unit_workspaces_batch(
     sharing rows in one batch query instead of repeating ~5 queries per row.
     """
     from src.dalton.access_tiers import classify_owner_tiers_batch, get_user_tier
+    from src.dalton.own_computers import is_own_computer_kind
     from src.dalton.sharing import (
         batch_check_team_readers,
+        get_workspace_computer_kinds_batch,
         get_workspaces_sharing_batch,
         require_team_reader,
     )
@@ -362,10 +386,27 @@ async def can_write_bound_unit_workspaces_batch(
             await classify_owner_tiers_batch(missing_owners, conn=conn)
         )
 
+    missing_kind_ws = [
+        ws_id for ws_id, _owner, ws in pending if "computer_kind" not in ws
+    ]
+    fetched_kinds: dict[str, str | None] = {}
+    if missing_kind_ws:
+        fetched_kinds = await get_workspace_computer_kinds_batch(
+            missing_kind_ws, conn=conn
+        )
+
     need_sharing_check: list[tuple[str, str]] = []
-    for ws_id, ws_owner, _ws in pending:
+    for ws_id, ws_owner, ws in pending:
         owner_tier = resolved_owner_tiers.get(ws_owner)
         if owner_tier in (None, "unknown", "external", "company"):
+            result[ws_id] = False
+            continue
+        computer_kind = (
+            ws.get("computer_kind")
+            if "computer_kind" in ws
+            else fetched_kinds.get(ws_id)
+        )
+        if is_own_computer_kind(computer_kind):
             result[ws_id] = False
             continue
         if pm_can_write_bound_workspace(
@@ -374,6 +415,7 @@ async def can_write_bound_unit_workspaces_batch(
             workspace_owner_tier=owner_tier,
             is_pm=is_pm,
             multiuser_auth_enabled=True,
+            workspace_computer_kind=computer_kind,
         ):
             result[ws_id] = True
             continue
@@ -446,6 +488,7 @@ def compute_unit_action_flags(
     is_pm: bool,
     supabase_auth_enabled: bool,
     workspace_owner_tier: str | None = None,
+    workspace_computer_kind: str | None = None,
 ) -> dict[str, bool]:
     """Single-source action authorization flags matching write-path enforcement."""
     if not actor_user_id:
@@ -481,6 +524,7 @@ def compute_unit_action_flags(
         workspace_owner_tier=workspace_owner_tier,
         is_pm=is_pm,
         multiuser_auth_enabled=supabase_auth_enabled,
+        workspace_computer_kind=workspace_computer_kind,
     )
     can_write_old = bool(actor_has_ws_write or pm_ws_write)
     return {
@@ -762,9 +806,11 @@ async def _precheck_blocking_before_unit_lock(
         creator_uid = str(pre.get("created_by_user_id") or "").strip()
         await cur.execute(
             """
-            SELECT workspace_id::text AS workspace_id, user_id, status, config
-            FROM workspaces
-            WHERE workspace_id = %s::uuid
+            SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                   c.kind AS computer_kind
+            FROM workspaces w
+            LEFT JOIN computers c ON c.computer_id = w.computer_id
+            WHERE w.workspace_id = %s::uuid
             """,
             (bound_ws,),
         )
@@ -933,10 +979,12 @@ async def insert_coverage_unit(
             async with c.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
                     """
-                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config
+                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                           c.kind AS computer_kind
                     FROM workspaces w
+                    LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE w.workspace_id = %s::uuid
-                    FOR UPDATE
+                    FOR UPDATE OF w
                     """,
                     (target_ws,),
                 )
@@ -1090,10 +1138,12 @@ async def set_coverage_unit_status(
             if bound_ws:
                 await cur.execute(
                     """
-                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config
+                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                           c.kind AS computer_kind
                     FROM workspaces w
+                    LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE w.workspace_id = %s::uuid
-                    FOR UPDATE
+                    FOR UPDATE OF w
                     """,
                     (bound_ws,),
                 )
@@ -1235,11 +1285,13 @@ async def bind_coverage_unit_workspace(
             ws_lock_ids = sorted({target_req, previous_ws} - {""})
             await cur.execute(
                 """
-                SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config
+                SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                       c.kind AS computer_kind
                 FROM workspaces w
+                LEFT JOIN computers c ON c.computer_id = w.computer_id
                 WHERE w.workspace_id = ANY(%s::uuid[])
                 ORDER BY w.created_at, w.workspace_id
-                FOR UPDATE
+                FOR UPDATE OF w
                 """,
                 (ws_lock_ids,),
             )
@@ -1396,10 +1448,12 @@ async def unbind_coverage_unit_workspace(
             if bound_ws:
                 await cur.execute(
                     """
-                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config
+                    SELECT w.workspace_id::text AS workspace_id, w.user_id, w.status, w.config,
+                           c.kind AS computer_kind
                     FROM workspaces w
+                    LEFT JOIN computers c ON c.computer_id = w.computer_id
                     WHERE w.workspace_id = %s::uuid
-                    FOR UPDATE
+                    FOR UPDATE OF w
                     """,
                     (bound_ws,),
                 )

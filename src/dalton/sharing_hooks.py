@@ -511,10 +511,8 @@ def visible_thread_workspace_sql(
         )
     return (
         f" AND {ws_alias}.status != 'deleted' AND ("
-        f"{ws_alias}.user_id = {user_param} OR EXISTS ("
-        f"SELECT 1 FROM dalton_workspace_sharing dws "
-        f"WHERE dws.workspace_id = {ws_alias}.workspace_id AND dws.shared = TRUE"
-        f"))",
+        f"{ws_alias}.user_id = {user_param} OR {dalton_sharing.effective_shared_sql(f'{ws_alias}.workspace_id')}"
+        f")",
         1,
     )
 
@@ -948,6 +946,38 @@ async def authorize_workspace_files_read(
 
     ws = await dalton_sharing.require_workspace_access(workspace, user_id)
     return ws, ws.get("user_id") != user_id
+
+
+async def authorize_viewer_file_grant(
+    workspace: dict[str, Any] | None,
+    viewer_id: str,
+    *,
+    workspace_access_fn: Callable[..., Awaitable[Access]],
+    member_or_404_fn: Callable[..., Awaitable[Access]] | None = None,
+) -> None:
+    """Recheck access on every read of a viewer-bound (``w1.``) file grant.
+
+    Upstream shared workspaces stay on ``workspace_access_fn``. Dalton colleague
+    grants re-run ``require_workspace_access`` so moving a workspace to a brought
+    computer or turning sharing off invalidates the grant immediately.
+    """
+    if member_or_404_fn is None:
+        from src.server.services.shared_workspaces.access import member_or_404
+
+        member_or_404_fn = member_or_404
+
+    if workspace is None or is_holder(workspace.get("user_id")):
+        await member_or_404_fn(workspace_access_fn(workspace, viewer_id))
+        return
+    if dalton_sharing._sharing_auth_enabled():
+        try:
+            await dalton_sharing.require_workspace_access(
+                workspace, viewer_id, workspace=workspace
+            )
+        except HTTPException:
+            raise HTTPException(status_code=404, detail="Not found") from None
+        return
+    await member_or_404_fn(workspace_access_fn(workspace, viewer_id))
 
 
 async def authorize_workspace_on_computer(

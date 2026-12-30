@@ -38,6 +38,7 @@ _ORIG_IS_ADMIN_USER_SYNC = _tiers_mod.is_admin_user_sync
 _ORIG_IS_INTERNAL_OR_ADMIN = _tiers_mod.is_internal_or_admin
 _ORIG_CLASSIFY_OWNER_TIER = _tiers_mod.classify_owner_tier
 _ORIG_REQUIRE_WS_ACCESS = _sharing_mod.require_workspace_access
+_ORIG_GET_WS_COMPUTER_KIND = _sharing_mod.get_workspace_computer_kind
 _ORIG_SUPABASE_AUTH_ENABLED = _settings_mod.is_dalton_supabase_auth_enabled
 
 MIGRATION_PATH = (
@@ -402,6 +403,18 @@ def _install_bind_db(
             sharing_mod,
             "require_workspace_access",
             create_autospec(_ORIG_REQUIRE_WS_ACCESS, side_effect=_require_access),
+        )
+        monkeypatch.setattr(
+            sharing_mod,
+            "get_workspace_computer_kind",
+            create_autospec(
+                _ORIG_GET_WS_COMPUTER_KIND,
+                side_effect=lambda wid, **_kw: str(
+                    (ws_rows.get(str(wid).lower()) or ws_rows.get(str(wid)) or {}).get(
+                        "computer_kind", "docker"
+                    )
+                ),
+            ),
         )
 
     executed = _ExecLog()
@@ -2546,7 +2559,12 @@ async def test_error_messages_never_leak_workspace_uuid_and_keep_404_classificat
     )
     with pytest.raises(ValueError) as not_found_exc:
         await cu_db._require_ws_write(
-            {"workspace_id": hidden_ws, "user_id": "u-other", "status": "stopped"},
+            {
+                "workspace_id": hidden_ws,
+                "user_id": "u-other",
+                "status": "stopped",
+                "computer_kind": "docker",
+            },
             "u-actor",
         )
     assert hidden_ws not in str(not_found_exc.value)

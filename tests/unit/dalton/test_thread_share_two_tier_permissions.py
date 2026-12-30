@@ -32,6 +32,7 @@ from src.server.database import conversation as conversation_db
 from src.server.models.conversation import SharePermissions, ThreadShareRequest
 from src.server.services import member_grants
 from src.server.utils import api as auth_api
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 WS_ID = "11111111-1111-4111-8111-111111111111"
 THREAD_INT = "22222222-2222-4222-8222-222222222222"

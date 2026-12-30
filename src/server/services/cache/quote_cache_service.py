@@ -73,7 +73,8 @@ _NO_DATA = {"__no_data__": True}
 # v15: Yahoo snapshots carry their major currency and scale prices by the
 # declared quote unit (upstream v13). A cached hit below v15 can still treat a
 # dollar price as pence.
-_QUOTE_SCHEMA_VERSION = 15  # DALTON-HOOK(extended-hours-quotes)
+# v16: a commodity quoted in US cents is served in dollars (upstream v14).
+_QUOTE_SCHEMA_VERSION = 16  # DALTON-HOOK(extended-hours-quotes)
 
 
 def _closed_recently(cal: MarketCalendar, now: datetime, window: timedelta) -> bool:
@@ -189,6 +190,17 @@ def _quote_ttl(
         return _TTL_EXTENDED
 
 
+# Fills of ``quotes_within``, held so one its caller stopped waiting for runs to
+# the end. Execution context only: nothing reads it.
+_late_fills: set[asyncio.Task] = set()
+
+
+def _fill_done(task: asyncio.Task) -> None:
+    _late_fills.discard(task)
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning("quote_cache.optional_fill_failed | error=%s", type(task.exception()).__name__)
+
+
 class QuoteCacheService:
     """Singleton service for per-symbol cached snapshots (quotes)."""
 
@@ -278,6 +290,24 @@ class QuoteCacheService:
         # directory's own cache keeps this read cheap.
         await fill_quote_names(row for _, row in quotes)
         return quotes, failure
+
+    async def quotes_within(
+        self, refs: List[InstrumentRef], user_id: Optional[str], timeout: float,
+    ) -> Optional[Tuple[List[Tuple[InstrumentRef, Dict[str, Any]]], Optional[QuoteFailure]]]:
+        """:meth:`fetch_quotes` for a caller that can do without: None when it
+        raised or outlasted *timeout* seconds.
+
+        A late fill is left to run, never cancelled: other requests may be
+        waiting on it, and its rows are cached for the next read.
+        """
+        fill = asyncio.ensure_future(self.fetch_quotes(refs, user_id))
+        _late_fills.add(fill)
+        fill.add_done_callback(_fill_done)
+        done, _ = await asyncio.wait({fill}, timeout=timeout)
+        if not done:
+            logger.info("quote_cache.late_fill | symbols=%d", len(refs))
+            return None
+        return None if fill.exception() is not None else fill.result()
 
     async def _cached_quotes(
         self, refs: List[InstrumentRef], user_id: Optional[str],

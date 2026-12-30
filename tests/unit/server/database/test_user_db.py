@@ -545,7 +545,7 @@ async def test_get_user_preferences_cache_hit():
 
     assert result is not None
     assert result["user_id"] == "user-1"
-    cache.client.mget.assert_awaited_once_with(["user_prefs:v4:user-1", "user_prefs_epoch:user-1"])
+    cache.client.mget.assert_awaited_once_with(["user_prefs:v5:user-1", "user_prefs_epoch:user-1"])
     # DB should NOT have been called
     cursor.execute.assert_not_awaited()
 
@@ -586,7 +586,7 @@ async def test_get_user_preferences_cache_miss():
     # DB was queried
     cursor.execute.assert_awaited_once()
     cache.set_many_fenced.assert_awaited_once_with(
-        [("user_prefs:v4:user-1", {"epoch": 7, "row": prefs}, 86400)],
+        [("user_prefs:v5:user-1", {"epoch": 7, "row": prefs}, 86400)],
         counter=("user_prefs_epoch:user-1", 7, 86400),
     )
 
@@ -660,7 +660,7 @@ async def test_invalidate_user_prefs_cache():
 
         await invalidate_user_prefs_cache("user1")
 
-    cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v4:user1",))
+    cache.bump.assert_awaited_once_with("user_prefs_epoch:user1", 86400, also_delete=("user_prefs:v5:user1",))
 
 
 @pytest.mark.asyncio

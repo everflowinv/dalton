@@ -67,7 +67,7 @@ describe('useChatMessages: a refused send goes back to the composer whole', () =
       await result.current.handleSendMessage('see the attached page', null, null, {
         model: null,
         reasoningEffort: null,
-        fastMode: null,
+        speed: null,
         widgetSnapshots: [{ kind: 'widget', id: 'w1' } as never],
         draft: {
           text: 'see the attached page',
@@ -108,7 +108,7 @@ describe('useChatMessages: a refused send goes back to the composer whole', () =
       await result.current.handleSendMessage('about this quote', null, null, {
         model: null,
         reasoningEffort: null,
-        fastMode: null,
+        speed: null,
         draft: {
           text: `${token} and the exhibit`,
           files: [

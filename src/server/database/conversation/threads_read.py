@@ -961,7 +961,7 @@ async def thread_person(thread_id: str) -> Optional[str]:
 
 async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[str, Any]]:
     """Owner ``user_id`` + ``is_shared`` + ``msg_type`` + ``workspace_id`` +
-    ``llm_model`` + ``reasoning_effort`` + ``fast_mode`` + ``title`` +
+    ``llm_model`` + ``reasoning_effort`` + ``speed`` + ``title`` +
     ``created_at`` + ``bot_id`` + ``bot_role`` + ``bot_member_id`` (the
     person a workspace bot's private chat is for) + ``bot_chat_id`` (the
     group chat a workspace bot's conversation is for) +
@@ -992,11 +992,12 @@ async def get_thread_auth_meta(thread_id: str, *, conn=None) -> Optional[Dict[st
                            w.config AS workspace_config,
                            t.metadata,
                            t.is_shared, t.msg_type, t.workspace_id,
-                           t.llm_model, t.reasoning_effort, t.fast_mode,
+                           t.llm_model, t.reasoning_effort, t.speed,
                            t.title, t.created_at, t.bot_id, t.bot_role, t.bot_member_id,
                            t.bot_chat_id::text AS bot_chat_id, t.workspace_shared_at,
                            t.group_chat,
                            t.metadata->'fork'->>'kind' = 'side_chat' AS is_side_chat,
+                           t.metadata->'origin'->>'type' AS started_by,
                            -- DALTON-HOOK(personal-integrations): expose personal integration and side-chat shareability flags
                            COALESCE(t.has_personal_integration_data, FALSE) AS has_personal_integration_data,
                            {_sql.shareable_thread("t")} AS is_shareable_thread

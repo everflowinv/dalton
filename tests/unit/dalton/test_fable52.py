@@ -156,11 +156,11 @@ def test_merged_catalogue_registers_both_routes_without_touching_upstream():
 
     cards = [card for card in config.manifest["models"]["anthropic"] if card.get("id") == MODEL_ID]
     assert len(cards) == 1
-    assert cards[0]["pricing"] == OFFICIAL_PRICING
+    assert cards[0]["pricing"] == {**OFFICIAL_PRICING, "speed_rates": {"fast": 2}}
     assert cards[0]["context_window"] == 1_000_000
     assert cards[0]["max_output"] == 128000
-    assert find_model_pricing(MODEL_ID, provider="anthropic") == OFFICIAL_PRICING
-    assert find_model_pricing(MODEL_ID, provider="claude-oauth") == OFFICIAL_PRICING
+    assert find_model_pricing(MODEL_ID, provider="anthropic") == {**OFFICIAL_PRICING, "speed_rates": {"fast": 2}}
+    assert find_model_pricing(MODEL_ID, provider="claude-oauth") == {**OFFICIAL_PRICING, "speed_rates": {"fast": 2}}
 
     # Upstream 37055a844 removed the previously retired claude-fable-5-1 card on the next retirement cycle.
     assert find_model_pricing("claude-fable-5-1", provider="anthropic") is None

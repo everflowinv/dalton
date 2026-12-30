@@ -2881,7 +2881,7 @@ def test_r2_interface_compat_compute_call_costs_signature_and_run_outcome_kw_onl
     assert outcome.no_model_calls is False
 
     with pytest.raises(TypeError):
-        RunOutcome("completed", None, {}, None, None, 1.5, None, None, rec, imgs, True)  # type: ignore[misc]
+        RunOutcome("completed", None, {}, None, None, 1.5, None, None, rec, imgs, None, True)  # type: ignore[misc]
 
     outcome_kw = RunOutcome("completed", no_model_calls=True)
     assert outcome_kw.no_model_calls is True

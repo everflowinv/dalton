@@ -64,7 +64,7 @@ from data_client.normalize import (  # DALTON-HOOK(market-data-fallback)
     series_labels,
     symbol_timezone,
 )
-from data_client.yfinance.units import major_currency, price_places  # DALTON-HOOK(market-data-fallback)
+from data_client.yfinance.units import major_currency, price_places as _yf_price_places  # DALTON-HOOK(market-data-fallback)
 from data_client.langalpha_data.bars_source import NAME as BARS_SOURCE_NAME
 from data_client.langalpha_data.bars_source import LangAlphaDataBarsSource
 from data_client.langalpha_data.cn_source import LangAlphaDataCnSource
@@ -80,7 +80,6 @@ from market_protocol import (  # DALTON-HOOK(stock-move-upgrade)
     venue_markets,
 )
 from market_protocol.enums import AssetClass
-from market_protocol.symbology import FUTURES_MIC
 
 try:
     from _envelope import (
@@ -109,6 +108,7 @@ except ModuleNotFoundError:  # imported as a package module (tests)
     )
     from mcp_servers._yf_common import boundary as _yf_boundary  # DALTON-HOOK(market-data-fallback)
 
+from mcp_servers._asset_class import COMMODITIES, AssetClassError, pair_class, price_places, symbol_in_class
 from mcp_servers._dates import (
     NEW_YORK,
     Bounds,
@@ -734,7 +734,7 @@ async def _try_yf_bars(
         return None, None
     raw_currency = yf_rows[0].get("currency")
     yf_currency = raw_currency if isinstance(raw_currency, str) and raw_currency else None
-    yf_places = price_places(yf_currency, places)
+    yf_places = _yf_price_places(yf_currency, places)
     out_currency = (major_currency(yf_currency) or currency) if yf_currency else currency
     yf_data = _filter_display_rows_to_window(
         _display_rows(yf_rows, legacy, intraday=intraday, places=yf_places),
@@ -807,7 +807,8 @@ async def _fetch_stock_series(
     if ref and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX):
         # Explicit pair spellings resolve even with an equity hint. The stock
         # endpoint silently returns no bars for these.
-        asset = "crypto" if ref.asset_class == AssetClass.CRYPTO else "forex"
+        # A coin whose ticker is also a currency code (MNTUSD) reads as FX in the ref.
+        asset = "forex" if pair_class(symbol) == "forex" else "crypto"
         # DALTON-HOOK(market-data-fallback): Yahoo answers ahead of FMP for
         # FX/crypto pairs passed through get_stock_data; fall through to
         # _fetch_asset_series when Yahoo has no data (or cannot serve it).
@@ -1044,7 +1045,7 @@ async def _fetch_chain_bars(
     # miss — no library, unsupported interval, empty history, an error — falls
     # through to FMP unchanged; partial coverage of start_date also tries FMP
     # first and falls back to the partial yfinance bars with a coverage note.
-    places = minor_unit_places(legacy)
+    places = minor_unit_places(legacy) or price_places(legacy, "commodity")
     yf_ok, partial_yf = await _try_yf_bars(
         resolved, canonical, yf_start, yf_end, extended_hours=extended_hours
     )
@@ -1227,6 +1228,12 @@ async def get_asset_data(
             supported=_ASSET_TYPES,
         )
 
+    try:
+        symbol = symbol_in_class(symbol, at)
+    except AssetClassError as exc:
+        held = {"supported": list(COMMODITIES)} if at == "commodity" else {}
+        return error_from_exception(exc, "Invalid symbol.", symbol=symbol, **held)
+
     if at == "stock":
         env, err = await _fetch_stock_series(  # DALTON-HOOK(stock-move-upgrade)
             symbol, interval, start_date, end_date, DATE_BOUNDS, extended_hours=extended_hours
@@ -1258,11 +1265,6 @@ async def _fetch_asset_series(
     # so the BTC-USD this tool answers with can be sent back.
     pair = ref is not None and ref.asset_class in (AssetClass.CRYPTO, AssetClass.FX)
     fmp_symbol = ref.symbol.replace("-", "") if pair else symbol
-    if at == "commodity" and ref is not None:
-        # A commodity keeps CME Globex hours, settling at its 16:00 Chicago halt,
-        # and adjusts for nothing. FMP labels it in New York time, the zone the
-        # ref keeps.
-        ref = ref.model_copy(update={"mic": FUTURES_MIC, "calendar_id": FUTURES_MIC})
     canonical, err = resolve_interval(interval, _ASSET_INTERVALS, symbol=display)
     if err is not None:
         return None, err
@@ -1330,7 +1332,7 @@ async def _fetch_asset_series(
         rows = window.rows(rows)
 
     env = {
-        "data": _display_rows(rows or [], symbol, intraday=intraday),
+        "data": _display_rows(rows or [], symbol, intraday=intraday, places=price_places(symbol, at)),
         "source": "fmp",
         "symbol": display,
         "interval": canonical,

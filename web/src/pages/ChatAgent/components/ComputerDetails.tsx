@@ -12,6 +12,7 @@ import { Loader } from '@/components/ui/loader';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
 import { useIsPresent } from '@/lib/framer';
+import { useHereT } from '@/lib/hereT';
 import { DURATION } from '@/lib/motion';
 import type { Computer } from '@/types/api';
 
@@ -26,7 +27,7 @@ import { useBrowserQuality } from './browserQuality';
 import { useUpgradingRuntime } from '../hooks/useComputerRuntime';
 import { RuntimeOptions } from './RuntimeOptions';
 import { RuntimeHealth } from './RuntimeHealth';
-import { startFailureView } from './startFailure';
+import { remedyShown } from './startFailure';
 import { RuntimeUpdateNote } from './RuntimeUpdateNote';
 import { PackageManager, WorkspaceStats } from './WorkspaceControls';
 import { RuntimeSetting } from './RuntimeChoice';
@@ -45,7 +46,7 @@ import { activeSpecChange, effectiveTier } from './specChangeUi';
 import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
 import { MakePrimaryButton } from './MakePrimaryDialog';
 import { providerLabel, providerIsOwnMachine, providerManagesSpec } from './providerUi';
-import { localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
+import { isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
 import { ComputerConnection } from './ComputerConnection';
@@ -93,7 +94,7 @@ function reveal(root: HTMLElement | null, setting: 'keepAwake'): boolean {
 }
 
 function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceId, thisMac, showProvider, actions, focus }: ComputerDetailsProps) {
-  const { t } = useTranslation();
+  const t = useHereT();
   const locale = useLocale();
   const prepareHintId = useId();
   const removeHintId = useId();
@@ -134,7 +135,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     ? { id: computer.computer_id, workspaceId } : null;
   // Its checks run on the machine, so one that is away offers none.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
-  const remedy = startFailureView(computer)?.remedy;
+  const remedy = remedyShown(computer, thisMac?.trouble ?? null);
   const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
@@ -205,7 +206,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
               <div className="flex flex-wrap items-center gap-2">
                 <h2>{computer.name}</h2>
                 <RolePills computer={computer} />
-                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge')}</span>}
+                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge', 'This Mac')}</span>}
               </div>
               <div className="computer-summary-facts">
                 <ComputerStatusIndicator computer={computer} glyphSize={10} />
@@ -225,7 +226,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
                 }}
                 onSeeWhy={() => setPage('connection')} />
             </div>
-            <StartFailureAction computer={computer} actions={actions} />
+            <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
           </div>
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
@@ -246,7 +247,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         <RuntimeUpdateNote note={computer.ssh.runtime_note} />
       )}
       {canCheck && (overview || page === 'check' || page === 'runtime' || browserPage) && (
-          <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id}
+          <RuntimeHealth key={computer.computer_id + computer.status + profile} id={computer.computer_id} windows={isWindows(computer.ssh)}
             browserEnabled={computer.status === 'running' ? browserHere : undefined} browserPage={browserPage}
             overview={page !== 'check'} onReview={() => { setCheckFrom(page); setPage('check'); }} />
       )}

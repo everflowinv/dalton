@@ -173,15 +173,15 @@ async def test_send_timeout_is_clamped_to_time_left_at_send(monkeypatch):
     from src.server.services.llm.service import LLMService
 
     seen: dict[str, float] = {}
-    real_wait_for = asyncio.wait_for
+    real_timeout = asyncio.timeout
 
-    async def _wait_for(aw, timeout):
-        seen["timeout"] = timeout
-        return await real_wait_for(aw, timeout)
+    def _timeout(delay):
+        seen["timeout"] = delay
+        return real_timeout(delay)
 
     service = create_autospec(LLMService, instance=True)
     service.complete.return_value = ({"ok": 1}, {})
-    monkeypatch.setattr(complete_mod.asyncio, "wait_for", _wait_for)
+    monkeypatch.setattr(complete_mod.asyncio, "timeout", _timeout)
     await dalton_complete(
         service, user_id="u1", user_prompt="p", request_model=SUB, timeout_s=300.0,
         deadline=time.monotonic() + 5.0, skip_journal=True,

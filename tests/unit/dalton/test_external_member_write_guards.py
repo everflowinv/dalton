@@ -69,6 +69,7 @@ from src.server.services import share_audience
 from src.server.services.shared_workspaces import access as shared_ws_access
 from src.server.services.shared_workspaces.access import Access
 from tests.unit.server.thread_rows import thread_row
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 NOW = datetime(2026, 4, 19, 12, 0, 0, tzinfo=timezone.utc)
 ARTIFACT_ID = "11111111-1111-1111-1111-111111111111"

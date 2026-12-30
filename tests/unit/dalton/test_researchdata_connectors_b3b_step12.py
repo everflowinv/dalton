@@ -1592,6 +1592,7 @@ async def test_r3_item3_real_wakeup_executor_effective_attempts_and_503_maintena
     monkeypatch.setattr(features, "user_feature_enabled", create_autospec(features.user_feature_enabled, return_value=True))
     monkeypatch.setattr(notify_turn, "park_while_thread_busy", create_autospec(notify_turn.park_while_thread_busy, return_value=False))
     monkeypatch.setattr(notify_turn, "park_while_computer_away", create_autospec(notify_turn.park_while_computer_away, return_value=False))
+    monkeypatch.setattr(notify_turn, "as_old_as", create_autospec(notify_turn.as_old_as, return_value={}))
     monkeypatch.setattr(
         riders_db,
         "gather_wakeup_riders",
@@ -1687,6 +1688,7 @@ async def test_r3_item3_real_wakeup_executor_effective_attempts_and_503_maintena
     monkeypatch.setattr(features, "user_feature_enabled", create_autospec(features.user_feature_enabled, return_value=True))
     monkeypatch.setattr(notify_turn, "park_while_thread_busy", create_autospec(notify_turn.park_while_thread_busy, return_value=False))
     monkeypatch.setattr(notify_turn, "park_while_computer_away", create_autospec(notify_turn.park_while_computer_away, return_value=False))
+    monkeypatch.setattr(notify_turn, "as_old_as", create_autospec(notify_turn.as_old_as, return_value={}))
     monkeypatch.setattr(
         riders_db,
         "gather_wakeup_riders",
@@ -1907,6 +1909,7 @@ async def test_r4_item4_handoff_executor_defers_on_503_maintenance(
     )
     monkeypatch.setattr(notify_turn, "park_while_thread_busy", create_autospec(notify_turn.park_while_thread_busy, return_value=False))
     monkeypatch.setattr(notify_turn, "park_while_computer_away", create_autospec(notify_turn.park_while_computer_away, return_value=False))
+    monkeypatch.setattr(notify_turn, "as_old_as", create_autospec(notify_turn.as_old_as, return_value={}))
 
     post_counter: list[int] = []
     monkeypatch.setattr(

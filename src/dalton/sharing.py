@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException
 from psycopg.rows import dict_row
 
+from harness.core.sandbox.providers import BROUGHT_KINDS
 from src.dalton.access_tiers import classify_owner_tier, get_user_tier, is_internal_tier
 from src.dalton.auth import _verified_token_identity
 from src.dalton.company_identity import is_company_system_user
@@ -27,6 +28,7 @@ from src.dalton.invites import (
     is_team_member,
 )
 from src.dalton import settings as dalton_settings
+from src.dalton.own_computers import is_own_computer_kind
 from src.dalton.settings import (
     is_dalton_local_auth_enabled,
     is_dalton_multiuser_auth_enabled,
@@ -164,6 +166,133 @@ def _display_name(name: str | None, email: str | None) -> str:
     return cleaned_email or "Teammate"
 
 
+OWN_COMPUTER_SHARING_REASON = "own_computer"
+_BROUGHT_KINDS_SQL = ", ".join(f"'{kind}'" for kind in BROUGHT_KINDS)
+
+
+def effective_shared_sql(workspace_id_expr: str) -> str:
+    """Self-contained SQL predicate for effective workspace sharing.
+
+    True when ``dalton_workspace_sharing.shared`` is TRUE and the workspace is
+    not on a computer its member brought (``BROUGHT_KINDS``, e.g. ``ssh``). Uses
+    private aliases so it never depends on outer joins.
+    """
+    return (
+        "EXISTS ("
+        "SELECT 1 FROM dalton_workspace_sharing _dws "
+        "JOIN workspaces _sw ON _sw.workspace_id = _dws.workspace_id "
+        "LEFT JOIN computers _sc ON _sc.computer_id = _sw.computer_id "
+        f"WHERE _dws.workspace_id = {workspace_id_expr} "
+        "AND _dws.shared IS TRUE "
+        f"AND (_sc.kind IS NULL OR _sc.kind NOT IN ({_BROUGHT_KINDS_SQL}))"
+        ")"
+    )
+
+
+async def get_workspace_computer_kind(
+    workspace_id: str,
+    *,
+    conn: Any = None,
+) -> str | None:
+    """Return the bound computer's kind for ``workspace_id``, or None if missing/unbound."""
+    from src.server.utils.pg_sanitize import normalize_uuid
+
+    norm = normalize_uuid(workspace_id)
+    if norm is None:
+        return None
+    async with get_db_connection(conn) as owned_conn:
+        async with owned_conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT c.kind
+                FROM workspaces w
+                JOIN computers c ON c.computer_id = w.computer_id
+                WHERE w.workspace_id = %s::uuid
+                """,
+                (norm,),
+            )
+            row = await cur.fetchone()
+    if not row:
+        return None
+    kind = str(row.get("kind") or "").strip()
+    return kind or None
+
+
+async def get_workspace_computer_kinds_batch(
+    workspace_ids: Iterable[str],
+    *,
+    conn: Any = None,
+) -> dict[str, str | None]:
+    """Batch-fetch bound computer kinds for ``workspace_ids`` in one query."""
+    from src.server.utils.pg_sanitize import normalize_uuid
+
+    unique_ids = sorted(
+        {
+            norm
+            for wid in workspace_ids
+            if (norm := normalize_uuid(str(wid or "").strip())) is not None
+        }
+    )
+    if not unique_ids:
+        return {}
+    result: dict[str, str | None] = {wid: None for wid in unique_ids}
+    async with get_db_connection(conn) as owned_conn:
+        async with owned_conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT w.workspace_id::text AS workspace_id, c.kind
+                FROM workspaces w
+                JOIN computers c ON c.computer_id = w.computer_id
+                WHERE w.workspace_id = ANY(%s::uuid[])
+                """,
+                (unique_ids,),
+            )
+            rows = await cur.fetchall()
+    for row in rows or []:
+        wid = str(row.get("workspace_id") or "").strip()
+        if not wid:
+            continue
+        kind = str(row.get("kind") or "").strip()
+        result[wid] = kind or None
+    return result
+
+
+async def revoke_sharing_on_move_to_own_computer(
+    cur: Any,
+    workspace_id: str,
+    target_computer_kind: str | None,
+) -> None:
+    """Clear workspace sharing and share-link file/download rights inside a move commit.
+
+    Runs only when the move binds the workspace to a ``BROUGHT_KINDS`` computer.
+    Thread share links keep replay enabled (``is_shared`` is untouched).
+    """
+    if not is_own_computer_kind(target_computer_kind):
+        return
+    await cur.execute(
+        """
+        UPDATE dalton_workspace_sharing
+        SET shared = FALSE, updated_at = NOW()
+        WHERE workspace_id = %s::uuid
+          AND shared IS TRUE
+        """,
+        (workspace_id,),
+    )
+    await cur.execute(
+        """
+        UPDATE conversation_threads
+        SET share_permissions = COALESCE(share_permissions, '{}'::jsonb)
+            || '{"allow_files": false, "allow_download": false}'::jsonb
+        WHERE workspace_id = %s::uuid
+          AND (
+              COALESCE(share_permissions->>'allow_files', 'false') <> 'false'
+              OR COALESCE(share_permissions->>'allow_download', 'false') <> 'false'
+          )
+        """,
+        (workspace_id,),
+    )
+
+
 def can_edit_workspace_sharing(
     workspace: Mapping[str, Any] | None,
     user_id: str | None,
@@ -179,6 +308,7 @@ def can_edit_workspace_sharing(
         or bool(workspace.get("is_home"))
         or is_former_home_row(workspace)
         or workspace.get("status") in ("unbound", "deleted")
+        or is_own_computer_kind(workspace.get("computer_kind"))
     ):
         return False
     owner_id = str(workspace.get("user_id") or "").strip()
@@ -234,10 +364,13 @@ async def get_workspace_sharing(
         async with get_db_connection(conn) as owned_conn:
             async with owned_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
-                    """
-                    SELECT workspace_id, shared, updated_by, updated_at
-                    FROM dalton_workspace_sharing
-                    WHERE workspace_id = %s
+                    f"""
+                    SELECT s.workspace_id,
+                           {effective_shared_sql("s.workspace_id")} AS shared,
+                           s.updated_by,
+                           s.updated_at
+                    FROM dalton_workspace_sharing s
+                    WHERE s.workspace_id = %s
                     """,
                     (cleaned_ws,),
                 )
@@ -280,10 +413,13 @@ async def get_workspaces_sharing_batch(
         async with get_db_connection(conn) as owned_conn:
             async with owned_conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
-                    """
-                    SELECT workspace_id::text AS workspace_id, shared, updated_by, updated_at
-                    FROM dalton_workspace_sharing
-                    WHERE workspace_id = ANY(%s::uuid[])
+                    f"""
+                    SELECT s.workspace_id::text AS workspace_id,
+                           {effective_shared_sql("s.workspace_id")} AS shared,
+                           s.updated_by,
+                           s.updated_at
+                    FROM dalton_workspace_sharing s
+                    WHERE s.workspace_id = ANY(%s::uuid[])
                     """,
                     (unique_ids,),
                 )
@@ -315,7 +451,11 @@ async def upsert_workspace_sharing(
     shared: bool,
     updated_by: str,
 ) -> dict[str, Any]:
-    """Insert or update ``dalton_workspace_sharing.shared`` for ``workspace_id``."""
+    """Insert or update ``dalton_workspace_sharing.shared`` for ``workspace_id``.
+
+    The workspace row is locked first, as a move locks it, so a request that
+    waited out a move to the member's own computer cannot share it again.
+    """
     cleaned_ws = str(workspace_id or "").strip()
     if not cleaned_ws:
         raise HTTPException(status_code=400, detail="workspace_id is required")
@@ -327,27 +467,24 @@ async def upsert_workspace_sharing(
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
+                    "SELECT 1 FROM workspaces WHERE workspace_id = %s FOR UPDATE",
+                    (cleaned_ws,),
+                )
+                if eff_shared and is_own_computer_kind(
+                    await get_workspace_computer_kind(cleaned_ws, conn=conn)
+                ):
+                    eff_shared = False
+                await cur.execute(
                     """
-                    WITH ins AS (
-                        INSERT INTO dalton_workspace_sharing (
-                            workspace_id, shared, updated_by, updated_at
-                        )
-                        VALUES (%s, %s, %s, NOW())
-                        ON CONFLICT (workspace_id) DO UPDATE SET
-                            shared = EXCLUDED.shared,
-                            updated_by = EXCLUDED.updated_by,
-                            updated_at = NOW()
-                        RETURNING workspace_id, shared, updated_by, updated_at
-                    ),
-                    locked_ws AS (
-                        SELECT w.workspace_id
-                        FROM workspaces w
-                        JOIN ins ON w.workspace_id = ins.workspace_id
-                        FOR UPDATE
+                    INSERT INTO dalton_workspace_sharing (
+                        workspace_id, shared, updated_by, updated_at
                     )
-                    SELECT ins.workspace_id, ins.shared, ins.updated_by, ins.updated_at
-                    FROM ins
-                    LEFT JOIN locked_ws ON TRUE
+                    VALUES (%s, %s, %s, NOW())
+                    ON CONFLICT (workspace_id) DO UPDATE SET
+                        shared = EXCLUDED.shared,
+                        updated_by = EXCLUDED.updated_by,
+                        updated_at = NOW()
+                    RETURNING workspace_id, shared, updated_by, updated_at
                     """,
                     (
                         cleaned_ws,
@@ -1709,7 +1846,7 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
     async with get_db_connection(conn) as owned_conn:
         async with owned_conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 SELECT
                     w.workspace_id,
                     w.user_id,
@@ -1723,14 +1860,13 @@ async def list_team_workspaces(current_user_id: str, *, conn: Any = None) -> lis
                     u.email AS owner_email,
                     u.name AS owner_name,
                     u.avatar_url AS owner_avatar_url,
-                    COALESCE(s.shared, FALSE) AS shared
+                    TRUE AS shared
                 FROM workspaces w
                 JOIN users u ON w.user_id = u.user_id
-                LEFT JOIN dalton_workspace_sharing s ON s.workspace_id = w.workspace_id
                 WHERE w.user_id <> %s
                   AND w.status <> 'deleted'
                   AND w.status <> 'unbound'
-                  AND COALESCE(s.shared, FALSE) IS TRUE
+                  AND {effective_shared_sql("w.workspace_id")}
                   AND (
                       EXISTS (
                           SELECT 1 FROM dalton_user_roles dr

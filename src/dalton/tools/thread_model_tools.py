@@ -761,7 +761,7 @@ def create_thread_model_tools() -> list[BaseTool]:
                 )
             tuning["reasoning_effort"] = None if effort == "default" else effort
         if fast_mode is not None:
-            tuning["fast_mode"] = fast_mode
+            tuning["speed"] = "fast" if fast_mode else "standard"
 
         # Tuning first, so a refused PATCH leaves the model as it was.
         tuning_parts: list[str] = []
@@ -784,7 +784,7 @@ def create_thread_model_tools() -> list[BaseTool]:
                     if effort_value
                     else "思考强度恢复为设置中的默认值"
                 )
-            if "fast_mode" in tuning:
+            if "speed" in tuning:
                 tuning_parts.append("快速模式已开启" if fast_mode else "快速模式已关闭")
 
         if model is None:

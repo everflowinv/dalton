@@ -138,6 +138,9 @@ def _aliases(names):
 class ToolFunctionGenerator:
     """Generates Python function code from MCP tool schemas."""
 
+    def __init__(self, *, trusted_host: bool = True) -> None:  # DALTON-HOOK(own-computers)
+        self.trusted_host = trusted_host
+
     def generate_tool_module(
         self,
         server_name: str,
@@ -639,6 +642,11 @@ except ImportError:
 
         for server in server_configs:
             untrusted = is_untrusted_server(server)
+            if not self.trusted_host and not untrusted and not server.relay_bound:
+                from src.dalton.own_computers import needs_relay_on_own_computer  # DALTON-HOOK(own-computers)
+
+                if needs_relay_on_own_computer(server):
+                    continue
             entry: dict[str, Any]
             if server.relay_bound:
                 entry = {
@@ -689,7 +697,7 @@ except ImportError:
                 # A built-in's headers are host credentials for discovery and
                 # never ship; the client brings the sandbox's own token instead.
                 entry["auth"] = server.auth
-            elif server.headers:  # DALTON-HOOK(standalone-core)
+            elif server.headers and self.trusted_host:  # DALTON-HOOK(standalone-core) DALTON-HOOK(own-computers)
                 # Only the research host's sandbox read-only token ships: it is the
                 # credential `/mcp/<connector>` is designed to accept from sandboxes.
                 # Any other built-in header (vendor API keys, bridge tokens) stays a

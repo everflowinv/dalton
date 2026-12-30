@@ -1,5 +1,6 @@
 import { useCallback, type MutableRefObject } from 'react';
 import { isDaltonBuild } from '@/config/brand';
+import type { Speed } from '@/types/api';
 import { useAllModels } from '@/hooks/useAllModels';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { inspectSavedAntigravityModel, type InspectAntigravityOptions } from '@/lib/antigravitySeries';
@@ -429,7 +430,7 @@ export interface QueuedTuningOptions {
   displayModel?: string | null;
   antigravitySeriesId?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
 }
 
 function resolveQueuedModelAndSeries(
@@ -457,12 +458,12 @@ function resolveQueuedModelAndSeries(
  *   - Same Antigravity series (e.g. `…-high-oauth` -> `…-low-oauth`): adopts
  *     the live composer's current variant (`model`, `modelPickSeq`, `displayModel`,
  *     `antigravitySeriesId`), always clears standard `reasoningEffort` to `null`,
- *     and adopts live `fastMode`.
+ *     and adopts live `speed`.
  *   - Different Antigravity series or Antigravity <-> standard: preserves the
  *     queued message's model snapshot and always clears standard `reasoningEffort`
  *     to `null` when the queued message targets an Antigravity variant.
  *   - Different standard models: preserves the queued message's snapshot.
- *   - Same standard model: adopts live `reasoningEffort` and `fastMode`.
+ *   - Same standard model: adopts live `reasoningEffort` and `speed`.
  * - When no composer reader is mounted (headless caller), clears the stale
  *   enqueue-time snapshot so the server reads the thread row's latest tuning.
  */
@@ -502,8 +503,8 @@ export function mergeLatestQueuedTuning<T extends QueuedTuningOptions>(
             ? { antigravitySeriesId: latestComposerOptions.antigravitySeriesId }
             : {}),
           reasoningEffort: null,
-          ...(latestComposerOptions.fastMode !== undefined
-            ? { fastMode: latestComposerOptions.fastMode }
+          ...(latestComposerOptions.speed !== undefined
+            ? { speed: latestComposerOptions.speed }
             : {}),
         };
       }
@@ -516,8 +517,8 @@ export function mergeLatestQueuedTuning<T extends QueuedTuningOptions>(
           ? { antigravitySeriesId: latestComposerOptions.antigravitySeriesId }
           : {}),
         reasoningEffort: null,
-        ...(latestComposerOptions.fastMode !== undefined
-          ? { fastMode: latestComposerOptions.fastMode }
+        ...(latestComposerOptions.speed !== undefined
+          ? { speed: latestComposerOptions.speed }
           : {}),
       };
     }
@@ -543,8 +544,8 @@ export function mergeLatestQueuedTuning<T extends QueuedTuningOptions>(
             ? { antigravitySeriesId: latestComposerOptions.antigravitySeriesId }
             : {}),
           reasoningEffort: null,
-          ...(latestComposerOptions.fastMode !== undefined
-            ? { fastMode: latestComposerOptions.fastMode }
+          ...(latestComposerOptions.speed !== undefined
+            ? { speed: latestComposerOptions.speed }
             : {}),
         };
       }
@@ -569,8 +570,8 @@ export function mergeLatestQueuedTuning<T extends QueuedTuningOptions>(
     return {
       ...queuedOptions,
       reasoningEffort: latestComposerOptions.reasoningEffort ?? null,
-      ...(latestComposerOptions.fastMode !== undefined
-        ? { fastMode: latestComposerOptions.fastMode }
+      ...(latestComposerOptions.speed !== undefined
+        ? { speed: latestComposerOptions.speed }
         : {}),
     };
   }
@@ -585,7 +586,7 @@ export function mergeLatestQueuedTuning<T extends QueuedTuningOptions>(
   return {
     ...queuedOptions,
     reasoningEffort: undefined,
-    fastMode: undefined,
+    speed: undefined,
   };
 }
 

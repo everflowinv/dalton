@@ -311,7 +311,9 @@ _DALTON_DRIVE_DOC_NOTE = (
 )
 
 
-def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
+def _assemble_langalpha_doc_markdown(
+    text: str, path_str: str, active_caps: frozenset[CapabilityId]
+) -> str:
     """Prune Dalton-disabled feature guidance from ``langalpha-doc`` skill pages at assembly time."""
     if "langalpha-doc/" not in path_str:
         return text
@@ -326,7 +328,8 @@ def _assemble_langalpha_doc_markdown(text: str, path_str: str) -> str:
             "MCP server, brokerage connection or plugin",
             "MCP server or plugin",
         )
-        # SSH computers are off here (`sandbox.offered_providers`), so nobody brings one.
+        if CapabilityId.OWN_COMPUTERS in active_caps:
+            return out
         return re.sub(r"(?m)^- \*\*The user's own machines\*\*:.*\n", "", out)
 
     if path_str.endswith("langalpha-doc/references/plugins.md"):
@@ -424,7 +427,7 @@ def assemble_markdown_text(
     if "<!--" in out:
         out = _DALTON_HOOK_HTML_COMMENT_RE.sub("", out)
     if path is not None:
-        out = _assemble_langalpha_doc_markdown(out, Path(path).as_posix())
+        out = _assemble_langalpha_doc_markdown(out, Path(path).as_posix(), active_caps)
     out = _rewrite_superseded_skill_paths(out, path)
     if not any(cap in active_caps for cap in _PROPRIETARY_RESEARCH_CAPS) and not (
         runtime_flags or {}

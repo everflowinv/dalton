@@ -693,12 +693,12 @@ describe('Dalton real-router & real-progress SetupWizard first-run flows', () =>
     expect(screen.queryByText(/Credits Only Model/i)).toBeNull();
     expect(screen.queryByText(/Claude Code Sonnet/i)).toBeNull();
     // Only curated available candidates appear (Neon, Carbon, Opus fallback — never Hydrogen or Helium)
-    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
-    expect(radios.map((r) => r.value)).toEqual([
+    // The step before this one leaves the page as its exit animation ends.
+    await waitFor(() => expect((screen.getAllByRole('radio') as HTMLInputElement[]).map((r) => r.value)).toEqual([
       'gemini-4-neon-high-oauth',
       'gemini-4-carbon-medium-oauth',
       'claude-opus-5-5-medium-oauth',
-    ]);
+    ]));
     // Neon (5/4) & Carbon (5/3) display intelligence and speed ratings
     expect(screen.getByRole('img', { name: 'Speed: 4 of 5' })).toBeInTheDocument();
     expect(screen.getAllByRole('img', { name: 'Intelligence: 5 of 5' }).length).toBeGreaterThanOrEqual(2);

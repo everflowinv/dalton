@@ -10,7 +10,7 @@ export type ThreadFieldSaveBackground = 'repatch' | 'deferred';
 
 export type ThreadFieldSaveConditions = Pick<
   ThreadUpdates,
-  'expected_llm_model' | 'expected_reasoning_effort' | 'expected_fast_mode'
+  'expected_llm_model' | 'expected_reasoning_effort' | 'expected_speed'
 >;
 
 /**

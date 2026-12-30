@@ -11,6 +11,7 @@ import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
+import type { Speed } from '@/types/api';
 
 // ---------------------------------------------------------------------------
 // Mocks – declared before any imports that depend on them
@@ -683,11 +684,11 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(result.current.activeTurnModel).toBeNull();
   });
 
-  // DALTON-HOOK(model-picker-races): Report Medium #5 + R4 Codex #1 — compaction-queued message with explicit model reads live composer reasoningEffort/fastMode on flush in Dalton builds
+  // DALTON-HOOK(model-picker-races): Report Medium #5 + R4 Codex #1 — compaction-queued message with explicit model reads live composer reasoningEffort/speed on flush in Dalton builds
   it('reads latest composer reasoningEffort when flushing a compaction-queued message with explicit model', async () => {
     brandMock.isDaltonBuild = true;
     let liveEffort: string | null = 'high';
-    let liveFast: boolean | null = true;
+    let liveSpeed: Speed | null = 'fast';
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-test', 'thread-q-effort', {
         readComposerOptions: () => ({
@@ -695,7 +696,7 @@ describe('useChatMessages – queued send during compaction', () => {
           displayModel: 'gpt-6.2-sol',
           antigravitySeriesId: null,
           reasoningEffort: liveEffort,
-          fastMode: liveFast,
+          speed: liveSpeed,
         }),
       }),
     );
@@ -704,21 +705,21 @@ describe('useChatMessages – queued send during compaction', () => {
       result.current.setIsCompacting('summarize');
     });
 
-    // User queues message while composer is on gpt-6.2-sol + High + fastMode: true.
+    // User queues message while composer is on gpt-6.2-sol + High + speed: 'fast'.
     await act(async () => {
       void result.current.handleSendMessage('queued during compact', null, null, {
         model: 'gpt-6.2-sol',
         displayModel: 'gpt-6.2-sol',
         antigravitySeriesId: null,
         reasoningEffort: 'high',
-        fastMode: true,
+        speed: 'fast',
       });
     });
     expect(mockSendStream).not.toHaveBeenCalled();
 
-    // While compaction is still running, user lowers reasoning effort to Low + fastMode: false.
+    // While compaction is still running, user lowers reasoning effort to Low + speed: 'standard'.
     liveEffort = 'low';
-    liveFast = false;
+    liveSpeed = 'standard';
 
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -729,21 +730,21 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[0][3]).toMatchObject({
       llmModel: 'gpt-6.2-sol',
       reasoningEffort: 'low',
-      fastMode: false,
+      speed: 'standard',
     });
   });
 
   // DALTON-HOOK(model-picker-races): R2 Codex-M2 — when VITE_DALTON_UI is disabled (isDaltonBuild === false), compaction flush keeps original enqueue-time tuning
-  it('preserves enqueue-time reasoningEffort and fastMode on compaction flush when VITE_DALTON_UI is disabled', async () => {
+  it('preserves enqueue-time reasoningEffort and speed on compaction flush when VITE_DALTON_UI is disabled', async () => {
     brandMock.isDaltonBuild = false;
     let liveEffort: string | null = 'high';
-    let liveFast: boolean | null = true;
+    let liveSpeed: Speed | null = 'fast';
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-test', 'thread-q-nondalton', {
         readComposerOptions: () => ({
           model: null,
           reasoningEffort: liveEffort,
-          fastMode: liveFast,
+          speed: liveSpeed,
         }),
       }),
     );
@@ -755,12 +756,12 @@ describe('useChatMessages – queued send during compaction', () => {
       void result.current.handleSendMessage('queued core off', null, null, {
         model: null,
         reasoningEffort: 'high',
-        fastMode: true,
+        speed: 'fast',
       });
     });
 
     liveEffort = 'low';
-    liveFast = false;
+    liveSpeed = 'standard';
 
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -769,7 +770,7 @@ describe('useChatMessages – queued send during compaction', () => {
     await waitFor(() => expect(mockSendStream).toHaveBeenCalledTimes(1));
     expect(mockSendStream.mock.calls[0][3]).toMatchObject({
       reasoningEffort: 'high',
-      fastMode: true,
+      speed: 'fast',
     });
   });
 
@@ -782,7 +783,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gemini-4-neon-high-oauth' as string | null,
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon' as string | null,
       reasoningEffort: null as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-test', 'thread-q-ag-series', {
@@ -805,7 +806,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gemini-4-neon-low-oauth',
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon',
       reasoningEffort: null,
-      fastMode: true,
+      speed: 'fast',
     };
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -814,7 +815,7 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[0][3]).toMatchObject({
       llmModel: 'gemini-4-neon-low-oauth',
       reasoningEffort: null,
-      fastMode: true,
+      speed: 'fast',
     });
 
     // 2) Cross-series Antigravity: queued Neon High, composer switches to Carbon Low -> keeps Neon High & null effort.
@@ -827,7 +828,7 @@ describe('useChatMessages – queued send during compaction', () => {
         displayModel: 'gemini-4-neon-high-oauth',
         antigravitySeriesId: 'antigravity-oauth:gemini-4-neon',
         reasoningEffort: null,
-        fastMode: false,
+        speed: 'standard',
       });
     });
     liveOptions = {
@@ -836,7 +837,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gemini-4-carbon-low-oauth',
       antigravitySeriesId: 'antigravity-oauth:gemini-4-carbon',
       reasoningEffort: null,
-      fastMode: true,
+      speed: 'fast',
     };
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -845,7 +846,7 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[1][3]).toMatchObject({
       llmModel: 'gemini-4-neon-high-oauth',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard',
     });
   });
 
@@ -857,7 +858,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gemini-4-neon-low-oauth' as string | null,
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon' as string | null,
       reasoningEffort: null as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-test', 'thread-q-ag-leak', {
@@ -874,7 +875,7 @@ describe('useChatMessages – queued send during compaction', () => {
         displayModel: 'gemini-4-neon-low-oauth',
         antigravitySeriesId: 'antigravity-oauth:gemini-4-neon',
         reasoningEffort: null,
-        fastMode: false,
+        speed: 'standard',
       });
     });
 
@@ -884,7 +885,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gpt-6.2-sol',
       antigravitySeriesId: null,
       reasoningEffort: 'high',
-      fastMode: true,
+      speed: 'fast',
     };
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -894,7 +895,7 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[0][3]).toMatchObject({
       llmModel: 'gemini-4-neon-low-oauth',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard',
     });
   });
 
@@ -909,7 +910,7 @@ describe('useChatMessages – queued send during compaction', () => {
     let liveOptions = {
       model: 'gemini-4-neon-high-oauth' as string | null,
       reasoningEffort: 'high' as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(
       () =>
@@ -929,7 +930,7 @@ describe('useChatMessages – queued send during compaction', () => {
     liveOptions = {
       model: 'gemini-4-neon-low-oauth',
       reasoningEffort: 'low',
-      fastMode: true,
+      speed: 'fast',
     };
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -940,7 +941,7 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[0][3]).toMatchObject({
       llmModel: 'gemini-4-neon-high-oauth',
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
     });
   });
 
@@ -952,7 +953,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gpt-6.2-sol' as string | null,
       antigravitySeriesId: null as string | null,
       reasoningEffort: 'high' as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-test', 'thread-q-rev-switch', {
@@ -983,7 +984,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gemini-4-neon-low-oauth',
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard',
     };
     act(() => {
       result.current.setIsCompacting('summarize');
@@ -1006,7 +1007,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'gpt-6.2-sol',
       antigravitySeriesId: null,
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
     };
     act(() => {
       result.current.setIsCompacting('summarize');
@@ -1019,7 +1020,7 @@ describe('useChatMessages – queued send during compaction', () => {
       displayModel: 'claude-opus-4-6',
       antigravitySeriesId: null,
       reasoningEffort: 'low',
-      fastMode: true,
+      speed: 'fast',
     };
     await act(async () => {
       result.current.setIsCompacting(false);
@@ -1028,7 +1029,7 @@ describe('useChatMessages – queued send during compaction', () => {
     expect(mockSendStream.mock.calls[2][3]).toMatchObject({
       llmModel: null,
       reasoningEffort: null,
-      fastMode: true,
+      speed: 'fast',
     });
   });
 });

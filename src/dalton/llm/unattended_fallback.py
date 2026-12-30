@@ -1395,7 +1395,7 @@ class ChannelTurnQuotaFallbackController:
         model_pref: Mapping[str, Any] | None = None,
         is_byok: bool = False,
         reasoning_effort: str | None = None,
-        fast_mode: bool | None = None,
+        speed: str | None = None,
         initial_record: Mapping[str, Any] | None = None,
         acquire_candidate_fn: Any = None,
         resolve_client_fn: Any = None,
@@ -1415,7 +1415,7 @@ class ChannelTurnQuotaFallbackController:
         )
         self.is_byok = bool(is_byok)
         self.reasoning_effort = reasoning_effort
-        self.fast_mode = fast_mode
+        self.speed = speed
         self.active_record: dict[str, Any] | None = (
             dict(initial_record) if isinstance(initial_record, Mapping) else None
         )
@@ -1556,14 +1556,19 @@ class ChannelTurnQuotaFallbackController:
             candidate_model,
             reasoning_effort=self.reasoning_effort,
         )
+        asked_speed = self.speed or "standard"
         resolved = await resolve_model_client(
             self.user_id,
             candidate_model,
             is_byok=self.is_byok,
             cache_key=None,
             allow_platform_fallback=False,
-            # The candidate's own speed setting, as upstream's fallbacks take (`resolve_fallback_clients`).
-            fast=self.fast_mode is not False and bool(tuning.fast_mode),
+            # The candidate's own speed setting, as upstream's fallbacks take (`_resolve_fallback_clients`).
+            speed=(
+                asked_speed
+                if asked_speed != "fast" or tuning.speed == "fast"
+                else "standard"
+            ),
             reasoning_effort=tuning.reasoning_effort,
             policy=policy,
             _pref_cache=self.model_pref,

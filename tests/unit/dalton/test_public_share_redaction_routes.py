@@ -43,6 +43,7 @@ from src.server.auth import jwt_bearer, owner_requests, ws_auth
 from src.server.services import activity as activity_svc
 from src.server.services.history.replay.pages import ReplayPage
 from src.server.utils import api as api_utils
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 
 def _make_scope(

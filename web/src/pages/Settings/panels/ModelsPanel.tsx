@@ -37,6 +37,7 @@ import {
 import { Trans, useTranslation } from 'react-i18next';
 // DALTON-HOOK(settings-reorg): move Dalton cards to dedicated sections; keep personal model access + collapsed advanced routing here
 import { ModelAccessSection } from './ModelAccessSection';
+import { SpeedSettings } from './SpeedSettings';
 import { SettingRow, SettingsCardBody, SettingsGroup, ToggleRow } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
 import { SaveStatus } from '../components/SaveStatus';
@@ -92,8 +93,8 @@ function ClaudeCodeDefaultHeld({ className }: { className?: string }) {
   );
 }
 
-/** Models: connections, the default and Background models, quick-access
- * models, and behind the advanced switch per-model tuning, account defaults
+/** Models: connections, the default and Background models, speeds,
+ * quick-access models, and behind the advanced switch per-model tuning, account defaults
  * and routing.
  *
  * Every control writes a patch of the keys it owns and reads its value back
@@ -346,6 +347,8 @@ export function ModelsPanel() {
           </Select>
         </SettingRow>
       </SettingsGroup>
+
+      <SpeedSettings />
 
       <SettingsGroup title={t(SETTINGS.quickAccess.labelKey)} description={t(SETTINGS.quickAccess.descKey)}>
         {/* The picker is inside the ref, for its click-outside close. */}

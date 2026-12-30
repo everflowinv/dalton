@@ -144,7 +144,7 @@ async def finish_antigravity_picks(
                   AND llm_model = %s
                   AND reasoning_effort IS NOT DISTINCT FROM %s
                   AND reasoning_effort IS NOT NULL
-                RETURNING llm_model, reasoning_effort, fast_mode
+                RETURNING llm_model, reasoning_effort, speed
                 """,
                 (thread_id, target_model, seen_effort),
             )
@@ -251,7 +251,7 @@ async def publish_thread_model_switch_events(
             thread_id=thread_id,
             workspace_id=workspace_id,
             reasoning_effort=updated_thread.get("reasoning_effort"),
-            fast_mode=updated_thread.get("fast_mode"),
+            speed=updated_thread.get("speed"),
         )
 
 
@@ -314,7 +314,7 @@ async def publish_ordinary_pick_change(
             workspace_id=workspace_id,
             llm_model=changed.llm_model,
             reasoning_effort=changed.reasoning_effort,
-            fast_mode=changed.fast_mode,
+            speed=changed.speed,
         )
 
 

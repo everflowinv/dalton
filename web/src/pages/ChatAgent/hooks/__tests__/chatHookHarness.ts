@@ -24,6 +24,8 @@ export function apiMockModule<T extends Record<string, unknown>>(overrides = {} 
     // DALTON-HOOK(antigravity-series): type sendHitlResponse mock against the real API signature
     sendHitlResponse: vi.fn<typeof sendHitlResponseApi>(),
     cancelWorkflow: vi.fn().mockResolvedValue({ cancelled: true, message: 'ok' }),
+    sendSteerNow: vi.fn().mockResolvedValue(true),
+    takeBackSteer: vi.fn().mockResolvedValue(null),
     replayThreadHistory: vi.fn().mockResolvedValue(undefined),
     getRunTimes: vi.fn().mockResolvedValue({}),
     getWorkflowStatus: vi.fn().mockResolvedValue({ can_reconnect: false, status: 'completed' }),

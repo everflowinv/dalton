@@ -7213,6 +7213,13 @@ class TestR8Fixes:
             "get_latest_attempt",
             create_autospec(real_get_latest_attempt, return_value=failed_run_2_pending_raw),
         )
+        from src.server.database.runs import resume_input as _ri_db
+
+        monkeypatch.setattr(
+            _ri_db,
+            "read",
+            create_autospec(_ri_db.read, return_value=None),
+        )
         asyncio.run(
             messaging.retry_thread(
                 "thread-r9-retry",
@@ -8119,6 +8126,7 @@ class TestR12AllowlistSourceAndPluginOverrideValidation:
             compaction=SimpleNamespace(profile="default"),
             llm_client=team_client,
             turn_cli_available=False,
+            run_speed=None,
         )
         monkeypatch.setattr(
             task_model_mod,

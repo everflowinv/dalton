@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from harness.agent.middleware.runtime_context.surface import is_chat_app
 from harness.agent.transcript.sender import MEMBER_SENDER_KEY, MemberSender
+from src.server.contracts.status import WAITED_STEER_KEY
 from src.server.models.additional_context import (
     ChatUploadContext,  # DALTON-HOOK(chat-large-upload)
     MultimodalContext,
@@ -30,6 +31,12 @@ if TYPE_CHECKING:
 
 # Same hard-coded logger name request_prep uses — existing log routing keys off it.
 logger = logging.getLogger("src.server.handlers.chat_handler")
+
+
+def reads_stop_as_answer(platform: str | None) -> bool:
+    """Whether a turn's sender takes a stopped run for its answer: a chat
+    app's gateway, whose turn so never waits for its computer by stopping."""
+    return is_chat_app(platform)
 
 
 def fresh_input_message_id(request, input_state) -> str | None:
@@ -153,6 +160,29 @@ def needs_own_turn(request: "ChatRequest") -> bool:
 #: The steer payload key naming the member a shared thread's steer is for.
 MEMBER_KEY = "member"
 
+#: The ``ChatRequest`` fields a message held for the next turn keeps, which a
+#: steer drops because the running turn already settled them. ``chart_views``
+#: goes with them: what was on screen as the person wrote is what they meant.
+_OWN_TURN_FIELDS = {
+    "locale",
+    "timezone",
+    "additional_context",
+    "chart_views",
+    "llm_model",
+    "reasoning_effort",
+    "speed",
+    "keep_full_context",
+    "subagents_enabled",
+}
+
+
+def own_turn_fields(request: "ChatRequest") -> dict[str, Any]:
+    """What the turn a held message opens is sent with beyond a steer's
+    payload, so it runs as the send would have."""
+    return request.model_dump(
+        mode="json", include=_OWN_TURN_FIELDS, exclude_none=True
+    )
+
 
 def steer_payload(
     content: str,
@@ -174,6 +204,9 @@ def steer_payload(
     chat_uploads: list[dict[str, Any]] | None = None,
     attachments: list[dict[str, Any]] | None = None,
     llm_model: str | None = None,
+    own_turn: dict[str, Any] | None = None,
+    needs_own_turn: bool = False,
+    waited: bool = False,
 ) -> dict[str, Any]:
     """A main-thread steer job's payload, before any lifecycle key.
 
@@ -193,6 +226,12 @@ def steer_payload(
     it reads the steer, and one no run read starts its own turn on it.
     ``device`` is the layout it was sent from, so a steer that becomes its own
     turn is answered for that device as the send would have been.
+    ``own_turn`` (:func:`own_turn_fields`) marks a message its sender queued
+    for the next turn: no running turn reads it (``_TAKEABLE_STEER_SQL``), and
+    the turn it opens is sent with these fields. ``needs_own_turn`` says it
+    carries what a steer cannot, so Send now cannot make it one. ``waited``
+    says it was sent while the thread waited for its computer
+    (``WAITED_STEER_KEY``).
     """
     # Half a surrogate pair gets through the request's JSON parser but cannot
     # be stored as JSONB or encoded for the wire.
@@ -234,6 +273,12 @@ def steer_payload(
         payload["llm_model"] = llm_model
     if device:
         payload["device"] = device
+    if own_turn is not None:
+        payload["own_turn"] = own_turn
+        if needs_own_turn:
+            payload["needs_own_turn"] = True
+    if waited:
+        payload[WAITED_STEER_KEY] = True
     return payload
 
 

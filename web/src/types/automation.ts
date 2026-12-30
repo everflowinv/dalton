@@ -1,5 +1,6 @@
 /** Automation types: the wire shapes of `/api/v1/automations*` (src/server/models/automation.py). */
 
+import type { Speed } from './api';
 import type { PackAutomationTriggers } from '@/packs/wire';
 import type { ExecutionDataGap } from '@/lib/dalton/executionDataGaps'; // DALTON-HOOK(execution-data-gaps)
 
@@ -175,6 +176,9 @@ export interface Automation {
   llm_model: string | null;
   // DALTON-HOOK(automation-effort): optional per-automation reasoning effort override
   reasoning_effort?: string | null;
+  /** Its own speed; null (or absent, from an older server) follows the
+   *  account's setting for automations. */
+  speed?: Speed | null;
 
   thread_strategy: 'new' | 'continue';
   conversation_thread_id: string | null;
@@ -232,6 +236,7 @@ export interface AutomationPayload {
   reasoning_effort?: string | null;
   thread_strategy: Automation['thread_strategy'];
   max_failures: number;
+  speed: Speed | null;
   delivery_config: DeliveryConfig;
   // DALTON-HOOK(report-delivery): optional metadata (including report_profile) and one-time confirmation credential
   metadata?: Record<string, unknown> | null;

@@ -404,7 +404,7 @@ async def _write_thread(
         metadata=metadata,
         subagents_allowed=subagents_allowed,
         reasoning_effort=source.get("reasoning_effort"),
-        fast_mode=source.get("fast_mode"),
+        speed=source.get("speed"),
         # DALTON-HOOK(colleague-dispatch): record actual starter user_id on non-holder forks
         user_id=None if is_holder(source["user_id"]) else req.user_id,
         created_by=created_by,

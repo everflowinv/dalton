@@ -627,6 +627,8 @@ class _ProbeLLMService:
         request_model: str | None = None,
         is_byok: bool = True,
         reasoning_effort: str | None = None,
+        waited_on: bool = False,
+        timeout: float | None = None,
         disable_tracing: bool = True,
         return_token_usage: bool = False,
     ) -> Any:

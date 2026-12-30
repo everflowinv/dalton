@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
-from unittest.mock import create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 from fastapi import HTTPException
@@ -76,6 +76,7 @@ def _make_agent_config(
     sub_cfg = create_autospec(SubagentsConfig, instance=True)
     sub_cfg.enabled = False
     cfg.subagents = sub_cfg
+    cfg.run_speed = None
     return cfg
 
 
@@ -710,7 +711,7 @@ def _notification_route_stubs(
         "workspace_id": _WS,
         "llm_model": None,
         "reasoning_effort": None,
-        "fast_mode": False,
+        "speed": None,
     }
     wm = create_autospec(WorkspaceManager, instance=True)
     wm.has_ready_session.return_value = True
@@ -750,6 +751,10 @@ def _notification_route_stubs(
                 qr_db.get_thread_by_id,
                 return_value=thread_row(**{"conversation_thread_id": _THREAD, "workspace_id": _WS}),
             ),
+        ),
+        patch(
+            "src.server.database.runs.lifecycle.get_latest_attempt",
+            new=AsyncMock(return_value=None),
         ),
         patch.object(
             ws_db,

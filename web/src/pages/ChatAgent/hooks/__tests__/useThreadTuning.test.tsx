@@ -1,5 +1,5 @@
 /**
- * A thread may hold its own reasoning effort and fast mode over what Settings
+ * A thread may hold its own reasoning effort and speed over what Settings
  * gives its model, and a row with neither follows Settings. A pick on a live
  * thread moves the cached row and PATCHes exactly what was picked, null
  * included, which returns the thread to Settings. A thread not created yet
@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
-import type { Thread } from '@/types/api';
+import type { Speed, Thread } from '@/types/api';
 import type { updateThread as updateThreadApi } from '../../utils/api';
 import { useThreadTuning } from '../useThreadTuning';
 
@@ -88,7 +88,7 @@ vi.mock('@/hooks/useUser', async (importOriginal) => {
 
 const THREAD = 'thread-1';
 
-function row(tuning: { reasoning_effort?: string | null; fast_mode?: boolean | null } = {}, id = THREAD): Thread {
+function row(tuning: { reasoning_effort?: string | null; speed?: Speed | null } = {}, id = THREAD): Thread {
   return { thread_id: id, ...tuning } as unknown as Thread;
 }
 
@@ -121,24 +121,24 @@ describe('useThreadTuning', () => {
 
   describe('the value it reads', () => {
     it("is the row's own, and null where the row follows Settings", () => {
-      const { result } = setup({}, row({ reasoning_effort: 'low', fast_mode: null }));
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: null });
+      const { result } = setup({}, row({ reasoning_effort: 'low', speed: null }));
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', speed: null });
     });
 
     it('follows Settings for a row from a server that predates the fields', () => {
-      expect(setup({}, row()).result.current.tuning).toEqual({ reasoningEffort: null, fastMode: null });
+      expect(setup({}, row()).result.current.tuning).toEqual({ reasoningEffort: null, speed: null });
     });
 
     it('claims nothing on a live thread until its row is read', () => {
       mocks.getThread.mockReturnValue(new Promise(() => {}));
       const queryClient = createTestQueryClient();
       const { result } = renderHookWithProviders(() => useThreadTuning({ threadId: THREAD }), { queryClient });
-      expect(result.current.tuning).toEqual({ reasoningEffort: undefined, fastMode: undefined });
+      expect(result.current.tuning).toEqual({ reasoningEffort: undefined, speed: undefined });
     });
 
     it('follows Settings on a thread not created yet', () => {
       const { result } = setup({ threadId: '__default__' }, null);
-      expect(result.current.tuning).toEqual({ reasoningEffort: null, fastMode: null });
+      expect(result.current.tuning).toEqual({ reasoningEffort: null, speed: null });
       expect(result.current.toSend).toEqual({});
     });
   });
@@ -146,17 +146,17 @@ describe('useThreadTuning', () => {
   describe('a pick on a live thread', () => {
     it('is saved on the row as picked, null included, and a send carries nothing', async () => {
       mocks.updateThread.mockResolvedValueOnce(row({ reasoning_effort: 'high' }));
-      const { result, queryClient } = setup({}, row({ fast_mode: true }));
+      const { result, queryClient } = setup({}, row({ speed: 'fast' }));
 
       await act(async () => { expect(await result.current.setReasoningEffort('high')).toBe(true); });
       expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { reasoning_effort: 'high' });
       expect(result.current.tuning.reasoningEffort).toBe('high');
 
-      mocks.updateThread.mockResolvedValueOnce(row({ fast_mode: null }));
-      await act(async () => { await result.current.setFastMode(null); });
-      expect(mocks.updateThread).toHaveBeenLastCalledWith(THREAD, { fast_mode: null });
-      expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.fast_mode).toBeNull();
-      expect(result.current.tuning.fastMode).toBeNull();
+      mocks.updateThread.mockResolvedValueOnce(row({ speed: null }));
+      await act(async () => { await result.current.setSpeed(null); });
+      expect(mocks.updateThread).toHaveBeenLastCalledWith(THREAD, { speed: null });
+      expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.speed).toBeNull();
+      expect(result.current.tuning.speed).toBeNull();
       expect(result.current.toSend).toEqual({});
     });
 
@@ -179,23 +179,23 @@ describe('useThreadTuning', () => {
     it('holds a pick for the create, and only a pick', async () => {
       const { result } = setup({ threadId: '__default__' }, null);
       await act(async () => { await result.current.setReasoningEffort('high'); });
-      await act(async () => { await result.current.setFastMode(false); });
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: false });
-      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'high', fastModeOverride: false });
+      await act(async () => { await result.current.setSpeed('standard'); });
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'standard' });
+      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'high', speedOverride: 'standard' });
 
       await act(async () => { await result.current.setReasoningEffort(null); });
-      expect(result.current.toSend).toEqual({ fastModeOverride: false });
+      expect(result.current.toSend).toEqual({ speedOverride: 'standard' });
       expect(mocks.updateThread).not.toHaveBeenCalled();
     });
 
     it("takes a navigation's picks, and a new navigation replaces them", () => {
       const { result, rerender } = setup({
         threadId: '__default__',
-        landing: { key: 'a', reasoningEffort: 'low', fastMode: true },
+        landing: { key: 'a', reasoningEffort: 'low', speed: 'fast' },
       }, null);
-      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'low', fastModeOverride: true });
+      expect(result.current.toSend).toEqual({ reasoningEffortOverride: 'low', speedOverride: 'fast' });
 
-      rerender({ threadId: '__default__', landing: { key: 'b', reasoningEffort: null, fastMode: null } });
+      rerender({ threadId: '__default__', landing: { key: 'b', reasoningEffort: null, speed: null } });
       expect(result.current.toSend).toEqual({});
     });
   });
@@ -217,23 +217,23 @@ describe('useThreadTuning', () => {
       // The create failed and the legacy send minted the thread, which keeps
       // no level of a send's.
       const { result, rerender } = setup({ threadId: '__default__' }, null);
-      await act(async () => { await result.current.setFastMode(true); });
+      await act(async () => { await result.current.setSpeed('fast'); });
 
-      mocks.getThread.mockResolvedValueOnce(row()).mockResolvedValue(row({ fast_mode: true }));
-      mocks.updateThread.mockResolvedValue(row({ fast_mode: true }));
+      mocks.getThread.mockResolvedValueOnce(row()).mockResolvedValue(row({ speed: 'fast' }));
+      mocks.updateThread.mockResolvedValue(row({ speed: 'fast' }));
       rerender({
         threadId: THREAD,
-        createdTuning: { threadId: THREAD, reasoningEffort: null, fastMode: null },
+        createdTuning: { threadId: THREAD, reasoningEffort: null, speed: null },
       });
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
-        fast_mode: true,
-        expected_fast_mode: null,
+        speed: 'fast',
+        expected_speed: null,
       }));
-      await waitFor(() => expect(result.current.tuning.fastMode).toBe(true));
+      await waitFor(() => expect(result.current.tuning.speed).toBe('fast'));
 
       rerender({
         threadId: THREAD,
-        createdTuning: { threadId: THREAD, reasoningEffort: null, fastMode: null },
+        createdTuning: { threadId: THREAD, reasoningEffort: null, speed: null },
       });
       await act(async () => {});
       expect(mocks.updateThread).toHaveBeenCalledTimes(1);
@@ -252,13 +252,13 @@ describe('useThreadTuning', () => {
 
   // DALTON-HOOK(antigravity-series): shared-list failure recovery flush on personal threads (Dalton build) & upstream parity on non-Dalton builds
   describe('shared-workspace deferral and recovery (Dalton build vs non-Dalton build)', () => {
-    it('flushes effort and fast-mode PATCHes once a failed shared-list read recovers and confirms a personal workspace, persisting on reopen', async () => {
+    it('flushes effort and speed PATCHes once a failed shared-list read recovers and confirms a personal workspace, persisting on reopen', async () => {
       mocks.isDaltonBuild = true;
       mocks.sharedEnabled = true;
       mocks.sharedWorkspaces = undefined;
       mocks.sharedError = true;
 
-      let serverRow = row({ reasoning_effort: 'low', fast_mode: false });
+      let serverRow = row({ reasoning_effort: 'low', speed: 'standard' });
       mocks.updateThread.mockImplementation(async (_id, updates) => {
         serverRow = { ...serverRow, ...updates } as Thread;
         return serverRow;
@@ -268,10 +268,10 @@ describe('useThreadTuning', () => {
 
       await act(async () => {
         await result.current.setReasoningEffort('high');
-        await result.current.setFastMode(true);
+        await result.current.setSpeed('fast');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: true });
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'fast' });
 
       // DALTON-HOOK(antigravity-series): shared list recovers and confirms ws-personal is personal -> flush deferred PATCHes
       mocks.sharedWorkspaces = [];
@@ -285,8 +285,8 @@ describe('useThreadTuning', () => {
           expected_reasoning_effort: 'low',
         });
         expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
-          fast_mode: true,
-          expected_fast_mode: false,
+          speed: 'fast',
+          expected_speed: 'standard',
         });
       });
       expect(mocks.updateThread).toHaveBeenCalledTimes(2);
@@ -299,7 +299,7 @@ describe('useThreadTuning', () => {
         { queryClient: createTestQueryClient() },
       );
       await waitFor(() => {
-        expect(reopened.result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: true });
+        expect(reopened.result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'fast' });
       });
     });
 
@@ -313,7 +313,7 @@ describe('useThreadTuning', () => {
       mocks.sharedError = false;
       const sharedView = setup(
         { workspaceId: 'ws-shared' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
       await act(async () => {
         await sharedView.result.current.setReasoningEffort('high');
@@ -327,23 +327,23 @@ describe('useThreadTuning', () => {
       mocks.sharedError = true;
 
       mocks.updateThread
-        .mockResolvedValueOnce(row({ reasoning_effort: 'high', fast_mode: false }))
-        .mockResolvedValueOnce(row({ reasoning_effort: 'high', fast_mode: true }));
+        .mockResolvedValueOnce(row({ reasoning_effort: 'high', speed: 'standard' }))
+        .mockResolvedValueOnce(row({ reasoning_effort: 'high', speed: 'fast' }));
 
       const { result } = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
 
       await act(async () => {
         await result.current.setReasoningEffort('high');
-        await result.current.setFastMode(true);
+        await result.current.setSpeed('fast');
       });
 
       expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { reasoning_effort: 'high' });
-      expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { fast_mode: true });
+      expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, { speed: 'fast' });
       expect(mocks.updateThread).toHaveBeenCalledTimes(2);
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: true });
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'fast' });
     });
 
     // DALTON-HOOK(antigravity-series): Carbon #1 — thread.shared skips PATCH immediately and /features or /users/me failure defers PATCH in Dalton builds
@@ -353,7 +353,7 @@ describe('useThreadTuning', () => {
       mocks.featuresMode = 'error';
 
       const sharedRow = {
-        ...row({ reasoning_effort: 'low', fast_mode: false }),
+        ...row({ reasoning_effort: 'low', speed: 'standard' }),
         shared: { started_by: { user_id: 'u-1', name: 'Alice' } },
       } as unknown as Thread;
       const sharedView = setup({ workspaceId: 'ws-shared' }, sharedRow);
@@ -373,7 +373,7 @@ describe('useThreadTuning', () => {
 
       const userFailedView = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
       await waitFor(() => expect(userFailedView.queryClient.getQueryData(queryKeys.features.list())).toBeDefined());
 
@@ -384,31 +384,31 @@ describe('useThreadTuning', () => {
       expect(userFailedView.result.current.tuning.reasoningEffort).toBe('high');
     });
 
-    // DALTON-HOOK(antigravity-series): Item 6 — switching effort or fast mode back to cached values while permission is unresolved must still persist the explicit pick once confirmed personal
-    it('persists effort and fast-mode picks switched back to stale cached values while shared list is unresolved once confirmed personal', async () => {
+    // DALTON-HOOK(antigravity-series): Item 6 — switching effort or speed back to cached values while permission is unresolved must still persist the explicit pick once confirmed personal
+    it('persists effort and speed picks switched back to stale cached values while shared list is unresolved once confirmed personal', async () => {
       mocks.isDaltonBuild = true;
       mocks.sharedEnabled = true;
       mocks.sharedWorkspaces = undefined;
       mocks.sharedError = false;
 
       mocks.updateThread
-        .mockResolvedValueOnce(row({ reasoning_effort: 'low', fast_mode: false }))
-        .mockResolvedValueOnce(row({ reasoning_effort: 'low', fast_mode: false }));
+        .mockResolvedValueOnce(row({ reasoning_effort: 'low', speed: 'standard' }))
+        .mockResolvedValueOnce(row({ reasoning_effort: 'low', speed: 'standard' }));
 
       const { result, rerender, queryClient } = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
 
-      // User changes effort & fast mode away from cache, then explicitly switches back to cached values while shared list is still loading.
+      // User changes effort & speed away from cache, then explicitly switches back to cached values while shared list is still loading.
       await act(async () => {
         await result.current.setReasoningEffort('high');
-        await result.current.setFastMode(true);
+        await result.current.setSpeed('fast');
         await result.current.setReasoningEffort('low');
-        await result.current.setFastMode(false);
+        await result.current.setSpeed('standard');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
-      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: false });
+      expect(result.current.tuning).toEqual({ reasoningEffort: 'low', speed: 'standard' });
 
       // DALTON-HOOK(model-picker-races): when cached row has not moved externally, deferred flush carries expected_* CAS guards
       mocks.sharedWorkspaces = [];
@@ -420,8 +420,8 @@ describe('useThreadTuning', () => {
           expected_reasoning_effort: 'low',
         });
         expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
-          fast_mode: false,
-          expected_fast_mode: false,
+          speed: 'standard',
+          expected_speed: 'standard',
         });
       });
       expect(mocks.updateThread).toHaveBeenCalledTimes(2);
@@ -434,27 +434,27 @@ describe('useThreadTuning', () => {
       mocks.sharedWorkspaces = undefined;
       mocks.sharedError = false;
 
-      // Case A: mid-wait detail update from Tab B (low/false -> medium/true) before permission resolves.
+      // Case A: mid-wait detail update from Tab B (low/standard -> medium/fast) before permission resolves.
       const viewA = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
       await act(async () => {
         await viewA.result.current.setReasoningEffort('high');
-        await viewA.result.current.setFastMode(true);
+        await viewA.result.current.setSpeed('fast');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
 
       act(() => {
         viewA.queryClient.setQueryData(
           queryKeys.threads.detail(THREAD),
-          row({ reasoning_effort: 'medium', fast_mode: true }),
+          row({ reasoning_effort: 'medium', speed: 'fast' }),
         );
       });
       mocks.sharedWorkspaces = [];
       viewA.rerender({ threadId: THREAD, workspaceId: 'ws-personal' });
       await waitFor(() => {
-        expect(viewA.result.current.tuning).toEqual({ reasoningEffort: 'medium', fastMode: true });
+        expect(viewA.result.current.tuning).toEqual({ reasoningEffort: 'medium', speed: 'fast' });
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
       viewA.unmount();
@@ -464,7 +464,7 @@ describe('useThreadTuning', () => {
       mocks.toast.mockClear();
       const viewB = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
       await act(async () => {
         await viewB.result.current.setReasoningEffort('high');
@@ -473,7 +473,7 @@ describe('useThreadTuning', () => {
       mocks.updateThread.mockRejectedValueOnce(
         Object.assign(new Error('Conflict'), { response: { status: 409 } }),
       );
-      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', fast_mode: false }));
+      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', speed: 'standard' }));
       mocks.sharedWorkspaces = [];
       viewB.rerender({ threadId: THREAD, workspaceId: 'ws-personal' });
 
@@ -505,7 +505,7 @@ describe('useThreadTuning', () => {
         .mockImplementationOnce(() => new Promise<Thread>((res) => { resolveModel = res; }));
 
       const queryClient = createTestQueryClient();
-      const initialRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', fast_mode: null } as unknown as Thread;
+      const initialRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', speed: null } as unknown as Thread;
       queryClient.setQueryData(queryKeys.threads.detail(THREAD), initialRow);
       mocks.getThread.mockResolvedValue(initialRow);
 
@@ -538,7 +538,7 @@ describe('useThreadTuning', () => {
       expect(result.current.tuning.tuning.reasoningEffort).toBe('low');
 
       await act(async () => {
-        resolveModel({ thread_id: THREAD, llm_model: 'claude-opus', reasoning_effort: 'low', fast_mode: null } as unknown as Thread);
+        resolveModel({ thread_id: THREAD, llm_model: 'claude-opus', reasoning_effort: 'low', speed: null } as unknown as Thread);
         expect(await modelP).toBe(true);
       });
     });
@@ -558,7 +558,7 @@ describe('useThreadTuning', () => {
         .mockImplementationOnce(() => new Promise<Thread>((_res, rej) => { rejectModel = rej; }));
 
       const queryClient = createTestQueryClient();
-      const initialRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', fast_mode: null } as unknown as Thread;
+      const initialRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', speed: null } as unknown as Thread;
       queryClient.setQueryData(queryKeys.threads.detail(THREAD), initialRow);
       mocks.getThread.mockResolvedValue(initialRow);
 
@@ -617,8 +617,8 @@ describe('useThreadTuning', () => {
       expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))?.llm_model).toBe('gpt-6');
     });
 
-    // DALTON-HOOK(model-picker-races): R2 Codex-H2 — when thread detail was still unread at pick time during unresolved permissions, cancel automatic effort & fast_mode flush instead of overwriting Tab B
-    it('cancels unresolved deferred effort and fast_mode flush when thread detail arrives after user selection', async () => {
+    // DALTON-HOOK(model-picker-races): R2 Codex-H2 — when thread detail was still unread at pick time during unresolved permissions, cancel automatic effort & speed flush instead of overwriting Tab B
+    it('cancels unresolved deferred effort and speed flush when thread detail arrives after user selection', async () => {
       mocks.isDaltonBuild = true;
       mocks.sharedEnabled = true;
       mocks.sharedWorkspaces = undefined;
@@ -635,17 +635,17 @@ describe('useThreadTuning', () => {
         { queryClient },
       );
 
-      // Detail is still loading (undefined) while permissions are unresolved; User A picks effort='high' and fast_mode=true.
+      // Detail is still loading (undefined) while permissions are unresolved; User A picks effort='high' and speed='fast'.
       expect(result.current.tuning.reasoningEffort).toBeUndefined();
-      expect(result.current.tuning.fastMode).toBeUndefined();
+      expect(result.current.tuning.speed).toBeUndefined();
       await act(async () => {
         await result.current.setReasoningEffort('high');
-        await result.current.setFastMode(true);
+        await result.current.setSpeed('fast');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
 
-      // Detail returns late with Tab B's effort='low' & fast_mode=false, then permissions resolve to personal.
-      const tabBRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', fast_mode: false } as unknown as Thread;
+      // Detail returns late with Tab B's effort='low' & speed='standard', then permissions resolve to personal.
+      const tabBRow = { thread_id: THREAD, llm_model: 'gpt-6', reasoning_effort: 'low', speed: 'standard' } as unknown as Thread;
       await act(async () => {
         resolveDetail(tabBRow);
         await slowDetail;
@@ -654,7 +654,7 @@ describe('useThreadTuning', () => {
       rerender({ threadId: THREAD, workspaceId: 'ws-personal' });
 
       await waitFor(() => expect(result.current.tuning.reasoningEffort).toBe('low'));
-      expect(result.current.tuning.fastMode).toBe(false);
+      expect(result.current.tuning.speed).toBe('standard');
       expect(mocks.updateThread).not.toHaveBeenCalled();
     });
 
@@ -663,25 +663,25 @@ describe('useThreadTuning', () => {
       // Test with Core build (VITE_DALTON_UI=false) as well as Dalton semantics.
       mocks.isDaltonBuild = false;
 
-      // 1) Tab B saved medium/true before A's detail read -> A does NOT PATCH and follows Tab B.
+      // 1) Tab B saved medium/fast before A's detail read -> A does NOT PATCH and follows Tab B.
       const viewDrift = setup({ threadId: '__default__' }, null);
       await act(async () => {
         await viewDrift.result.current.setReasoningEffort('low');
-        await viewDrift.result.current.setFastMode(false);
+        await viewDrift.result.current.setSpeed('standard');
       });
-      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', fast_mode: true }));
+      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', speed: 'fast' }));
       viewDrift.rerender({
         threadId: THREAD,
-        createdTuning: { threadId: THREAD, reasoningEffort: null, fastMode: null },
+        createdTuning: { threadId: THREAD, reasoningEffort: null, speed: null },
       });
       await waitFor(() => expect(viewDrift.result.current.tuning).toEqual({
         reasoningEffort: 'medium',
-        fastMode: true,
+        speed: 'fast',
       }));
       expect(mocks.updateThread).not.toHaveBeenCalled();
       viewDrift.unmount();
 
-      // 2) Create stored high/false; A changed to low/true while waiting; conditional PATCH hits 409 -> silently follows Tab B's medium/false.
+      // 2) Create stored high/standard; A changed to low/fast while waiting; conditional PATCH hits 409 -> silently follows Tab B's medium/standard.
       mocks.updateThread.mockClear();
       mocks.toast.mockClear();
       const view409 = setup({ threadId: '__default__' }, null);
@@ -689,14 +689,14 @@ describe('useThreadTuning', () => {
         await view409.result.current.setReasoningEffort('low');
       });
       mocks.getThread
-        .mockResolvedValueOnce(row({ reasoning_effort: 'high', fast_mode: false }))
-        .mockResolvedValueOnce(row({ reasoning_effort: 'medium', fast_mode: false }));
+        .mockResolvedValueOnce(row({ reasoning_effort: 'high', speed: 'standard' }))
+        .mockResolvedValueOnce(row({ reasoning_effort: 'medium', speed: 'standard' }));
       mocks.updateThread.mockRejectedValueOnce(
         Object.assign(new Error('Conflict'), { response: { status: 409 } }),
       );
       view409.rerender({
         threadId: THREAD,
-        createdTuning: { threadId: THREAD, reasoningEffort: 'high', fastMode: false },
+        createdTuning: { threadId: THREAD, reasoningEffort: 'high', speed: 'standard' },
       });
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
         reasoning_effort: 'low',
@@ -706,31 +706,31 @@ describe('useThreadTuning', () => {
       expect(mocks.toast).not.toHaveBeenCalled();
       view409.unmount();
 
-      // 3) Post-create conditional PATCH hits 503 -> preserves user's local pick ('low' / true).
+      // 3) Post-create conditional PATCH hits 503 -> preserves user's local pick ('low' / 'fast').
       mocks.updateThread.mockClear();
       const view503 = setup({ threadId: '__default__' }, null);
       await act(async () => {
         await view503.result.current.setReasoningEffort('low');
-        await view503.result.current.setFastMode(true);
+        await view503.result.current.setSpeed('fast');
       });
-      mocks.getThread.mockResolvedValue(row({ reasoning_effort: null, fast_mode: null }));
+      mocks.getThread.mockResolvedValue(row({ reasoning_effort: null, speed: null }));
       mocks.updateThread
         .mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503 } }))
         .mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503 } }));
       view503.rerender({
         threadId: THREAD,
-        createdTuning: { threadId: THREAD, reasoningEffort: null, fastMode: null },
+        createdTuning: { threadId: THREAD, reasoningEffort: null, speed: null },
       });
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
         reasoning_effort: 'low',
         expected_reasoning_effort: null,
       }));
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
-        fast_mode: true,
-        expected_fast_mode: null,
+        speed: 'fast',
+        expected_speed: null,
       }));
       await act(async () => {});
-      expect(view503.result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: true });
+      expect(view503.result.current.tuning).toEqual({ reasoningEffort: 'low', speed: 'fast' });
       view503.unmount();
 
       // 4) createdTuning is null (old value cannot be confirmed) -> no PATCH, keeps user's pick locally.
@@ -738,19 +738,19 @@ describe('useThreadTuning', () => {
       const viewUnknown = setup({ threadId: '__default__' }, null);
       await act(async () => {
         await viewUnknown.result.current.setReasoningEffort('low');
-        await viewUnknown.result.current.setFastMode(true);
+        await viewUnknown.result.current.setSpeed('fast');
       });
-      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', fast_mode: false }));
+      mocks.getThread.mockResolvedValueOnce(row({ reasoning_effort: 'medium', speed: 'standard' }));
       viewUnknown.rerender({ threadId: THREAD, createdTuning: null });
       await waitFor(() => expect(mocks.getThread).toHaveBeenCalled());
       await act(async () => {});
       expect(mocks.updateThread).not.toHaveBeenCalled();
-      expect(viewUnknown.result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: true });
+      expect(viewUnknown.result.current.tuning).toEqual({ reasoningEffort: 'low', speed: 'fast' });
       viewUnknown.unmount();
     });
 
-    // DALTON-HOOK(model-picker-races): R3 Codex #6 & Grok #1 — deferred permission-recovery tuning flush hitting 503 or network error preserves user's unsent effort and fast_mode selections
-    it('R3 Codex #6 / Grok #1: preserves unsent effort and fast_mode picks when deferred permission-recovery flush hits 503 or network error', async () => {
+    // DALTON-HOOK(model-picker-races): R3 Codex #6 & Grok #1 — deferred permission-recovery tuning flush hitting 503 or network error preserves user's unsent effort and speed selections
+    it('R3 Codex #6 / Grok #1: preserves unsent effort and speed picks when deferred permission-recovery flush hits 503 or network error', async () => {
       mocks.isDaltonBuild = true;
       mocks.sharedEnabled = true;
       mocks.sharedWorkspaces = undefined;
@@ -758,18 +758,18 @@ describe('useThreadTuning', () => {
 
       const view = setup(
         { workspaceId: 'ws-personal' },
-        row({ reasoning_effort: 'low', fast_mode: false }),
+        row({ reasoning_effort: 'low', speed: 'standard' }),
       );
       await act(async () => {
         await view.result.current.setReasoningEffort('high');
-        await view.result.current.setFastMode(true);
+        await view.result.current.setSpeed('fast');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
 
       mocks.updateThread
         .mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503 } }))
         .mockRejectedValueOnce(new TypeError('Failed to fetch'));
-      mocks.getThread.mockResolvedValue(row({ reasoning_effort: 'low', fast_mode: false }));
+      mocks.getThread.mockResolvedValue(row({ reasoning_effort: 'low', speed: 'standard' }));
 
       mocks.sharedWorkspaces = [];
       view.rerender({ threadId: THREAD, workspaceId: 'ws-personal' });
@@ -779,36 +779,36 @@ describe('useThreadTuning', () => {
         expected_reasoning_effort: 'low',
       }));
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledWith(THREAD, {
-        fast_mode: true,
-        expected_fast_mode: false,
+        speed: 'fast',
+        expected_speed: 'standard',
       }));
       await act(async () => {});
 
-      expect(view.result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: true });
+      expect(view.result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'fast' });
       view.unmount();
     });
 
-    // DALTON-HOOK(model-picker-races): R4 Codex #3 — temporary optimistic cache writes while a background repatch/deferred PATCH is in flight MUST NOT clear held; delayed 503/network rejection preserves effort & fast_mode, and server confirmation clears held
-    it('R4 Codex #3: keeps held across mid-flight optimistic cache renders so delayed 503/network rejection preserves effort and fast_mode, and clears held only after server confirmation', async () => {
+    // DALTON-HOOK(model-picker-races): R4 Codex #3 — temporary optimistic cache writes while a background repatch/deferred PATCH is in flight MUST NOT clear held; delayed 503/network rejection preserves effort & speed, and server confirmation clears held
+    it('R4 Codex #3: keeps held across mid-flight optimistic cache renders so delayed 503/network rejection preserves effort and speed, and clears held only after server confirmation', async () => {
       // 1) Post-create repatch with DELAYED rejection (Core & Dalton): optimistic cache write triggers mid-flight re-renders before rejection.
       mocks.isDaltonBuild = false;
       let rejectEffort!: (err: unknown) => void;
-      let rejectFast!: (err: unknown) => void;
+      let rejectSpeed!: (err: unknown) => void;
       const pendingEffort = new Promise<Thread>((_res, rej) => { rejectEffort = rej; });
-      const pendingFast = new Promise<Thread>((_res, rej) => { rejectFast = rej; });
+      const pendingSpeed = new Promise<Thread>((_res, rej) => { rejectSpeed = rej; });
       mocks.updateThread
         .mockReturnValueOnce(pendingEffort)
-        .mockReturnValueOnce(pendingFast);
+        .mockReturnValueOnce(pendingSpeed);
 
-      const initialServerRow = row({ reasoning_effort: null, fast_mode: null });
+      const initialServerRow = row({ reasoning_effort: null, speed: null });
       const viewPostCreate = setup({ threadId: '__default__' }, null);
       mocks.getThread.mockResolvedValue(initialServerRow);
       await act(async () => {
         await viewPostCreate.result.current.setReasoningEffort('low');
-        await viewPostCreate.result.current.setFastMode(true);
+        await viewPostCreate.result.current.setSpeed('fast');
       });
 
-      const createdBaseline = { threadId: THREAD, reasoningEffort: null, fastMode: null };
+      const createdBaseline = { threadId: THREAD, reasoningEffort: null, speed: null };
       viewPostCreate.rerender({ threadId: THREAD, createdTuning: createdBaseline });
       await waitFor(() => expect(mocks.updateThread).toHaveBeenCalledTimes(2));
 
@@ -816,25 +816,25 @@ describe('useThreadTuning', () => {
       await waitFor(() => {
         const cached = viewPostCreate.queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD));
         expect(cached?.reasoning_effort).toBe('low');
-        expect(cached?.fast_mode).toBe(true);
+        expect(cached?.speed).toBe('fast');
       });
       viewPostCreate.rerender({ threadId: THREAD, createdTuning: createdBaseline });
-      expect(viewPostCreate.result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: true });
+      expect(viewPostCreate.result.current.tuning).toEqual({ reasoningEffort: 'low', speed: 'fast' });
 
       // Now reject both delayed requests (503 + network error); cache rolls back & refetches null/null.
       await act(async () => {
         rejectEffort(Object.assign(new Error('503'), { response: { status: 503 } }));
-        rejectFast(new TypeError('Failed to fetch'));
+        rejectSpeed(new TypeError('Failed to fetch'));
         await Promise.resolve();
       });
       await waitFor(() => {
         const cached = viewPostCreate.queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD));
         expect(cached?.reasoning_effort).toBeNull();
-        expect(cached?.fast_mode).toBeNull();
+        expect(cached?.speed).toBeNull();
       });
 
       // Local tuning selections MUST stay preserved despite mid-flight optimistic cache renders + rollback!
-      expect(viewPostCreate.result.current.tuning).toEqual({ reasoningEffort: 'low', fastMode: true });
+      expect(viewPostCreate.result.current.tuning).toEqual({ reasoningEffort: 'low', speed: 'fast' });
       viewPostCreate.unmount();
 
       // 2) Deferred permission-recovery flush with DELAYED rejection after mid-flight optimistic renders.
@@ -845,20 +845,20 @@ describe('useThreadTuning', () => {
       mocks.sharedError = false;
 
       let rejectDefEffort!: (err: unknown) => void;
-      let rejectDefFast!: (err: unknown) => void;
+      let rejectDefSpeed!: (err: unknown) => void;
       const pendingDefEffort = new Promise<Thread>((_res, rej) => { rejectDefEffort = rej; });
-      const pendingDefFast = new Promise<Thread>((_res, rej) => { rejectDefFast = rej; });
+      const pendingDefSpeed = new Promise<Thread>((_res, rej) => { rejectDefSpeed = rej; });
       mocks.updateThread
         .mockReturnValueOnce(pendingDefEffort)
-        .mockReturnValueOnce(pendingDefFast);
+        .mockReturnValueOnce(pendingDefSpeed);
 
-      const oldRow = row({ reasoning_effort: 'low', fast_mode: false });
+      const oldRow = row({ reasoning_effort: 'low', speed: 'standard' });
       mocks.getThread.mockResolvedValue(oldRow);
 
       const viewDeferred = setup({ workspaceId: 'ws-personal' }, oldRow);
       await act(async () => {
         await viewDeferred.result.current.setReasoningEffort('high');
-        await viewDeferred.result.current.setFastMode(true);
+        await viewDeferred.result.current.setSpeed('fast');
       });
       expect(mocks.updateThread).not.toHaveBeenCalled();
 
@@ -870,28 +870,28 @@ describe('useThreadTuning', () => {
       await waitFor(() => {
         const cached = viewDeferred.queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD));
         expect(cached?.reasoning_effort).toBe('high');
-        expect(cached?.fast_mode).toBe(true);
+        expect(cached?.speed).toBe('fast');
       });
       viewDeferred.rerender({ threadId: THREAD, workspaceId: 'ws-personal' });
 
-      // Reject both delayed requests -> cache rolls back to low/false.
+      // Reject both delayed requests -> cache rolls back to low/standard.
       await act(async () => {
         rejectDefEffort(Object.assign(new Error('503'), { response: { status: 503 } }));
-        rejectDefFast(new TypeError('Failed to fetch'));
+        rejectDefSpeed(new TypeError('Failed to fetch'));
         await Promise.resolve();
       });
       await waitFor(() => {
         const cached = viewDeferred.queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD));
         expect(cached?.reasoning_effort).toBe('low');
-        expect(cached?.fast_mode).toBe(false);
+        expect(cached?.speed).toBe('standard');
       });
 
       // Preserved!
-      expect(viewDeferred.result.current.tuning).toEqual({ reasoningEffort: 'high', fastMode: true });
+      expect(viewDeferred.result.current.tuning).toEqual({ reasoningEffort: 'high', speed: 'fast' });
 
       // 3) Once a subsequent save succeeds on the server, held clears so future Tab B updates take effect.
       mocks.updateThread.mockClear();
-      const confirmedHighRow = row({ reasoning_effort: 'high', fast_mode: false });
+      const confirmedHighRow = row({ reasoning_effort: 'high', speed: 'standard' });
       mocks.getThread.mockResolvedValue(confirmedHighRow);
       let resolveSave!: (t: Thread) => void;
       mocks.updateThread.mockReturnValueOnce(new Promise<Thread>((res) => { resolveSave = res; }));
@@ -907,7 +907,7 @@ describe('useThreadTuning', () => {
       act(() => {
         viewDeferred.queryClient.setQueryData(
           queryKeys.threads.detail(THREAD),
-          row({ reasoning_effort: 'medium', fast_mode: false }),
+          row({ reasoning_effort: 'medium', speed: 'standard' }),
         );
       });
       await waitFor(() => expect(viewDeferred.result.current.tuning.reasoningEffort).toBe('medium'));

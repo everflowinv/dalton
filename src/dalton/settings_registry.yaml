@@ -272,9 +272,27 @@ settings:
     cos: missing
     profiles: [everflow, core]
 
-  - key: user_preferences.model_preference.fast_mode
-    stored_in: user_preferences.model_preference.fast_mode
-    web_entry: 设置 → 模型 → 高级模型设置 → 账户默认值 → 快速模式
+  - key: user_preferences.model_preference.speed
+    stored_in: user_preferences.model_preference.speed
+    web_entry: 设置 → 个人设置 → 模型 → 速度 → 对话
+    cos: missing
+    profiles: [everflow, core]
+
+  - key: user_preferences.model_preference.wakeup_speed
+    stored_in: user_preferences.model_preference.wakeup_speed
+    web_entry: 设置 → 个人设置 → 模型 → 速度 → 唤醒
+    cos: missing
+    profiles: [everflow, core]
+
+  - key: user_preferences.model_preference.automation_speed
+    stored_in: user_preferences.model_preference.automation_speed
+    web_entry: 设置 → 个人设置 → 模型 → 速度 → 自动化
+    cos: missing
+    profiles: [everflow, core]
+
+  - key: user_preferences.model_preference.background_speed
+    stored_in: user_preferences.model_preference.background_speed
+    web_entry: 设置 → 个人设置 → 模型 → 速度 → 后台任务
     cos: missing
     profiles: [everflow, core]
 
@@ -690,9 +708,9 @@ settings:
     cos: tool:switch_thread_model
     profiles: [everflow, core]
 
-  - key: thread.fast_mode
-    stored_in: conversation_threads.fast_mode
-    web_entry: 对话输入区 → 单对话快速模式
+  - key: thread.speed
+    stored_in: conversation_threads.speed
+    web_entry: 对话输入区 → 单对话速度
     cos: tool:switch_thread_model
     profiles: [everflow, core]
 
@@ -869,6 +887,13 @@ settings:
   - key: automation.reasoning_effort
     stored_in: automations.reasoning_effort
     web_entry: 侧栏「自动化」→ 新建/编辑任务 → 思考强度覆盖
+    cos: tool:edit_file(.agents/user/automations/*.json)
+    profiles: [everflow, core]
+    note: 个人任务经自动化 JSON 文件编辑，受管任务经 dalton_schedule_automation
+
+  - key: automation.speed
+    stored_in: automations.speed
+    web_entry: 侧栏「自动化」→ 新建/编辑任务 → 更多选项 → 速度
     cos: tool:edit_file(.agents/user/automations/*.json)
     profiles: [everflow, core]
     note: 个人任务经自动化 JSON 文件编辑，受管任务经 dalton_schedule_automation

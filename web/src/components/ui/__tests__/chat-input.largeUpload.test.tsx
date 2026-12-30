@@ -1019,6 +1019,8 @@ describe('ChatInput large file uploads (up to 200 MiB)', () => {
       setFallbackSuggestion: vi.fn(),
       setThreadId: vi.fn(),
       setTurnStatus: vi.fn(),
+      setComputerWait: vi.fn(),
+      leaveQueue: vi.fn(),
       clearTurnStatus: vi.fn(),
       contentOrderCounterRef: { current: 0 },
       currentReasoningIdRef: { current: null },

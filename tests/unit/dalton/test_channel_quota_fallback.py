@@ -561,7 +561,7 @@ async def test_pre_dispatch_channel_chat_switches_in_oauth_pool_with_first_line_
         llm_model=None,
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
     )
     records: list[dict[str, Any]] = []
     cfg = await auto_tm_mod.resolve_turn_config_with_automation_inheritance(
@@ -665,7 +665,7 @@ async def test_pre_dispatch_no_switch_on_web_spoof_unkeyed_oss_or_switch_off(
         llm_model=None,
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
     )
     records: list[dict[str, Any]] = []
     cfg = await auto_tm_mod.resolve_turn_config_with_automation_inheritance(
@@ -804,7 +804,7 @@ async def test_pre_dispatch_all_oauth_candidates_cooled_never_falls_to_cash_and_
         llm_model=None,
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
     )
     records: list[dict[str, Any]] = []
     with pytest.raises(HTTPException) as exc_info:
@@ -1374,7 +1374,8 @@ async def test_resolve_ptc_turn_llm_config_honors_service_token_verified_for_cha
         is_byok: bool | None = None,
         *,
         reasoning_effort: str | None = None,
-        fast_mode: bool | None = None,
+        speed: str | None = None,
+        use: str = "chat",
         thread_id: str | None = None,
         enabled_subagents: list[str] | None = None,
         workspace_id: str | None = None,
@@ -1400,7 +1401,8 @@ async def test_resolve_ptc_turn_llm_config_honors_service_token_verified_for_cha
         is_byok: bool | None = None,
         *,
         reasoning_effort: str | None = None,
-        fast_mode: bool | None = None,
+        speed: str | None = None,
+        use: str = "chat",
         thread_id: str | None = None,
         enabled_subagents: list[str] | None = None,
         workspace_id: str | None = None,
@@ -1437,7 +1439,7 @@ async def test_resolve_ptc_turn_llm_config_honors_service_token_verified_for_cha
         llm_model=None,
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         subagents_enabled=None,
     )
 
@@ -2765,7 +2767,7 @@ async def test_quota_429_without_reset_time_redis_roundtrip_pre_dispatch_omits_e
         llm_model=None,
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
     )
     records: list[dict[str, Any]] = []
     cfg = await auto_tm_mod.resolve_turn_config_with_automation_inheritance(

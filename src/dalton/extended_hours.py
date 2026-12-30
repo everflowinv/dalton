@@ -21,7 +21,8 @@ from urllib.parse import quote as _url_quote
 
 from market_protocol import AssetClass, InstrumentRef, MarketPhase, to_canonical
 from market_protocol.calendars import get_calendar
-from market_protocol.symbology import UNKNOWN_MIC
+from market_protocol.futures import FUTURES_HOURS
+from market_protocol.symbology import FUTURES_MIC, UNKNOWN_MIC
 from src.data_client.instrument_clock import clock_for, clock_for_ref
 
 logger = logging.getLogger(__name__)
@@ -396,7 +397,12 @@ def enrich_yfinance_snapshot_extended_hours(
 def _is_us_equity(ref: InstrumentRef | None) -> bool:
     if ref is None:
         return True
-    return ref.tz == "America/New_York" and ref.asset_class is not AssetClass.INDEX
+    return (
+        ref.tz == "America/New_York"
+        and ref.asset_class is not AssetClass.INDEX
+        and ref.calendar_id not in FUTURES_HOURS
+        and (ref.mic == UNKNOWN_MIC or ref.calendar_id != FUTURES_MIC)
+    )
 
 
 def _regular_session_date(

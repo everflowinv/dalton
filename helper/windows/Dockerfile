@@ -33,6 +33,25 @@ RUN case "$(uname -m)" in \
       --exclude='*/include' --exclude='*/share' --exclude='*/CHANGELOG.md' --exclude='*/README.md' \
  && rm /tmp/node.txz
 
+# DALTON-HOOK(own-computers): the document and model skills convert, render and check
+# with these, as a provided computer does (_image_recipe.py, toolset_runtime/units.json).
+RUN apt-get update -q \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+      ripgrep jq poppler-utils pandoc qpdf \
+      libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw \
+      fonts-noto-cjk fonts-dejavu-core fonts-opensymbol \
+ && rm -rf /var/lib/apt/lists/* /var/log/* /var/cache/debconf/*-old
+RUN case "$(uname -m)" in \
+      x86_64) sha=c990bb81168d50382ac5194b09cb93db4cd37a21ccd517c190f5557f57233165 ;; \
+      aarch64) sha=34afda8d11522185d13c54e2ca9d6d7d28d54be5c1e1894ab90fd928c36bcf53 ;; \
+    esac \
+ && curl -fsSL --retry 3 -o /tmp/gridcraft.tgz \
+      "https://github.com/storytold/gridcraft/releases/download/v0.20.0/gridcraft-0.20.0-linux-$(uname -m).tar.gz" \
+ && echo "$sha  /tmp/gridcraft.tgz" | sha256sum -c \
+ && mkdir /tmp/gridcraft && tar -xzf /tmp/gridcraft.tgz -C /tmp/gridcraft \
+ && install -m 0755 "$(find /tmp/gridcraft -path '*bin/gridcraft-cli' -type f)" /usr/local/bin/gridcraft-cli \
+ && rm -rf /tmp/gridcraft /tmp/gridcraft.tgz
+
 # One account with no password that may install what it needs. Its services run
 # with nobody signed in, and it finds Windows' own programs from them too: WSL
 # puts those on PATH only in a terminal.

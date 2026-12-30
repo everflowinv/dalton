@@ -225,7 +225,11 @@ describe('createProvenanceFrameBuffer', () => {
       setMessageError: vi.fn(),
       // The runtime's run_end reads these since upstream's cold summary (sync3 B12).
       setNextSummary: vi.fn(),
+      latestRunIdRef: { current: null },
+      latestRunEpochRef: { current: 0 },
       nextSummaryOwedRef: { current: false },
+      setComputerWait: vi.fn(),
+      leaveQueue: vi.fn(),
       t: (k: string) => k,
     };
     const deps = {

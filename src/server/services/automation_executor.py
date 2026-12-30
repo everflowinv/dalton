@@ -195,9 +195,7 @@ async def _thread_busy(thread_id: str) -> bool:
     if await tl_db.get_active_run(thread_id) is not None:
         return True
     latest = await tl_db.get_latest_attempt(thread_id)
-    if is_restart_interrupted(latest) and not restart_resume_expired(
-        latest["cancel_requested_at"]
-    ):
+    if is_restart_interrupted(latest) and not restart_resume_expired(latest):
         return True
     return await ThreadMutationRunner.get_instance().is_mutating(thread_id)
 
@@ -1155,6 +1153,7 @@ class AutomationExecutor:
                 llm_model=exec_llm_model,
                 llm_model_system_only=system_only,
                 reasoning_effort=effective_effort,
+                speed=automation.get("speed"),
                 additional_context=additional_context,
                 origin=ThreadOrigin(
                     type="automation",

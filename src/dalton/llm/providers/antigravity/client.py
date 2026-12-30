@@ -237,6 +237,8 @@ class AntigravityApiError(RuntimeError):
 # 10/30): a 429 that is really an allowance, naming how long it lasts.
 _ANTIGRAVITY_QUOTA_MARKER = "individual quota reached"
 _ANTIGRAVITY_CAPACITY_MARKER = "no capacity available"
+# For minutes at a time the backend answers this 404 for models it serves before and after.
+_ANTIGRAVITY_NOT_FOUND_MARKER = "requested entity was not found"
 _ANTIGRAVITY_UNAVAILABLE_RE = re.compile(r"\bUNAVAILABLE\b")
 
 # "... Resets in 6h49m18s." — every unit optional except at least one.
@@ -310,11 +312,12 @@ def _body_marks_unavailable(body: Any) -> bool:
 
 
 def is_antigravity_capacity_error(err: BaseException | None) -> bool:
-    """Return True when ``err`` is an Antigravity 503 transient capacity error.
+    """Return True when Antigravity cannot serve the call for now: a 503, or its passing 404.
 
     Matches HTTP 503 responses from Antigravity whose message or body contains
     ``No capacity available`` (case-insensitive) or marks gRPC/API status
-    ``UNAVAILABLE``. Quota 429s and non-503 errors return ``False``.
+    ``UNAVAILABLE``, and HTTP 404 responses reading ``Requested entity was not
+    found``. Quota 429s and other errors return ``False``.
     """
     if not isinstance(err, BaseException):
         return False
@@ -341,6 +344,8 @@ def is_antigravity_capacity_error(err: BaseException | None) -> bool:
         combined_lower = f"{msg} {body_text}".lower()
         if "antigravity" in combined_lower:
             is_ag = True
+        if status == 404 and _ANTIGRAVITY_NOT_FOUND_MARKER in combined_lower:
+            is_503 = has_capacity_signal = True
         if (
             _ANTIGRAVITY_CAPACITY_MARKER in combined_lower
             or _body_marks_unavailable(body)

@@ -27,7 +27,7 @@ import ReportProfileFields from '@/components/dalton/ReportProfileFields';
 // DALTON-HOOK(dalton-notify): detect built-in dalton-* automations and routed custom tasks managed by Dalton notify settings
 import { isDaltonNotifyManagedTask } from '@/lib/dalton/automationNotify';
 import { formatAntigravityVariantLabel, inspectSavedAntigravityModel } from '@/lib/antigravitySeries';
-import { effortLabelFor, effortOptions } from '@/lib/modelTuning';
+import { effortLabelFor, effortOptions, SPEED_LABELS } from '@/lib/modelTuning';
 import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
 import { cn } from '@/lib/utils';
 import type { Automation, DeliveryAttempt } from '@/types/automation';
@@ -45,6 +45,7 @@ import { useReportProfileCatalog } from '@/lib/dalton/useReportProfileCatalog';
 import CountInput from './CountInput';
 import DeliveryPicker, { DeliveryProblems } from './DeliveryPicker';
 import FormRow from './FormRow';
+import SpeedRow from './SpeedRow';
 
 type DeliveryChoice = 'none' | 'slack' | 'discord';
 
@@ -250,6 +251,8 @@ export default function MoreOptions({
         ? [`${t('automation:defaultModel')} · ${effortSummaryLabel}`]
         : []),
     t(form.thread_strategy === 'continue' ? 'automation:continueExisting' : 'automation:newThreadEachRun'),
+    // DALTON-HOOK(company-automations): match SpeedRow !omitDelivery gate in folded summary
+    ...(!omitDelivery && form.speed ? [t('automation:speedSummary', { speed: t(SPEED_LABELS[form.speed]) })] : []),
     ...(omitDelivery
       ? []
       : deliverySummary),
@@ -373,7 +376,8 @@ export default function MoreOptions({
           />
         </FormRow>
 
-        {/* DALTON-HOOK(company-automations): company edits do not offer personal delivery. */}
+        {/* DALTON-HOOK(company-automations): company edits do not offer personal delivery or speed. */}
+        {!omitDelivery && <SpeedRow value={form.speed} onChange={(speed) => patch('speed', speed)} llmModel={form.llm_model || null} />}
         {/* DALTON-HOOK(dalton-notify): built-in dalton-* tasks disable DeliveryPicker and point to Dalton notify settings. */}
         {!omitDelivery && <FormRow label={t('automation:delivery')} labelId={ids.delivery}>
           {picker ? (

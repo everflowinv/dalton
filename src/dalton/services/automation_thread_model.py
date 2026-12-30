@@ -1332,7 +1332,7 @@ async def resolve_turn_config_with_automation_inheritance(
             ),
             model_pref=prefs_map if prefs_map is not None else cached_channel_prefs,
             reasoning_effort=getattr(request, "reasoning_effort", None),
-            fast_mode=getattr(request, "fast_mode", None),
+            speed=getattr(cfg_obj, "run_speed", None) or getattr(request, "speed", None),
             initial_record=initial_rec,
         )
         try:

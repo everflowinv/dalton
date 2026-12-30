@@ -2245,7 +2245,7 @@ async def test_401_oauth_rebuild_preserves_original_suffixed_model_name(
         "u1",
         "gemini-4-neon-high-oauth",
         None,
-        fast=False,
+        speed="standard",
         cache_key=None,
         custom_entry=None,
     )

@@ -50,9 +50,16 @@ from src.dalton.deployment_credentials.store import (
     _col,
 )
 from src.dalton.discord_history_headers import (  # noqa: F401  (re-exported)
+    INTERNAL_ONLY_HIDDEN_MCP_SERVERS,
     _DISCORD_HISTORY_OWNER_MARKER,
     _DISCORD_HISTORY_TOKEN_PLACEHOLDER,
     sandbox_discord_history_headers,
+)
+from src.dalton.own_computers import (
+    is_workspace_on_own_computer,
+    needs_relay_on_own_computer,
+    relayed_for_own_computer,
+    targets_research_host_server,
 )
 from src.dalton.profile import DeploymentProfile, resolve_profile
 from src.dalton.research_host.connector_quota import (
@@ -97,8 +104,8 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 _MCP_ROUTE_RE = re.compile(r"/mcp/([a-z0-9][a-z0-9_-]{0,63})(?:[/?#]|$)", re.IGNORECASE)
-_INTERNAL_ONLY_EXTERNAL_HIDDEN_MCP_SERVERS: frozenset[str] = frozenset(
-    {"dalton_discord_history"}
+_INTERNAL_ONLY_EXTERNAL_HIDDEN_MCP_SERVERS: frozenset[str] = (
+    INTERNAL_ONLY_HIDDEN_MCP_SERVERS
 )
 _INTERNAL_ONLY_EXTERNAL_HIDDEN_BUNDLED_PLUGINS: frozenset[str] = frozenset(
     {"dalton-discord-history"}
@@ -1499,20 +1506,8 @@ async def resolve_external_unreadable_source_ids_async(
 def _extract_research_host_route_from_server(server_config: Any) -> tuple[bool, str | None]:
     """Return ``(targets_research_host, route_id_or_none)`` for an MCP server config object."""
     raw_url = str(getattr(server_config, "url", "") or "").strip()
-    raw_headers = getattr(server_config, "headers", None) or {}
-    raw_hdr_text = (
-        " ".join(str(v) for v in raw_headers.values())
-        if isinstance(raw_headers, Mapping)
-        else ""
-    )
     base_url = get_dalton_research_host_base_url().strip().rstrip("/")
-    targets_host = (
-        "DALTON_RESEARCH_HOST_URL" in raw_url
-        or "DALTON_RESEARCH_HOST_BASE_URL" in raw_url
-        or "DALTON_RESEARCH_HOST_TOKEN" in raw_hdr_text
-        or (bool(base_url) and raw_url.rstrip("/").startswith(base_url + "/mcp/"))
-    )
-    if not targets_host:
+    if not targets_research_host_server(server_config, base_url=base_url):
         return False, None
     match = _MCP_ROUTE_RE.search(raw_url)
     if match:
@@ -1670,17 +1665,8 @@ def attach_host_discovery_caller_headers(
         return
     if any(k.lower() == "x-dalton-caller-token" for k in headers):
         return
-    raw_url = str(getattr(server_config, "url", "") or "").strip()
-    raw_headers = getattr(server_config, "headers", None) or {}
-    raw_hdr_text = " ".join(str(v) for v in raw_headers.values()) if isinstance(raw_headers, Mapping) else ""
     base_url = get_dalton_research_host_base_url().strip().rstrip("/")
-    targets_host = (
-        "DALTON_RESEARCH_HOST_URL" in raw_url
-        or "DALTON_RESEARCH_HOST_BASE_URL" in raw_url
-        or "DALTON_RESEARCH_HOST_TOKEN" in raw_hdr_text
-        or (bool(base_url) and raw_url.rstrip("/").startswith(base_url + "/mcp/"))
-    )
-    if not targets_host:
+    if not targets_research_host_server(server_config, base_url=base_url):
         return
     from src.dalton.sandbox_caller_identity import sign_caller_token
 
@@ -1760,17 +1746,35 @@ async def filter_builtin_mcp_servers_for_user(
     *,
     caller_user_id: str | None = None,
     allow_holder_superset: bool = False,
+    workspace_id: str | None = None,
 ) -> list[Any]:
     """Hide external-unreadable research MCP servers from external users' sandboxes & lists.
 
     Internal/admin users and non-Dalton OSS builds receive ``servers`` unchanged.
     Shared-workspace holders are NOT bypassed unless ``allow_holder_superset=True``
     is passed for computer-level provisioning (where per-turn filtering enforces
-    each turn member's tier).
+    each turn member's tier). Workspaces running on a member's own computer switch
+    team research-host and Discord history servers into relay form when
+    ``EGRESS_RELAY_SECRET`` is configured, or omit them when it is unset.
     """
     server_list = list(servers)
     if not server_list:
         return server_list
+
+    if workspace_id and await is_workspace_on_own_computer(workspace_id):
+        from src.config import env as app_env
+
+        if app_env.EGRESS_RELAY_SECRET:
+            server_list = [
+                relayed_for_own_computer(s) if needs_relay_on_own_computer(s) else s
+                for s in server_list
+            ]
+        else:
+            server_list = [
+                s for s in server_list if not needs_relay_on_own_computer(s)
+            ]
+        if not server_list:
+            return server_list
 
     effective_uid = caller_user_id if caller_user_id is not None else user_id
     owner_is_holder = False
@@ -1805,6 +1809,7 @@ async def filter_builtin_mcp_servers_for_user(
         return [
             _with_discord_history_token(s)
             if getattr(s, "name", None) == "dalton_discord_history"
+            and not getattr(s, "relay_bound", False)
             else s
             for s in server_list
         ]

@@ -187,6 +187,7 @@ async def append_run_end_event(
     times: Optional[Mapping[str, int]] = None,
     closing_frames: Sequence[str] = (),
     stopped_by: Optional[str] = None,
+    waiting_for_computer: Optional[Mapping[str, Any]] = None,
     # DALTON-HOOK(channel-deliverables): include persisted turn_deliverables on run_end SSE frame
     turn_deliverables: Optional[Sequence[Dict[str, Any]]] = None,
     # DALTON-HOOK(channel-chart-snapshot): include persisted chart_snapshots, report chart_layers, and outbound_blocked on run_end SSE frame
@@ -301,6 +302,10 @@ async def append_run_end_event(
         # shows the account's suspension as that, not as a stop they made.
         if stopped_by:
             frame_data["stopped_by"] = stopped_by
+        # The thread's wait for the computer that stopped it, as its status
+        # says it, so the view goes from one line to the next with no gap.
+        if waiting_for_computer:
+            frame_data["waiting_for_computer"] = waiting_for_computer
         # DALTON-HOOK(channel-deliverables): attach verified DM turn deliverables on run_end
         if turn_deliverables:
             frame_data["turn_deliverables"] = list(turn_deliverables)

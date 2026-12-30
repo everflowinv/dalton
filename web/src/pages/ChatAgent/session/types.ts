@@ -7,7 +7,7 @@
 import type React from 'react';
 import type { ChatMessage, TurnModel } from '@/types/chat';
 import type { ActionRequest, ToolCallData } from '@/types/sse';
-import type { ReportSource } from '@/types/api';
+import type { ReportSource, Speed } from '@/types/api';
 import type { SubagentTokenUsage } from '../utils/tokenUsage';
 import type { DecisionTarget } from './interrupts/toolApprovalCard';
 import type { StreamRefs, UpdateSubagentCard } from './streamRefs';
@@ -153,19 +153,23 @@ export type ModelStatus =
  * the backend adds a `sandbox_state`); a send held on a thread mutation (the
  * `turn_held` reason: 'compact', 'offload', 'handoff', or another or empty),
  * null when it is not held; a Claude Code turn waiting for one of its
- * computer's CLIs, null when it waits for none.
+ * computer's CLIs, null when it waits for none; and its computer, which
+ * dropped and is tried again for a minute. Past that the turn ends its
+ * stream and waits on the server (`ComputerWait`).
  */
 export interface TurnStatus {
   workspaceStarting: false | 'starting' | 'archived';
   turnHeld: string | null;
   cliQueue: CliQueueWait | null;
+  /** The turn is trying its computer again after it dropped. */
+  computerAway: boolean;
   /** The computer a Home turn runs on, as its stream said: the cloud
    *  computer standing in for Home's, null for Home's own, absent until the
    *  stream says. */
   homeStandIn?: string | null;
 }
 
-export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null };
+export const NO_TURN_STATUS: TurnStatus = { workspaceStarting: false, turnHeld: null, cliQueue: null, computerAway: false };
 
 /**
  * Suggestion surfaced as a pill above the chat input after a turn was
@@ -187,7 +191,7 @@ interface ModelOptions {
   displayModel?: string | null;
   antigravitySeriesId?: string | null;
   reasoningEffort?: string | null;
-  fastMode?: boolean | null;
+  speed?: Speed | null;
   /**
    * Widget context snapshots attached to this send. Stored on the
    * UserMessage so the chat history can render them as inline chip cards
@@ -200,12 +204,12 @@ interface ModelOptions {
    */
   subagentsAllowed?: boolean;
   /**
-   * The effort and fast mode the thread this send creates keeps as its own
-   * (`useThreadTuning`), apart from `reasoningEffort`/`fastMode`, which are
+   * The effort and speed the thread this send creates keeps as its own
+   * (`useThreadTuning`), apart from `reasoningEffort`/`speed`, which are
    * this turn's. A send on a live thread carries none, for the same reason.
    */
   reasoningEffortOverride?: string;
-  fastModeOverride?: boolean;
+  speedOverride?: Speed;
   /** In a shared workspace, the thread this send creates is shared with
    *  everyone there from its first message; absent, its starter's alone. */
   sharedWithWorkspace?: boolean;
@@ -219,6 +223,9 @@ interface ModelOptions {
 
 /** What a fresh send takes beyond the model options an edit or regenerate does. */
 interface SendOptions extends ModelOptions {
+  /** While a turn runs, wait for it to end and open the next one, rather
+   *  than steer it. */
+  nextTurn?: boolean;
   /**
    * The send opens its turn with no message of its own: the model reads only
    * its additionalContext, and the reply is the first bubble the turn shows.

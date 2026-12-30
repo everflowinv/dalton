@@ -132,7 +132,8 @@ async def viewer_file_grant(
     otherwise. None for a shared workspace with no viewer to bind it to,
     since an unbound grant there would open it for anyone holding the URL.
     ``ttl`` defaults to each kind's own lifetime."""
-    if is_holder(owner_user_id):
+    # DALTON-HOOK(own-computers): a colleague's grant is bound to them too, so serving rechecks their access
+    if is_holder(owner_user_id) or (viewer_id and str(viewer_id) != str(owner_user_id or "")):
         if not viewer_id:
             return None
         return await mint_shared_file_grant(

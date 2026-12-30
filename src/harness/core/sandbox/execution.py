@@ -334,9 +334,9 @@ def _job_env(
     # deployment without the Dalton package binds nothing; the thread falls
     # back to the job's own thread id when no richer binding is in scope.
     try:
-        from src.dalton.sandbox_caller_identity import caller_env
+        from src.dalton.own_computers import caller_env_for  # DALTON-HOOK(own-computers)
 
-        env.update(caller_env())
+        env.update(caller_env_for(getattr(sandbox, "config", None)))
     except Exception:
         pass
     env.setdefault("DALTON_CALLER_THREAD", str(context.thread_id or "").strip())

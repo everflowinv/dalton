@@ -78,7 +78,7 @@ def _send_route_stubs(
         "workspace_id": _WS,
         "llm_model": stored_thread_model,
         "reasoning_effort": None,
-        "fast_mode": False,
+        "speed": "standard",
     }
     resolved_cfg = SimpleNamespace(
         credential_source=CredentialSource.PLATFORM,
@@ -656,10 +656,14 @@ async def test_oss_no_token_user_retry_does_not_inherit():
         async with AsyncClient(
             transport=ASGITransport(app=st.app), base_url="http://test"
         ) as client:
-            resp = await client.post(
-                f"/api/v1/threads/{_THREAD}/retry",
-                json={"workspace_id": _WS},
-            )
+            with patch(
+                "src.server.database.runs.resume_input.read",
+                new=AsyncMock(return_value=None),
+            ):
+                resp = await client.post(
+                    f"/api/v1/threads/{_THREAD}/retry",
+                    json={"workspace_id": _WS},
+                )
             assert resp.status_code == 200
 
     assert st.resolve.await_args.args[2] is None
@@ -901,6 +905,7 @@ def _make_ptc_agent_config(model_name: str):
     cfg.claude_code_admitted = None
     cfg.claude_code = False
     cfg.turn_cli_available = False
+    cfg.run_speed = None
     sub_cfg = create_autospec(AgentConfig, instance=True)
     sub_cfg.enabled = False
     cfg.subagents = sub_cfg

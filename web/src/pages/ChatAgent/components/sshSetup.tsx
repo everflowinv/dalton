@@ -23,6 +23,7 @@ import { formatBytes } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
+import { OwnComputerNoticeSlot } from '@/lib/dalton/OwnComputerNoticeSlot'; // DALTON-HOOK(own-computers)
 import type { SshTarget } from '@/types/api';
 
 import { apiErrorStatus } from '@/api/errors';
@@ -233,9 +234,12 @@ function HelperPairingUnavailable({ state, busy }: { state: SshSetupState; busy:
 function AgentAccess() {
   const { t } = useTranslation();
   return (
-    <p style={mutedStyle} data-testid="ssh-preview-notice">
-      {t('computer.ssh.previewNotice', 'The agent will be able to do anything your account there can.')}
-    </p>
+    <>
+      <p style={mutedStyle} data-testid="ssh-preview-notice">
+        {t('computer.ssh.previewNotice', 'The agent will be able to do anything your account there can.')}
+      </p>
+      <OwnComputerNoticeSlot /> {/* DALTON-HOOK(own-computers) */}
+    </>
   );
 }
 

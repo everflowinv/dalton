@@ -821,7 +821,14 @@ class InMemoryMultipartStore:
             return None
         return len(buf), hashlib.sha256(buf).hexdigest()
 
-    def sign_download_url(self, object_key: str, *, expires_in: int = 900) -> str | None:
+    def sign_download_url(
+        self,
+        object_key: str,
+        *,
+        expires_in: int = 900,
+        sandbox_provider: str | None = None,
+    ) -> str | None:
+        del sandbox_provider
         assert chat_upload_storage.is_chat_upload_key(object_key)
         return f"http://host.docker.internal:9000/test-bucket/{object_key}?exp={expires_in}"
 
@@ -1765,14 +1772,21 @@ async def test_attach_request_files_materializes_via_pull_direct_without_base64_
             },
         }
 
-    with patch(
-        "src.server.database.conversation.queries.get_query_at_turn",
-        autospec=True,
-        side_effect=_fake_get_query_at_turn,
+    from src.server.database.runs import resume_input
+
+    with (
+        patch.object(
+            resume_input, "read", create_autospec(resume_input.read, return_value=None)
+        ),
+        patch(
+            "src.server.database.conversation.queries.get_query_at_turn",
+            autospec=True,
+            side_effect=_fake_get_query_at_turn,
+        ),
     ):
         rerun = await input_rerun_request(
             "thread-mat-1",
-            {"turn_index": 0, "metadata": {}},
+            {"conversation_response_id": str(uuid.uuid4()), "turn_index": 0, "metadata": {}},
             PendingInput(checkpoint_id=None, context=True),
             workspace_id=ws_id,
             body=None,
@@ -7717,3 +7731,368 @@ def test_a_listed_or_failed_steer_keeps_a_cards_text_and_leaves_its_raw_data():
     assert steers_db._returned_entry(row)["widget_contexts"] == [card, bare]
     failed = items._failed_steer_item("t1", steers_db._failed_steer_entry(row))
     assert failed["data"]["widget_contexts"] == shown
+
+
+@pytest.mark.asyncio
+async def test_queued_message_with_inline_image_stores_only_ref_and_emits_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Queued message (next_turn) stages inline image into chat_uploads, strips it
+    from hook_outbox.payload.own_turn, and promotes it exactly once via execute_steer."""
+    import base64
+    from unittest.mock import AsyncMock, MagicMock, create_autospec
+
+    from src.dalton.services import chat_uploads as svc
+    from src.server.database.runs import steers as steers_db
+    from src.server.handlers.chat import admission_gate
+    from src.server.handlers.chat.steering import own_turn_fields
+    from src.server.models.additional_context import MultimodalContext, WidgetContext
+    from src.server.models.chat import ChatRequest
+    from src.server.services.report_back import steer_executor
+
+    owner_id = str(uuid.uuid4())
+    ws_id = str(uuid.uuid4())
+    tid = str(uuid.uuid4())
+    active_run_id = str(uuid.uuid4())
+    staged_upload_id = str(uuid.uuid4())
+    job_id = str(uuid.uuid4())
+    req_key = str(uuid.uuid4())
+
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
+    data_url = f"data:image/png;base64,{png_b64}"
+    inline_ctx = MultimodalContext(type="image", data=data_url, description="chart.png")
+    widget_ctx = WidgetContext(
+        type="widget",
+        widget_type="markets.chart",
+        widget_id="w-1",
+        label="Chart",
+        text="picked 2024",
+    )
+    staged_ref = {
+        "type": "chat_upload",
+        "upload_id": staged_upload_id,
+        "name": "chart.png",
+        "mime_type": "image/png",
+        "size": 12,
+        "source_kind": "image",
+    }
+
+    captured_payloads: list[dict] = []
+
+    async def _fake_admit_steer(*, thread_id, run_id, payload, idempotency_key, origin_stamp=None, upload_claim_key=None):
+        captured_payloads.append(payload)
+        return {"state": "accepted", "job_id": job_id, "position": 1}
+
+    manager = MagicMock()
+    manager.wait_for_admission = AsyncMock(
+        return_value=(
+            "running",
+            {"conversation_response_id": active_run_id, "turn_index": 2, "user_id": owner_id},
+        )
+    )
+    monkeypatch.setattr(
+        admission_gate,
+        "dedup_retransmit_or_raise",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        steers_db,
+        "admit_steer",
+        create_autospec(steers_db.admit_steer, side_effect=_fake_admit_steer),
+    )
+    monkeypatch.setattr(
+        svc,
+        "stage_request_attachments_for_steer",
+        create_autospec(
+            svc.stage_request_attachments_for_steer,
+            return_value=([staged_ref], [staged_upload_id]),
+        ),
+    )
+    monkeypatch.setattr(
+        svc,
+        "build_chat_upload_history_metadata",
+        create_autospec(svc.build_chat_upload_history_metadata, return_value=[]),
+    )
+
+    # 1. Mixed queued message: inline image + widget context.
+    req = ChatRequest(
+        workspace_id=ws_id,
+        messages=[{"role": "user", "content": "check this"}],
+        additional_context=[inline_ctx, widget_ctx],
+        next_turn=True,
+        request_key=req_key,
+    )
+    ready, _ = await admission_gate.wait_or_steer(
+        manager,
+        tid,
+        "check this",
+        owner_id,
+        workspace_id=ws_id,
+        request_key=req_key,
+        widget_contexts=[{"widget_id": "w-1", "text": "picked 2024"}],
+        additional_context=req.additional_context,
+        own_turn=own_turn_fields(req),
+    )
+    assert ready is False
+    assert len(captured_payloads) == 1
+    mixed_payload = captured_payloads[0]
+    assert mixed_payload["chat_uploads"] == [staged_ref]
+    assert png_b64 not in str(mixed_payload["own_turn"])
+    assert mixed_payload["own_turn"]["additional_context"] == [
+        {
+            "type": "widget",
+            "widget_type": "markets.chart",
+            "widget_id": "w-1",
+            "label": "Chart",
+            "text": "picked 2024",
+            "data": {},
+        }
+    ]
+
+    # 2. Inline-image-only queued message: own_turn drops additional_context entirely.
+    img_only_req = ChatRequest(
+        workspace_id=ws_id,
+        messages=[{"role": "user", "content": "only img"}],
+        additional_context=[inline_ctx],
+        next_turn=True,
+        request_key=str(uuid.uuid4()),
+    )
+    ready2, _ = await admission_gate.wait_or_steer(
+        manager,
+        tid,
+        "only img",
+        owner_id,
+        workspace_id=ws_id,
+        request_key=str(uuid.uuid4()),
+        additional_context=img_only_req.additional_context,
+        own_turn=own_turn_fields(img_only_req),
+    )
+    assert ready2 is False
+    img_only_payload = captured_payloads[1]
+    assert img_only_payload["chat_uploads"] == [staged_ref]
+    assert "additional_context" not in img_only_payload["own_turn"]
+
+    # 3. Promote both payloads through execute_steer and verify attachments appear once.
+    posted_bodies: list[dict] = []
+
+    async def _fake_post_turn(*, thread_id, body, user_id, **kwargs):
+        posted_bodies.append(body)
+        return "started", str(uuid.uuid4())
+
+    from src.server.database.runs import lifecycle as tl_db
+    from src.server.services.report_back import notify_turn
+
+    monkeypatch.setattr(
+        tl_db,
+        "get_latest_attempt",
+        AsyncMock(return_value={"conversation_response_id": active_run_id, "status": "completed"}),
+    )
+    monkeypatch.setattr(
+        notify_turn,
+        "park_unless_ready",
+        AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(
+        steer_executor,
+        "turn_owner",
+        create_autospec(steer_executor.turn_owner, return_value=(owner_id, ws_id)),
+    )
+    monkeypatch.setattr(
+        steer_executor,
+        "_settle_dispatched",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(
+        svc,
+        "verify_steered_chat_uploads",
+        create_autospec(svc.verify_steered_chat_uploads, return_value=None),
+    )
+    monkeypatch.setattr(
+        notify_turn,
+        "post_notification_turn",
+        create_autospec(notify_turn.post_notification_turn, side_effect=_fake_post_turn),
+    )
+
+    for idx, stored_payload in enumerate((mixed_payload, img_only_payload), 1):
+        monkeypatch.setattr(
+            steers_db,
+            "get_steer_job",
+            AsyncMock(
+                return_value={
+                    "hook_outbox_id": job_id,
+                    "idempotency_key": f"steer:req-queued-img-{idx}",
+                    "conversation_thread_id": tid,
+                    "run_id": active_run_id,
+                    "status": "claimed",
+                    "attempts": 1,
+                    "payload": stored_payload,
+                }
+            ),
+        )
+        await steer_executor.execute_steer(
+            {
+                "hook_outbox_id": job_id,
+                "idempotency_key": f"steer:req-queued-img-{idx}",
+                "conversation_thread_id": tid,
+                "attempts": 1,
+            }
+        )
+
+    assert len(posted_bodies) == 2
+    assert posted_bodies[0]["additional_context"] == [
+        staged_ref,
+        {
+            "type": "widget",
+            "widget_type": "markets.chart",
+            "widget_id": "w-1",
+            "label": "Chart",
+            "text": "picked 2024",
+            "data": {},
+        },
+    ]
+    assert posted_bodies[1]["additional_context"] == [staged_ref]
+
+
+def test_returned_entry_fills_files_from_attachments_when_own_turn_stripped() -> None:
+    """Item 4: after reload, queued entries expose files derived from payload['attachments']
+    when own_turn.additional_context was stripped, while preserving attachments unchanged."""
+    from src.server.database.runs import steers as steers_db
+
+    atts = [
+        {
+            "name": "chart.png",
+            "type": "image",
+            "mime_type": "image/png",
+            "size": 1234,
+            "status": "uploaded",
+            "upload_id": "11111111-1111-4111-8111-111111111111",
+        }
+    ]
+    row = {
+        "hook_outbox_id": "job-1",
+        "payload": {
+            "content": "look at this",
+            "request_key": "req-1",
+            "timestamp": "2026-12-30T00:00:00Z",
+            "attachments": atts,
+            "own_turn": {"llm_model": "gpt-6.1-terra"},
+        },
+    }
+    entry = steers_db._returned_entry(row)
+    assert entry["attachments"] == atts
+    assert entry["files"] == [{"name": "chart.png", "type": "image"}]
+
+
+@pytest.mark.asyncio
+async def test_close_without_computer_stages_inline_image_out_of_outbox_and_falls_back_with_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Item 3: waiting for an offline computer replaces inline base64 with a staged
+    chat_upload ref before writing hook_outbox; staging failure warns and keeps inline data."""
+    import json
+    import logging
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, create_autospec
+
+    from src.dalton.services import chat_uploads as svc
+    from src.server.handlers.chat import computer_acquire
+    from src.server.models.additional_context import MultimodalContext, WidgetContext
+    from src.server.models.chat import ChatRequest
+    from src.server.models.workflow import RetryRequest
+
+    b64 = "data:image/png;base64,iVBORw0KGgo="
+    # A client may leave the workspace out of a message to an existing chat.
+    req = ChatRequest(
+        messages=[{"role": "user", "content": "check chart"}],
+        request_key="33333333-3333-4333-8333-333333333333",
+        additional_context=[
+            MultimodalContext(type="image", data=b64, description="shot.png"),
+            WidgetContext(
+                type="widget",
+                widget_type="markets.chart",
+                widget_id="w-1",
+                label="Chart",
+                text="picked 2024",
+            ),
+        ],
+    )
+    staged_ref = {
+        "type": "chat_upload",
+        "upload_id": "22222222-2222-4222-8222-222222222222",
+        "name": "shot.png",
+        "mime_type": "image/png",
+        "size": 8,
+        "source_kind": "image",
+    }
+
+    captured_beside: list[dict | None] = []
+
+    class _FakeScope:
+        user_id = "user-1"
+
+        async def fail_open(self, _reason, *, metadata=None, sent_beside=None):
+            captured_beside.append(sent_beside)
+            return SimpleNamespace(
+                run={
+                    "status": "cancelled",
+                    "metadata": {
+                        **(metadata or {}),
+                        "pending_input": {
+                            "checkpoint_id": None,
+                            "replay": False,
+                            "resend": False,
+                            "context": True,
+                        },
+                    },
+                }
+            )
+
+    wait = SimpleNamespace(
+        parked=True,
+        sends_again=False,
+        stop_metadata=lambda: {
+            "cancelled_by_user": False,
+            "restart_interrupted": True,
+            "interrupted_by": "computer_lost",
+            "computer_wait": {"since": "2026-12-30T00:00:00+00:00", "tries": 1},
+        },
+    )
+    manager = MagicMock()
+    manager.append_run_end_event = AsyncMock()
+
+    stage = create_autospec(
+        svc.stage_request_attachments_for_steer,
+        return_value=([staged_ref], [staged_ref["upload_id"]]),
+    )
+    monkeypatch.setattr(svc, "stage_request_attachments_for_steer", stage)
+    await computer_acquire.close_without_computer(
+        _FakeScope(), None, manager, "t-1", "run-1", wait=wait, request=req, workspace_id="ws-1"
+    )
+    assert "ws-1" in (*stage.await_args.args, *stage.await_args.kwargs.values())
+    assert len(captured_beside) == 1
+    outbox_payload = captured_beside[0]
+    assert outbox_payload is not None
+    assert "base64" not in json.dumps(outbox_payload)
+    assert outbox_payload["additional_context"][0] == staged_ref
+    assert outbox_payload["additional_context"][1]["type"] == "widget"
+    # Resume path validates the staged ref back into RetryRequest cleanly.
+    resumed = RetryRequest.model_validate({"workspace_id": "ws-1", **outbox_payload})
+    assert resumed.additional_context is not None
+    assert resumed.additional_context[0].type == "chat_upload"
+    assert resumed.additional_context[0].upload_id == staged_ref["upload_id"]
+
+    # Staging failure keeps inline data unchanged and logs a warning.
+    captured_beside.clear()
+    monkeypatch.setattr(
+        svc,
+        "stage_request_attachments_for_steer",
+        AsyncMock(side_effect=RuntimeError("storage down")),
+    )
+    with caplog.at_level(logging.WARNING, logger="src.dalton.services.chat_uploads"):
+        await computer_acquire.close_without_computer(
+            _FakeScope(), None, manager, "t-1", "run-1", wait=wait, request=req, workspace_id="ws-1"
+        )
+    assert captured_beside[0] is not None
+    assert "base64" in json.dumps(captured_beside[0])
+    assert any("Staging inline attachments" in r.getMessage() for r in caplog.records)

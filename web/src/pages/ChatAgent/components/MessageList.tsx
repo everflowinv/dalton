@@ -148,9 +148,12 @@ interface MessageListProps {
    *  message id (`threadPlans`): the host leaves out the one its tray shows. */
   plans?: ReadonlyMap<string, ShownPlan>;
   /** The thread holds its newest turn before the model can take it up: a
-   *  compaction running, or a send waiting behind one, with nothing done yet
-   *  (see `heldTurn`). */
+   *  compaction running, a send waiting behind one, or a computer that is
+   *  away, with nothing done yet (see `heldTurn`). */
   holding?: boolean;
+  /** The newest turn stopped for a computer that is away, and goes on by
+   *  itself once it is back: the thread's status line says so. */
+  awaitsComputer?: boolean;
   /** What holds it, drawn above its message: a compaction's line, where the
    *  divider its end leaves goes. */
   holdLine?: React.ReactNode;
@@ -177,7 +180,7 @@ interface MessageListProps {
 }
 
 // DALTON-HOOK(perf-streaming): internal slice renderer wrapped by SplitMessageList (which holds history during loads)
-function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans, holding, holdLine, forkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null, _slice }: MessageListProps & { _slice?: MessageListSliceConfig }): React.ReactElement | null {
+function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView, readOnly, allowFiles, feedbackByTurn, dispatcherContext, starting, ranHere: rememberedRanHere, plans, holding, awaitsComputer = false, holdLine, forkDivider = null, emptyState, waitingOnReader = false, currentSteps, onCountedRows, openWork = null, _slice }: MessageListProps & { _slice?: MessageListSliceConfig }): React.ReactElement | null {
   const { t } = useTranslation();
   const { onOpenFile } = useMessageActions();
   // The deck keeps the workspace's own notes file out on every surface; its
@@ -282,12 +285,13 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
   // A turn that opened hidden has no message a regenerate could run again.
   const hiddenTurns = React.useMemo(() => hiddenOpenerTurns(turned), [turned]);
   // Retry re-runs the thread's latest attempt and replaces everything from
-  // its reply on, so only a reply nothing was sent after offers it.
+  // its reply on, so only a reply nothing was sent after offers it. Messages
+  // no turn has read yet wait for that very attempt, which takes them in.
   // DALTON-HOOK(perf-streaming): clear settled chunk latestReplyId once a later chunk holds a visible non-notification message
   const hidePrefixLatestReply = !!_slice?.hasTailNonNotification;
   const latestReplyId = React.useMemo(() => {
     if (hidePrefixLatestReply) return undefined;
-    const last = visible.findLast(({ message }) => message.role !== 'notification')?.message;
+    const last = visible.findLast(({ message }) => message.role !== 'notification' && !message.steering)?.message;
     return last?.role === 'assistant' ? last.id : undefined;
   }, [visible, hidePrefixLatestReply]);
   // Each hand-off on screen with the report that answers it, so its slip can
@@ -332,12 +336,12 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
   );
 
 
-  // The running turn while the thread holds it ahead of any work: a
-  // compaction before its first call, or a send waiting behind one. Its
-  // message has not reached the model yet, so it draws as a steer not yet
-  // taken up does, and the turn draws no row or dots: the hold's own line,
-  // above the message, is all that is happening.
-  const heldTurn = holding && live.has(newestTurn) ? newestTurn : null;
+  // The newest turn while the thread holds it ahead of any work: a compaction
+  // before its first call, a send waiting behind one, or its computer away,
+  // which it may wait for with nothing running. Its message has not reached
+  // the model yet, so it draws as a steer not yet taken up does, and the turn
+  // draws no row or dots: the hold's own line is all that is happening.
+  const heldTurn = holding ? newestTurn : null;
   // The turns this list drew held, whose row arrives once the hold ends
   // rather than with the send, and fades in as it would have then.
   const [wasHeld, setWasHeld] = React.useState<ReadonlySet<number>>(() => new Set());
@@ -422,11 +426,12 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
       // A running turn has its row from the first frame, whatever it has done
       // so far: a row that waited for something foldable arrived above prose
       // already typing and pushed it down a line. A settled turn with nothing
-      // to fold has no row, unless it ran here and the row is already there.
+      // to fold has no row, unless it ran here and the row is already there,
+      // which a turn that only waited for its computer never had.
       // A bot's chat draws no row and reads every turn's time from here, so
       // its turns all keep theirs: a reload then draws the foot the run did.
       const foldable = contents.some((content) => content.hasProcess) || contents.reduce((sum, content) => sum + content.textCount, 0) >= 2;
-      if (!foldable && !isLive && !bot && !ranHere.has(turnIndex)) continue;
+      if (!foldable && !isLive && !bot && (message.stopped === 'not_sent' || message.stopped === 'computer_lost' || !ranHere.has(turnIndex))) continue;
       const hasFiles = !!onOpenFile && (!readOnly || allowFiles) && (filesByTurn.get(turnIndex)?.length ?? 0) > 0;
       const quietEnd = isLive ? null : quietEnds.get(turnIndex) ?? null;
       folds.set(turnIndex, {
@@ -731,6 +736,7 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
           dispatcherContext,
           continuesSender: continuing.has(i),
           held: inHeldTurn,
+          awaitsComputer: awaitsComputer && turnIndex !== null && turnIndex === newestTurn,
           borrowedFrom,
         };
         // Every bubble gets the wrapper from its first paint: a turn's row comes

@@ -280,7 +280,7 @@ function computeChunkMeta(
   const touchesHandoffs = sliceTouchesHandoffs(visible);
   const places = touchesHandoffs ? placeHandoffs(visible) : [];
   const lastVisible = visible.at(-1)?.message;
-  const lastVisibleHasError = !!(lastVisible?.role === 'assistant' && lastVisible.error);
+  const lastVisibleHasError = !!(lastVisible?.role === 'assistant' && (lastVisible.error || lastVisible.stopped === 'not_sent'));
   const hasNonNotification = visible.some(({ message }) => message.role !== 'notification');
   const startsWithWake = chunkMessages.length > 0 && isWakeNotification(chunkMessages[0]);
   let endsWithWake = false;

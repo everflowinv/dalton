@@ -1012,7 +1012,7 @@ async def test_colleague_workspace_thread_preserves_original_workspace_id_after_
         ALTER TABLE conversation_threads ADD COLUMN msg_type TEXT;
         ALTER TABLE conversation_threads ADD COLUMN llm_model TEXT;
         ALTER TABLE conversation_threads ADD COLUMN reasoning_effort TEXT;
-        ALTER TABLE conversation_threads ADD COLUMN fast_mode INTEGER DEFAULT 0;
+        ALTER TABLE conversation_threads ADD COLUMN speed TEXT;
         ALTER TABLE conversation_threads ADD COLUMN title TEXT;
         ALTER TABLE conversation_threads ADD COLUMN created_at TEXT;
         ALTER TABLE conversation_threads ADD COLUMN bot_id TEXT;

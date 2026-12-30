@@ -531,6 +531,9 @@ def test_internal_notification_fields_accepted_only_on_real_internal_dispatch(
         steer_job_id="steer-job-1",
         turn_sender_token="pat",
         resume_of_run_id="run-old-1",
+        without_computer=True,
+        resumes_run_id="waiting-run-1",
+        waited_s=12.5,
     )
 
     internal_req = Request(
@@ -568,6 +571,9 @@ def test_internal_notification_fields_accepted_only_on_real_internal_dispatch(
     assert kept.steer_job_id == "steer-job-1"
     assert kept.turn_sender_token == "pat"
     assert kept.resume_of_run_id == "run-old-1"
+    assert kept.without_computer is True
+    assert kept.resumes_run_id == "waiting-run-1"
+    assert kept.waited_s == 12.5
 
     stripped = msg_mod._client_body(payload, browser_req, user_id="u1")
     assert stripped.query_type is None
@@ -576,6 +582,9 @@ def test_internal_notification_fields_accepted_only_on_real_internal_dispatch(
     assert stripped.steer_job_id is None
     assert stripped.turn_sender_token is None
     assert stripped.resume_of_run_id is None
+    assert stripped.without_computer is None
+    assert stripped.resumes_run_id is None
+    assert stripped.waited_s is None
     assert any(
         r.getMessage().startswith("[guard:chat.server_only_fields]")
         for r in caplog.records

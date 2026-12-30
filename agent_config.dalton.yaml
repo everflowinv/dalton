@@ -26,12 +26,11 @@ llm:
 
 sandbox:
   provider: "docker"
-  # Product decision 2 (roadmap §6): SSH computers, the SSH gateway and user
-  # SSH keys stay closed in Dalton — code merged, entry off. `offered_providers`
-  # is the one switch both the create API (`kind not in creatable_providers()`
-  # → 400) and the provider picker (`GET /computers/providers`) read; with it
-  # empty only Docker exists. The gateway itself runs only where
-  # SSH_GATEWAY_ADDRESS is set, which Dalton does not set.
+  # `offered_providers` is what both the create API and the provider picker read.
+  # Members' own machines are added to it by the `own_computers` capability
+  # (`DALTON_CAP_OWN_COMPUTERS`, off by default), so leave it empty here. Those
+  # machines also need the SSH gateway: SSH_GATEWAY_ADDRESS and the service of
+  # the same name in docker-compose.dalton.yml.
   offered_providers: []
   docker:
     memory_limit: "3g"

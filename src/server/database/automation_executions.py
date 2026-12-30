@@ -23,9 +23,9 @@ from src.server.database.automation import (
 )
 from src.server.contracts.status import (
     RESTART_INTERRUPTED_META,
-    RESTART_RESUME_TTL,
     is_restart_interrupted,
     restart_resume_expired,
+    resume_open_sql,
 )
 from src.server.database.home_stand_in import home_stand_in_could_run_sql
 from src.server.database.home_workspace import get_home_workspace_id
@@ -764,7 +764,7 @@ def _is_run_live(run_row: Optional[Mapping[str, Any]]) -> bool:
     return bool(
         status == "cancelled"
         and is_restart_interrupted(run_row)
-        and not restart_resume_expired(run_row.get("cancel_requested_at"))
+        and not restart_resume_expired(run_row)
     )
 
 
@@ -1563,7 +1563,7 @@ async def list_abandoned_executions(
                           r.conversation_response_id = e.conversation_response_id
                           AND (r.status = 'in_progress'
                                OR (r.status = 'cancelled' AND r.metadata ? %s::text
-                                   AND r.cancel_requested_at > NOW() - %s::interval))
+                                   AND {resume_open_sql("r")}))
                       ) OR (
                           e.conversation_thread_id IS NOT NULL
                           AND r.conversation_thread_id = e.conversation_thread_id
@@ -1591,7 +1591,6 @@ async def list_abandoned_executions(
                 override_ids,
                 override_secs,
                 RESTART_INTERRUPTED_META,
-                RESTART_RESUME_TTL,
                 default_timeout,
                 quiet_seconds,
                 limit,

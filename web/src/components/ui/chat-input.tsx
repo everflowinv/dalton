@@ -29,8 +29,9 @@ import type { ComposerDraft, ComposerScope, ComposerSend, ContextPayload, HeldFi
 import { isLargePaste, MAX_FILES, sameMention, sideChatPrompt, withGivenBack } from './chat-input.helpers'; // DALTON-HOOK(chat-attachment-count)
 import { useToast } from './use-toast';
 import { useTierAllows } from '@/hooks/useTierAllows';
-import { fastOffPlan, offersFast, offersPersistent, persistentClosed } from '@/lib/modelTuning';
 import { resolveEffort } from '@/lib/effortLabels'; // DALTON-HOOK(antigravity-series)
+import { SPEEDS, offeredSpeeds, offersPersistent, persistentClosed, runSpeed, speedOffPlan } from '@/lib/modelTuning';
+import type { Speed } from '@/types/api';
 import { PERSISTENT } from '@/lib/effortLabels';
 // DALTON-HOOK(antigravity-series): series display name, effort switching, collapsed picker wiring, and modelPickSeq forwarding
 // DALTON-HOOK(model-picker-races): attach displayed model & Antigravity series metadata on composer options
@@ -79,7 +80,7 @@ const FILES_PLACEHOLDER = {
 } as const;
 
 /** A thread that follows Settings for both. */
-const FOLLOWS_SETTINGS = { reasoningEffort: null, fastMode: null } as const;
+const FOLLOWS_SETTINGS = { reasoningEffort: null, speed: null } as const;
 
 export interface ChatInputHandle {
   getModelOptions: () => ModelOptions;
@@ -212,7 +213,7 @@ export interface ChatInputProps {
   // DALTON-HOOK(antigravity-series): sequence of the active manual model pick for composer getModelOptions()
   sendModelSeq?: number | null;
   /**
-   * The thread's own reasoning effort and fast mode, over what Settings gives
+   * The thread's own reasoning effort and speed, over what Settings gives
    * its model, owned by a thread host (`useThreadTuning`), which also receives
    * each pick: the level, or null to follow Settings again. A composer with no
    * thread behind it leaves all three unset: it then holds the picks itself,
@@ -221,7 +222,7 @@ export interface ChatInputProps {
    */
   tuning?: ThreadTuning;
   onPickReasoningEffort?: ((effort: string | null) => void) | null;
-  onPickFastMode?: ((fast: boolean | null) => void) | null;
+  onPickSpeed?: ((speed: Speed | null) => void) | null;
   /** No model menu: a thread whose model is not its sender's to pick (a
    *  workspace bot runs on its editors' choice, and the server drops a pick). */
   modelHidden?: boolean;
@@ -326,10 +327,10 @@ function ChatInput({
   sendModel: hostSendModel,
   // DALTON-HOOK(antigravity-series): active manual model pick sequence forwarded into getModelOptions
   sendModelSeq: hostSendModelSeq = null,
-  // Thread effort and fast mode
+  // Thread effort and speed
   tuning: hostTuning,
   onPickReasoningEffort = null,
-  onPickFastMode = null,
+  onPickSpeed = null,
   modelHidden = false,
   // All models used in this thread (listed under the favorites)
   threadModels: threadModelsProp = [],
@@ -483,11 +484,10 @@ function ChatInput({
   const settingsEffort = settingsTuning.reasoning_effort && reasoningEfforts.length > 0
     ? resolveEffort(settingsTuning.reasoning_effort, reasoningEfforts)
     : settingsTuning.reasoning_effort;
-  const settingsFast = settingsTuning.fast_mode;
 
   // The thread's own picks over Settings. A thread host owns them. Without
   // one the composer holds them, following Settings until touched.
-  const [ownTuning, setOwnTuning] = useState<{ reasoningEffort: string | null; fastMode: boolean | null }>(FOLLOWS_SETTINGS);
+  const [ownTuning, setOwnTuning] = useState<{ reasoningEffort: string | null; speed: Speed | null }>(FOLLOWS_SETTINGS);
   // DALTON-HOOK(automation-effort): tracks an explicit effort pick made specifically for the active retry target
   // Also tracks Antigravity series-effort variant switches so an unsent draft effort pick does not submit llm_model on a later retry.
   const explicitRetryEffortRef = useRef<{ targetId: string | null; effort: string | null } | undefined>(undefined);
@@ -529,16 +529,27 @@ function ChatInput({
         : tuning.reasoningEffort === PERSISTENT
           ? (pillModel && offersPersistent(modelMetadata[pillModel], modelPayers[pillModel]) ? PERSISTENT : settingsEffort)
         : resolveEffort(tuning.reasoningEffort, reasoningEfforts);
-  // Fast on credits can need a higher plan than the model; short of it the
-  // composer shows the standard speed the server runs.
-  const fastLocked = !!pillModel && fastOffPlan(modelMetadata[pillModel], modelPayers[pillModel], tierAllows);
-  const resolvedFastMode = fastLocked ? false : tuning.fastMode === undefined ? null : tuning.fastMode ?? settingsFast;
+  // A speed can need a higher plan than its model on credits. Short of it, or
+  // on a model without the speed, the composer shows the Standard the server
+  // runs. A send still names the speed as chosen where only the model lacks
+  // it, as the level goes out unclamped above: the catalog may not be read
+  // yet, and a subagent's model may have the speed.
+  const pillMeta = pillModel ? modelMetadata[pillModel] : undefined;
+  const pillPayer = pillModel ? modelPayers[pillModel] : undefined;
+  const speedsOffPlan = useMemo(
+    () => SPEEDS.filter((speed) => speedOffPlan(pillMeta, speed, pillPayer, tierAllows)),
+    [pillMeta, pillPayer, tierAllows],
+  );
+  const onPlan = (speed: Speed) => (speedsOffPlan.includes(speed) ? 'standard' : speed);
+  const settingsSpeed = runSpeed(pillMeta, onPlan(settingsTuning.speed));
+  const sentSpeed = tuning.speed === undefined ? null : onPlan(tuning.speed ?? settingsTuning.speed);
+  const resolvedSpeed = sentSpeed && runSpeed(pillMeta, sentSpeed);
   // A composer with no thread behind it hands its picks to the thread its
   // send starts, which keeps them as its own.
   const ownOverrides = useMemo(() => (hostTuning === undefined ? {
     // DALTON-HOOK(model-picker-races): never persist a standard reasoning_effort override when sending an Antigravity variant
     ...(!pillSeriesMatch && ownTuning.reasoningEffort !== null ? { reasoningEffortOverride: ownTuning.reasoningEffort } : {}),
-    ...(ownTuning.fastMode !== null ? { fastModeOverride: ownTuning.fastMode } : {}),
+    ...(ownTuning.speed !== null ? { speedOverride: ownTuning.speed } : {}),
   } : {}), [hostTuning, ownTuning, pillSeriesMatch]);
 
   // The Subagents switch a send names. A thread host owns it. Without one the
@@ -575,9 +586,11 @@ function ChatInput({
     }
   }, [pillModel, hostModel, setOwnModel, onPickModel, hostTuning, seriesCatalog, rawMetadata, customModels]);
 
-  // DALTON-HOOK(antigravity-series): Antigravity series never exposes fast-mode speed controls
-  const hasSpeeds = !pillSeriesMatch && offersFast(pillModel ? modelMetadata[pillModel] : undefined);
+  // DALTON-HOOK(antigravity-series): Antigravity series never exposes speed controls
+  const hasSpeeds = !pillSeriesMatch && offeredSpeeds(pillMeta).length > 0;
 
+  // Pictures handed over that are still being taken: the send waits for them.
+  const [cardsComing, setCardsComing] = useState(0);
   // Widget context deck state lives above useFileAttachments so image-bearing
   // snapshots reserve slots against MAX_FILES. Each input mirrors the same
   // global ContextBus state so two visible inputs always show the same deck.
@@ -751,7 +764,7 @@ function ChatInput({
       return attachComposerModelPickSeq(withDaltonComposerMeta({
         model: sentModel,
         reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
+        speed: sentSpeed,
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
@@ -787,7 +800,7 @@ function ChatInput({
       const retryOwnOverrides = hostTuning === undefined
         ? {
             ...(matchedExplicit && explicit.effort !== null ? { reasoningEffortOverride: explicit.effort } : {}),
-            ...(ownTuning.fastMode !== null ? { fastModeOverride: ownTuning.fastMode } : {}),
+            ...(ownTuning.speed !== null ? { speedOverride: ownTuning.speed } : {}),
           }
         : {};
       // DALTON-HOOK(automation-effort): retry submits the variant only when it was picked for this retry
@@ -795,7 +808,7 @@ function ChatInput({
       return attachComposerModelPickSeq({
         model: retryModel,
         reasoningEffort: !pillSeriesMatch && matchedExplicit ? explicit.effort : null,
-        fastMode: resolvedFastMode,
+        speed: sentSpeed,
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...retryOwnOverrides,
@@ -808,7 +821,7 @@ function ChatInput({
     },
     addContext(ctx) {
       // Dictation rewrites the draft from what it held when it started.
-      if (ctx.kind !== 'chip') abandonListening();
+      if (ctx.kind !== 'chip' && ctx.kind !== 'card') abandonListening();
       switch (ctx.kind) {
         case 'file':
           // Its `@path` is a word of the draft, beside the mention.
@@ -825,6 +838,16 @@ function ChatInput({
         case 'chip':
           addMention(ctx);
           break;
+        case 'card': {
+          const from = latestSend.current.draft.threadId;
+          setCardsComing((n) => n + 1);
+          void ctx.card.catch(() => null).then((card) => {
+            setCardsComing((n) => n - 1);
+            // Made for another conversation's draft, it is not this one's.
+            if (card && latestSend.current.draft.threadId === from) commitWidgetSnapshots((prev) => [...prev, card]);
+          });
+          break;
+        }
         case 'attachment': {
           const { files, text } = ctx;
           if (files.length) handleFiles(files);
@@ -908,7 +931,7 @@ function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
-  }), [sentModel, hostSendModelSeq, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, effectiveMarketWatch, draftSubagents, ownOverrides, ownTuning.fastMode, hostTuning, isLoading, retryTargetId, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening, setMessage, giveBackDraft, tryAttachWidgetSnapshot, commitWidgetSnapshots]);
+  }), [sentModel, hostSendModelSeq, pillModel, pillSeriesMatch, sentEffort, sentSpeed, effectiveMarketWatch, draftSubagents, ownOverrides, ownTuning.speed, hostTuning, isLoading, retryTargetId, mentionedFiles, setMentionedFiles, addMention, addQuote, restoreFiles, holdsStale, restoreSlash, pruneDraft, handleFiles, abandonListening, setMessage, giveBackDraft, tryAttachWidgetSnapshot, commitWidgetSnapshots]);
 
   // Subscribe to ContextBus so this input mirrors the global widget-context
   // deck. Multiple chat inputs can be visible simultaneously (hero card +
@@ -993,14 +1016,14 @@ function ChatInput({
     isLoading, retryTargetId, hasDraftContent,
   ]);
 
-  // Speed has no Default of its own in the menu, so the side Settings is on
-  // stands for it: flipping there follows Settings again.
-  const handleFastModeChange = useCallback((fast: boolean) => {
-    const next = fast === settingsFast ? null : fast;
-    if (next === tuning.fastMode) return;
-    if (hostTuning === undefined) setOwnTuning((prev) => ({ ...prev, fastMode: next }));
-    else onPickFastMode?.(next);
-  }, [settingsFast, tuning.fastMode, hostTuning, onPickFastMode]);
+  // Speed has no Default of its own in the menu, so the speed Settings gives
+  // this model stands for it: picking that one follows Settings again.
+  const handleSpeedChange = useCallback((speed: Speed) => {
+    const next = speed === settingsSpeed ? null : speed;
+    if (next === tuning.speed) return;
+    if (hostTuning === undefined) setOwnTuning((prev) => ({ ...prev, speed: next }));
+    else onPickSpeed?.(next);
+  }, [settingsSpeed, tuning.speed, hostTuning, onPickSpeed]);
 
   const { tokenLayerRef } = useTextareaFit({ textareaRef, chatContainerRef, chatContainer, message, chipCount: chips.length, tokenCount: draftTokens.length });
 
@@ -1055,11 +1078,11 @@ function ChatInput({
   const hasContent = message.trim() || attachedFiles.length > 0 || !!chartImage || chips.length > 0 || widgetSnapshots.length > 0 || hasExternalContext;
   // A file still uploading has nothing to send yet, and a failed one is never
   // dropped unseen: either holds the send until it is ready or removed, and
-  // says so. A draft's files still on their way back hold it too, for the
-  // moment that takes.
+  // says so. A draft's files still on their way back hold it too, as does a
+  // card still being made, for the moment that takes.
   // DALTON-HOOK(chat-large-upload): hold send until all selected attachments finish uploading
   const uploadsHold = uploadingCount > 0 || failedCount > 0;
-  const filesHold = aside !== '' && (uploadsHold || restoringFiles);
+  const filesHold = aside !== '' && (uploadsHold || restoringFiles || cardsComing > 0);
   const canSend = !!hasContent && !disabled && !filesHold && (!sendHeld || startsSideChat);
 
   // Only over a box with nothing in it at all, and only where a send would
@@ -1080,7 +1103,7 @@ function ChatInput({
     field.setSelectionRange(offered.length, offered.length);
   }, [offered, setMessage]); // DALTON-HOOK(composer-drafts)
 
-  const takeSend = useCallback((dispatch?: (send: ComposerSend, totalBeforeTake: number) => void): ComposerSend | null => {
+  const takeSend = useCallback((nextTurn = false, dispatch?: (send: ComposerSend, totalBeforeTake: number) => void): ComposerSend | null => {
     if (!textareaRef.current || !canSend) return null;
     // A bare /btw opens an empty composer. Keep chips, files and widget
     // snapshots visible in the parent until a question actually takes them.
@@ -1118,11 +1141,12 @@ function ChatInput({
       modelOptions: withDaltonComposerMeta({
         model: sentModel,
         reasoningEffort: sentEffort,
-        fastMode: resolvedFastMode,
+        speed: sentSpeed,
         marketWatch: effectiveMarketWatch,
         subagentsAllowed: draftSubagents,
         ...ownOverrides,
         widgetSnapshots: cards,
+        ...(nextTurn ? { nextTurn } : {}),
       }, {
         displayModel: pillModel,
         antigravitySeriesId: pillSeriesMatch?.series.series_id ?? null,
@@ -1159,13 +1183,13 @@ function ChatInput({
     return send;
   }, [canSend, aside, message, attachedFiles.length, reservedAttachmentSlots, effectiveMarketWatch, draftSubagents, takeFiles, consumeSentFiles,
     heldMentions, inline, mayName, chips, resetMentions, slashCommands, resetSlash,
-    sentModel, pillModel, pillSeriesMatch, sentEffort, resolvedFastMode, ownOverrides, widgetSnapshots, dropDraft, setMessage, t, toast]);
+    sentModel, pillModel, pillSeriesMatch, sentEffort, sentSpeed, ownOverrides, widgetSnapshots, clearDeck, dropDraft, setMessage, t, toast]);
   const draft = useMemo(() => ({ threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands }),
     [threadId, message, mentionedFiles, attachedFiles, widgetSnapshots, slashCommands]);
   const latestSend = useLatestRef({ takeSend, draft });
 
-  /** Whether it sent. */
-  const handleSend = useCallback((): boolean => {
+  /** Whether it sent. `nextTurn` queues it to be the next turn while one runs. */
+  const handleSend = useCallback((nextTurn = false): boolean => {
     if (!canSend) return false;
 
     if (startsSideChat && onSideChat) {
@@ -1206,10 +1230,10 @@ function ChatInput({
     }
 
     // DALTON-HOOK(composer-drafts): keep an in-flight copy of the draft until the server takes it
-    const send = takeSend(dispatchSendWithDraft(submitWithDraft, onSend, dropDraft));
+    const send = takeSend(nextTurn, dispatchSendWithDraft(submitWithDraft, onSend, dropDraft));
     return !!send;
   }, [canSend, startsSideChat, onSideChat, latestSend, draft, takeSend,
-    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, onSend, clearCurrentDraft, submitWithDraft, dropDraft]);
+    slashCommands, onAction, resetSlash, discardFiles, resetMentions, widgetSnapshots, clearDeck, onSend, clearCurrentDraft, submitWithDraft, dropDraft]);
   useEffect(() => {
     holdsRef.current = filesHold;
     sendRef.current = handleSend;
@@ -1258,7 +1282,7 @@ function ChatInput({
       // DALTON-HOOK(mobile-web): Enter inserts a newline on coarse-pointer (touch) devices; send via button
       if (!e.shiftKey && !onScreenKeyboardUp() && !isCoarsePointer()) {
         e.preventDefault();
-        handleSend();
+        handleSend(e.altKey);
       }
     }
   // DALTON-HOOK(composer-drafts): include setMessage from useComposerDraft
@@ -1301,9 +1325,9 @@ function ChatInput({
     reasoningEffort: resolvedEffort,
     defaultEffort: menuDefaultEffort,
     onReasoningEffortChange: handleReasoningEffortChange,
-    fastMode: resolvedFastMode,
-    onFastModeChange: handleFastModeChange,
-    fastBlocked: fastLocked ? t('chatView:chat.modelSelector.speedFastNeedsPlan') : undefined,
+    speed: resolvedSpeed,
+    onSpeedChange: handleSpeedChange,
+    speedsOffPlan,
     persistent,
     ...(pillSeriesMatch ? {
       reasoningEfforts: menuReasoningEfforts,
@@ -1311,8 +1335,8 @@ function ChatInput({
       readOnlyEffort: readOnlySeriesEffort,
     } : {}),
   }), [
-    t, fastLocked, resolvedEffort, menuDefaultEffort, handleReasoningEffortChange, resolvedFastMode,
-    handleFastModeChange, persistent, pillSeriesMatch, menuReasoningEfforts, readOnlySeriesEffort,
+    speedsOffPlan, resolvedEffort, menuDefaultEffort, handleReasoningEffortChange, resolvedSpeed,
+    handleSpeedChange, persistent, pillSeriesMatch, menuReasoningEfforts, readOnlySeriesEffort,
   ]);
 
   // A compaction just landed counts too: the ring stays, empty, until the

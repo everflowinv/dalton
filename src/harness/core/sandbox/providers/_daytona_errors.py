@@ -8,7 +8,7 @@ import threading  # DALTON-HOOK(cos-settings-tools): thread-safe Daytona OTel sp
 from collections.abc import Callable, Iterator  # DALTON-HOOK(cos-settings-tools): guard predicate type
 from typing import Any
 
-from daytona import DaytonaConnectionError
+from daytona.v0 import DaytonaConnectionError
 
 
 def daytona_error_status(exc: Exception) -> int | None:
@@ -140,7 +140,7 @@ def install_daytona_otel_guard(is_suppressed: Callable[[], bool]) -> None:
     keeps raw provider bodies out of OTLP spans without affecting other tasks.
     """
     try:
-        import daytona._utils.otel_decorator as daytona_otel
+        import daytona.v0._utils.otel_decorator as daytona_otel
         from opentelemetry import trace as otel_trace
     except Exception:
         return
@@ -162,7 +162,7 @@ def install_daytona_otel_guard(is_suppressed: Callable[[], bool]) -> None:
 
 def is_daytona_post_submit_refresh_404(exc: BaseException) -> bool:
     """Detect when Daytona SDK's ``archive()`` submitted successfully and its internal ``refresh_data()`` got 404."""
-    from daytona import DaytonaNotFoundError
+    from daytona.v0 import DaytonaNotFoundError
 
     if not isinstance(exc, DaytonaNotFoundError):
         return False
@@ -178,7 +178,7 @@ def is_daytona_post_submit_refresh_404(exc: BaseException) -> bool:
 def classify_daytona_archive_error(exc: Exception) -> str | None:
     """Classify a Daytona SDK exception into ``'sandbox_gone'``, ``'sandbox_transient'``, or ``None``."""
     try:
-        from daytona import DaytonaError, DaytonaNotFoundError
+        from daytona.v0 import DaytonaError, DaytonaNotFoundError
     except Exception:
         return None
     if isinstance(exc, DaytonaNotFoundError):

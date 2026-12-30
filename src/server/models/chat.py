@@ -31,9 +31,11 @@ from src.server.models.command import FailureReason
 from src.server.models.conversation import ThreadSender
 # DALTON-HOOK(company-task-channel-approval): single source of truth for HITL approval source values
 from src.dalton.approved_via import ApprovedVia
+from src.server.models.speed import AsksSpeed
 from src.server.models.thread_post import ThreadPostFile
 from src.server.utils.pg_sanitize import uuid_text
 
+from src.llms.preferences import Speed
 from src.llms.reasoning import ReasoningLevel, TurnEffort
 
 # The key is stored in a UUID column.
@@ -562,7 +564,7 @@ ReportSource = Annotated[
 ]
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(AsksSpeed):
     """Request model for streaming chat endpoint."""
 
     # Identity fields (user_id comes from Bearer token JWT sub claim)
@@ -596,6 +598,15 @@ class ChatRequest(BaseModel):
         "steer probes, whose SSE readers ignore turn events — without this, a "
         "steer racing the workflow's exit silently spawns a turn whose output "
         "(interrupts included) is dropped.",
+    )
+
+    next_turn: bool = Field(
+        default=False,
+        description="Queue this message instead of steering: while a turn runs, "
+        "hold it whole (model, files and context included) and open the "
+        "thread's next turn with it once that turn completes. With no turn "
+        "running it is an ordinary send. Answered with `steering_accepted` "
+        "carrying `next_turn: true`.",
     )
 
     # Idempotency (v4 attempt chain): one logical send = one request_key,
@@ -744,11 +755,12 @@ class ChatRequest(BaseModel):
         "to use the thread's effort or the user's Settings.",
     )
 
-    fast_mode: Optional[bool] = Field(
+    speed: Optional[Speed] = Field(
         default=None,
-        description="When True, runs this turn's model at its fast speed, which "
-        "usually costs more. Ignored on a model with one speed. Omitted, the "
-        "turn runs the thread's own, else the user's Settings.",
+        description="The speed this turn runs at: `flex` costs less and can wait "
+        "for spare capacity, `fast` answers sooner and costs more. A model "
+        "without it runs Standard. Omitted, the turn runs the thread's own, "
+        "else the user's Settings.",
     )
 
     keep_full_context: bool = Field(
@@ -848,6 +860,28 @@ class ChatRequest(BaseModel):
         default=None,
         description="The background tasks this server-made turn is about. "
         "Internal use only.",
+    )
+
+    # Internal: the user chose an answer now over waiting for a computer that
+    # is away (``computer_wait``), so the turn runs without it.
+    without_computer: Optional[bool] = Field(
+        default=None,
+        description="Run without the computer, which is away. Internal use only.",
+    )
+
+    # Internal: the run that waited for its computer which this turn goes on
+    # from. START refuses the turn once a stop ended that wait.
+    resumes_run_id: Optional[str] = Field(
+        default=None,
+        description="The waiting run this turn resumes. Internal use only.",
+    )
+
+    # Internal: how long what is asked has already waited for a computer
+    # (``contracts.status.WAITED_META``), so a turn that carries it out much
+    # later has its orders put to the user.
+    waited_s: Optional[float] = Field(
+        default=None,
+        description="Seconds the message waited for a computer. Internal use only.",
     )
 
     # Internal: the parked steer this turn is posted for. START claims the

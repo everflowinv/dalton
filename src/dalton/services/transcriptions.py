@@ -1222,6 +1222,20 @@ async def start_transcription_upload(
         raw_body=raw_body,
     )
 
+    from src.dalton.own_computers import (
+        is_internal_url,
+        is_workspace_on_own_computer,
+    )
+    from src.dalton.transcription_storage import signing_endpoint_url
+
+    if is_internal_url(signing_endpoint_url()) and await is_workspace_on_own_computer(
+        str(job.get("workspace_id") or "").strip() or None
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="自己电脑上的工作区暂时不能转写录音，请在云端工作区里转写。",
+        )
+
     existing_resp = await _inspect_existing_upload_state(
         job=job,
         bound_key=bound_key,
