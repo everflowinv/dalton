@@ -6153,6 +6153,8 @@ async def test_weixin_settings_sender_lock_order_and_command_context_real_pg(
                 platform_user_id=wx_a,
                 chat_type=chat_type,
                 chat_address="weixin:@me" if chat_type == "dm" else "weixin:room",
+                # The gateway sends the sender's id here for a direct message too.
+                chat_id=wx_a,
                 scope_key=f"dm:{wx_a}",
                 message_id=message_id,
                 weixin_account_id=aid_a,
@@ -6388,6 +6390,216 @@ async def test_weixin_settings_sender_lock_order_and_command_context_real_pg(
         async with pool.connection() as conn:
             async with conn.cursor() as cur:
                 await cur.execute("DELETE FROM dalton_channel_gateway_lease WHERE singleton_id = 1")
+
+
+@pytest.mark.asyncio
+async def test_weixin_dm_talks_to_the_chosen_bot_real_pg(
+    db_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`/bot` in a WeChat DM sends later messages to the Bot's own conversation, `/main`
+    leaves it, a move to Feishu clears the WeChat account, and unbinding forgets the choice."""
+    prefix = db_env["prefix"]
+    user_a = db_env["user_a"]
+    pool: AsyncConnectionPool = db_env["pool"]
+    await _seed_user_roles(pool, {user_a: "admin"})
+    monkeypatch.setattr(
+        cg_db.bots_service,
+        "enabled",
+        create_autospec(cg_db.bots_service.enabled, return_value=True),
+    )
+    ilink_bot = f"{prefix}_home_bot@im.wechat"
+    wx_a = f"{prefix}_wx_home@im.wechat"
+    home = cg_db.get_home_workspace_id(user_a)
+    bot_id, bot_tid = str(uuid4()), str(uuid4())
+    handle = f"orange-{prefix[-8:]}"
+    epoch = 26
+    db_env["cleanup_workspace_ids"].append(home)
+    db_env["cleanup_thread_ids"].append(bot_tid)
+
+    async def fetch(sql: str, *params: Any) -> dict[str, Any] | None:
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute(sql, params)
+                return await cur.fetchone() if cur.description else None
+
+    await fetch(
+        """
+        INSERT INTO dalton_channel_gateway_lease (singleton_id, instance_id, epoch, expires_at, updated_at)
+        VALUES (1, %s, %s, NOW() + INTERVAL '5 minutes', NOW())
+        ON CONFLICT (singleton_id) DO UPDATE SET
+            instance_id = EXCLUDED.instance_id, epoch = EXCLUDED.epoch,
+            expires_at = EXCLUDED.expires_at, updated_at = NOW()
+        """,
+        f"{prefix}_gw",
+        epoch,
+    )
+    try:
+        await fetch(
+            "UPDATE dalton_channel_weixin_config SET enabled = TRUE, allow_external = TRUE WHERE singleton_id = 1"
+        )
+        await fetch(
+            "INSERT INTO workspaces (workspace_id, user_id, name, status) VALUES (%s, %s, 'Home', 'running') "
+            "ON CONFLICT (workspace_id) DO NOTHING",
+            home,
+            user_a,
+        )
+        await fetch(
+            "INSERT INTO bots (bot_id, user_id, name, handle, description, reach) "
+            "VALUES (%s, %s, '小橘', %s, 'd', 'all')",
+            bot_id,
+            user_a,
+            handle,
+        )
+        await fetch(
+            "INSERT INTO conversation_threads (conversation_thread_id, workspace_id, current_status, "
+            "thread_index, bot_id, bot_role) VALUES (%s, %s, 'completed', 900, %s, 'conversation')",
+            bot_tid,
+            home,
+            bot_id,
+        )
+
+        login = await wx_db.start_weixin_login_session(user_id=user_a)
+        await wx_db.patch_weixin_login_session(
+            session_key=login["session_key"], gateway_epoch=epoch, action="save_qr", qrcode=f"{prefix}-qr"
+        )
+        confirmed = await wx_db.patch_weixin_login_session(
+            session_key=login["session_key"],
+            gateway_epoch=epoch,
+            action="confirm",
+            expected_login_version=2,
+            ilink_bot_id=ilink_bot,
+            bot_token="secret-home",
+            ilink_user_id=wx_a,
+        )
+        aid, gen = confirmed["account_id"], int(confirmed["bot_generation"])
+        account = {
+            "weixin_account_id": aid,
+            "weixin_bot_id": ilink_bot,
+            "weixin_bot_generation": gen,
+            "gateway_epoch": epoch,
+            "require_gateway_epoch": True,
+        }
+
+        async def say(n: int) -> dict[str, Any]:
+            return await cg_db.register_and_resolve_inbound(
+                platform="weixin",
+                platform_user_id=wx_a,
+                chat_type="dm",
+                chat_address="weixin:@me",
+                thread_scope_key=f"dm:{wx_a}",
+                message_id=f"{ilink_bot}:say-{n}",
+                weixin_context_token=f"T-{n}",
+                raw_payload={"ilink_bot_id": ilink_bot, "seq": n},
+                **account,
+            )
+
+        async def command(n: int, cmd: str, **extra: Any) -> dict[str, Any]:
+            return await cg_db.execute_session_command(
+                cmd=cmd,
+                platform="weixin",
+                platform_user_id=wx_a,
+                chat_type="dm",
+                chat_address="weixin:@me",
+                chat_id=wx_a,
+                scope_key=f"dm:{wx_a}",
+                message_id=f"{ilink_bot}:cmd-{n}",
+                weixin_context_token=f"T-{n}",
+                weixin_context_source="protocol",
+                weixin_context_seq=n,
+                raw_payload={"ilink_bot_id": ilink_bot, "seq": n},
+                **account,
+                **extra,
+            )
+
+        async def watch() -> dict[str, Any]:
+            row = await fetch(
+                "SELECT platform, watch_active, weixin_account_id::text AS account, "
+                "weixin_recipient_id AS recipient, weixin_bot_generation AS bot_gen "
+                "FROM dalton_channel_thread_watches WHERE thread_id = %s",
+                bot_tid,
+            )
+            assert row is not None
+            return dict(row)
+
+        before = await say(1)
+        assert before["allowed"] is True
+        assert before.get("bot_id") is None and before["external_thread_id"]
+
+        listed = await command(2, "bot_list")
+        assert [b["handle"] for b in listed["bots"]] == [handle]
+        switched = await command(3, "bot_switch", bot_handle=handle)
+        assert switched["ok"] is True and switched["override_bot_id"] == bot_id
+
+        first = await say(4)
+        replay = await say(4)
+        for res in (first, replay):
+            assert res["bot_id"] == bot_id and res["bot_handle"] == handle
+            assert res["thread_id"] == bot_tid and res["external_thread_id"] is None
+            assert res["workspace_id"] == home
+        on_weixin = {
+            "platform": "weixin",
+            "watch_active": True,
+            "account": aid,
+            "recipient": wx_a,
+            "bot_gen": gen,
+        }
+        assert await watch() == on_weixin
+
+        left = await command(5, "workspace_switch", target_kind="home")
+        assert left["ok"] is True
+        after = await say(6)
+        assert after.get("bot_id") is None and after["external_thread_id"]
+
+        # The same Bot spoken to from Feishu next: the watch names no WeChat account.
+        ou = f"{prefix}_ou_home"
+        await fetch(
+            "INSERT INTO dalton_channel_identities (platform, platform_user_id, user_id) VALUES ('feishu', %s, %s)",
+            ou,
+            user_a,
+        )
+        feishu = {
+            "platform": "feishu",
+            "platform_user_id": ou,
+            "chat_type": "dm",
+            "chat_address": "feishu:@me",
+        }
+        picked = await cg_db.execute_session_command(
+            cmd="bot_switch", scope_key=f"dm:{ou}", message_id=f"{prefix}_fs1", bot_handle=handle, **feishu
+        )
+        assert picked["ok"] is True
+        moved = await cg_db.register_and_resolve_inbound(
+            thread_scope_key=f"dm:{ou}", message_id=f"{prefix}_fs2", **feishu
+        )
+        assert moved["thread_id"] == bot_tid
+        assert await watch() == {
+            "platform": "feishu",
+            "watch_active": True,
+            "account": None,
+            "recipient": None,
+            "bot_gen": None,
+        }
+
+        assert (await command(7, "bot_switch", bot_handle=handle))["ok"] is True
+        assert (await say(8))["thread_id"] == bot_tid
+        assert await watch() == on_weixin
+        await wx_db.unbind_weixin_account(
+            target_user_id=user_a,
+            account_id=aid,
+            operator_user_id=user_a,
+            action="member_unbind",
+            gateway_epoch=epoch,
+            require_gateway_epoch=True,
+        )
+        session = await fetch(
+            "SELECT override_bot_id FROM dalton_channel_session_generations "
+            "WHERE platform = 'weixin' AND dalton_user_id = %s",
+            user_a,
+        )
+        assert session is not None and session["override_bot_id"] is None
+        assert (await watch())["watch_active"] is False
+    finally:
+        await fetch("DELETE FROM dalton_channel_gateway_lease WHERE singleton_id = 1")
+        await fetch("DELETE FROM bots WHERE bot_id = %s", bot_id)
 
 
 # ---------------------------------------------------------------------------

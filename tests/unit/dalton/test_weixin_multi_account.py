@@ -1081,11 +1081,12 @@ class InMemoryWeixinMultiAccountStore:
                     r["updated_at"] = now
                     return [dict(r)]
                 return []
-            if "SET workspace_id = %s, external_thread_id = %s, session_generation = %s" in norm:
-                wid, ext_t, sgen, pend_i, r_pay, mid = params
+            if "SET workspace_id = %s, thread_id = %s::uuid, external_thread_id = %s, session_generation = %s" in norm:
+                wid, tid, ext_t, sgen, pend_i, r_pay, mid = params
                 r = self.inbound_events.get(("weixin", str(mid)))
                 if r:
                     r["workspace_id"] = str(wid) if wid else None
+                    r["thread_id"] = str(tid) if tid else None
                     r["external_thread_id"] = str(ext_t) if ext_t else None
                     r["session_generation"] = int(sgen) if sgen is not None else None
                     r["pending_interrupt_snapshot"] = self._unwrap(pend_i)

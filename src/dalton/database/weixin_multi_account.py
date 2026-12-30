@@ -845,6 +845,7 @@ async def _advance_weixin_sessions_and_close_watches_in_tx(
         UPDATE dalton_channel_session_generations
         SET generation = generation + 1,
             override_workspace_id = NULL,
+            override_bot_id = NULL,
             pending_interrupt = NULL,
             selection_initialized_at = NOW(),
             last_conversation_activity_at = NULL,

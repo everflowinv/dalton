@@ -688,7 +688,7 @@ def test_bot_switch_persists_past_6_hour_inactivity(env: dict[str, Any]) -> None
     assert r_in_ws_exp["generation"] == r_ws["generation"] + 1
 
 
-def test_real_dm_payloads_accepted_and_missing_chat_type_or_weixin_rejected(
+def test_real_dm_payloads_accepted_and_missing_chat_type_rejected(
     env: dict[str, Any],
 ) -> None:
     store: BotChannelStore = env["store"]
@@ -846,26 +846,6 @@ def test_real_dm_payloads_accepted_and_missing_chat_type_or_weixin_rejected(
         ).json()
         assert r_ref["ok"] is False
         assert r_ref["deny_reason"] == "bot_not_found"
-
-    # 6. Weixin calling bot_list / bot_switch is rejected at entry without mutating state
-    for mid, cmd in (("wx_bot_list", "bot_list"), ("wx_bot_sw", "bot_switch")):
-        r_wx = client.post(
-            "/api/v1/dalton/channels/internal/session/command",
-            headers=headers,
-            json={
-                "cmd": cmd,
-                "platform": "weixin",
-                "platform_user_id": "wx_alice@im.wechat",
-                "chat_type": "dm",
-                "chat_address": "weixin:@me",
-                "scope_key": "dm:wx_alice@im.wechat",
-                "bot_handle": "home-bot",
-                "message_id": mid,
-            },
-        ).json()
-        assert r_wx["ok"] is False
-        assert r_wx["deny_reason"] == "bot_platform_unsupported"
-    assert ("weixin", "dm:wx_alice@im.wechat", "u-alice") not in store.session_generations
 
 
 def test_cross_dm_handover_only_on_new_inbound_preserves_interrupt_and_blocks_late_reclaim(

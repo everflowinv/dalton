@@ -383,6 +383,39 @@ describe("Slash Commands, Attachment Upload (`uploads/...`), Multimodal Images &
     }
   });
 
+  it("keeps a Chinese attachment name readable and within the file system's length", async () => {
+    const long = `${"图".repeat(100)}.pdf`;
+    const names = ["建筑竣工图（第1册）.pdf", long, "...v1.0_architecture_design_document_final"];
+    for (const [i, filename] of names.entries()) {
+      h.feishuAdapter.setAttachment(`att_cn_${i}`, {
+        content: Buffer.from("%PDF-1.7 test"),
+        filename,
+        mimeType: "application/pdf",
+      });
+      await h.feishuAdapter.emitInbound({
+        platform: "feishu",
+        platformUserId: "ou_alice",
+        chatType: "dm",
+        chatAddress: "feishu:@me",
+        chatId: "ou_alice",
+        threadScopeKey: "dm:ou_alice",
+        messageId: `m_cn_${i}`,
+        text: "审图",
+        attachments: [
+          { id: `att_cn_${i}`, filename, mimeType: "application/pdf", sizeBytes: 13 },
+        ],
+      });
+    }
+    const paths = vi
+      .mocked(h.backend.uploadWorkspaceFile)
+      .mock.calls.map((call) => call[2]);
+    expect(paths[0]).toBe("uploads/feishu/m_cn_0/建筑竣工图_第1册_.pdf");
+    const saved = paths[1]!.split("/").at(-1)!;
+    expect(saved).toMatch(/^图+\.pdf$/);
+    expect(Buffer.byteLength(saved)).toBeLessThanOrEqual(200);
+    expect(paths[2]).toBe("uploads/feishu/m_cn_2/v1.0_architecture_design_document_final");
+  });
+
   it("initializes lazy Home workspace (`workspace_status === null`) via `ensureHomeWorkspace` before `startWorkspace`, and refuses starting stopped colleague workspaces (Codex #6)", async () => {
     const pdfBytes = Buffer.from("%PDF-1.7 test", "utf8");
     h.feishuAdapter.setAttachment("att_pdf_1", {

@@ -416,7 +416,6 @@ export interface I3SessionCommandResponse {
     | "workspace_write_denied"
     | "colleague_dispatch_disabled"
     | "bot_dm_only"
-    | "bot_platform_unsupported"
     | "bots_disabled"
     | "bot_handle_required"
     | "bot_not_found"

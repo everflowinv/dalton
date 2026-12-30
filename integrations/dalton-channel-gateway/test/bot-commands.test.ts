@@ -530,7 +530,7 @@ describe("Discord native interaction payloads for /bot", () => {
   });
 });
 
-describe("Group chat & Weixin rejection, and /main reset", () => {
+describe("Group chat rejection, WeChat DM, and /main reset", () => {
   const harnesses: TestHarness[] = [];
   afterEach(async () => {
     while (harnesses.length > 0) {
@@ -538,7 +538,7 @@ describe("Group chat & Weixin rejection, and /main reset", () => {
     }
   });
 
-  it("rejects /bot in Feishu group, Discord group text, Discord native guild command, and Weixin DM without calling I-3", async () => {
+  it("rejects /bot in a Feishu group and a Discord native guild command without calling I-3", async () => {
     const harness = createTestHarness();
     harnesses.push(harness);
 
@@ -578,22 +578,31 @@ describe("Group chat & Weixin rejection, and /main reset", () => {
     expect(harness.backend.sessionCommand).not.toHaveBeenCalled();
     expect(guildResp.replies).toHaveLength(1);
     expect(guildResp.replies[0]!.text).toContain("direct messages");
+  });
 
-    // 3. Weixin DM `/bot`
+  it("passes /bot from a WeChat DM to I-3", async () => {
+    const harness = createTestHarness();
+    harnesses.push(harness);
     await harness.app.orchestrator.handleInboundEvent({
       platform: "weixin",
       platformUserId: "wx_user_1",
       chatType: "dm",
       chatAddress: "weixin:@me",
-      chatId: "@me",
+      chatId: "wx_user_1",
       threadScopeKey: "dm:wx_user_1",
       messageId: "wx_bot_1",
       text: "/bot @ops",
       weixinAccountId: "wx_acc_1",
       weixinContextToken: "wx_ctx_tok_1",
     });
-    expect(harness.backend.sessionCommand).not.toHaveBeenCalled();
-    expect(harness.weixinAdapter.sentTexts.at(-1)?.text).toContain("Feishu and Discord");
+    expect(harness.backend.sessionCommand).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cmd: "bot_switch",
+        platform: "weixin",
+        bot_handle: "ops",
+        weixin_account_id: "wx_acc_1",
+      }),
+    );
   });
 
   it("resets session back to Home via /main and uses default name constant", async () => {
