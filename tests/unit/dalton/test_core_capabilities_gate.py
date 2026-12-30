@@ -291,6 +291,7 @@ class TestCapabilityRegistry:
             CapabilityId.TRANSCRIPTION,
             CapabilityId.UPSTREAM_RESEARCH_SKILLS,
             CapabilityId.MCP_GATEWAY,
+            CapabilityId.OWN_COMPUTERS,
         }
         assert caps == expected
         assert has_capability(CapabilityId.BBG) is False

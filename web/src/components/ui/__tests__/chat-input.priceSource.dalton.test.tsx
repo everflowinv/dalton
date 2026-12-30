@@ -94,8 +94,8 @@ const tuning: ModelTuning = {
   reasoningEffort: 'high',
   defaultEffort: 'high',
   onReasoningEffortChange: vi.fn(),
-  fastMode: false,
-  onFastModeChange: vi.fn(),
+  speed: null,
+  onSpeedChange: vi.fn(),
 };
 
 function openPicker(overrides: Partial<ComponentProps<typeof ChatInputModelMenu>> = {}) {

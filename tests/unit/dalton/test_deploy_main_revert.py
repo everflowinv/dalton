@@ -206,6 +206,7 @@ bash() {{
 }}
 apply_backend() {{ echo "apply_backend" >> "{trace_log}"; return 0; }}
 apply_crawler() {{ echo "apply_crawler" >> "{trace_log}"; return 0; }}
+refresh_ssh_gateway() {{ echo "refresh_ssh_gateway" >> "{trace_log}"; return 0; }}
 recreate_edge() {{ echo "recreate_edge" >> "{trace_log}"; return 0; }}
 wait_backend_health() {{ echo "wait_backend_health" >> "{trace_log}"; return 0; }}
 wait_alphaengine_mcp_health() {{ echo "wait_alphaengine_mcp_health" >> "{trace_log}"; return 0; }}
@@ -715,7 +716,7 @@ def test_revert_deploy_runs_original_flow_when_backend_touched_without_migration
     assert subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip() == pre_ff
     trace = trace_log.read_text().splitlines()
     assert "build_frontend" not in trace
-    assert "apply_backend" in trace
+    assert trace.index("apply_backend") < trace.index("refresh_ssh_gateway")
     assert "apply_crawler" in trace
     assert "recreate_edge" in trace
     assert "wait_backend_health" in trace

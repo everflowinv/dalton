@@ -2053,7 +2053,7 @@ def _build_sqlite_execution_history_db(
             msg_type TEXT,
             llm_model TEXT,
             reasoning_effort TEXT,
-            fast_mode INTEGER DEFAULT 0,
+            speed TEXT,
             title TEXT,
             created_at TEXT,
             bot_id TEXT,

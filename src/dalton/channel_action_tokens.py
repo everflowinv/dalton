@@ -82,9 +82,6 @@ ALLOWED_OUTER_KINDS: frozenset[str] = frozenset(
 HIGH_RISK_OUTER_KINDS: frozenset[str] = frozenset(
     {"order_approval", "publish_approval"}
 )
-MANAGED_CLOUD_COMPUTER_KINDS: frozenset[str] = frozenset(
-    {"daytona", "e2b", "docker"}
-)
 NOTIFY_CONFIRM_TOKEN_ACTIONS: frozenset[str] = frozenset(
     {
         "dalton_notify_set_route",
@@ -582,7 +579,9 @@ async def is_verified_managed_cloud_create_workspace(
                 return False
             if str(comp.get("status") or "").strip().lower() == "deleted":
                 return False
-            return str(comp.get("kind") or "").strip().lower() in MANAGED_CLOUD_COMPUTER_KINDS
+            from harness.core.sandbox.providers import RECREATABLE_KINDS
+
+            return str(comp.get("kind") or "").strip().lower() in RECREATABLE_KINDS
 
         if cur is not None:
             return await _check_computer(cur)

@@ -2731,6 +2731,14 @@ class TestAnalystOutboundGuardAndKeepUpdated:
         )
         monkeypatch.setattr(
             monitor_service_mod,
+            "db_get_workspace",
+            create_autospec(
+                monitor_service_mod.db_get_workspace,
+                return_value={"workspace_id": ws_b, "computer_kind": "docker"},
+            ),
+        )
+        monkeypatch.setattr(
+            monitor_service_mod,
             "_resolve_workspace_owner_id",
             create_autospec(monitor_service_mod._resolve_workspace_owner_id, return_value=user_b),
         )

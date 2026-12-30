@@ -650,7 +650,19 @@ async def dispatch(
                         rejected = True
                         # DALTON-HOOK(colleague-dispatch): remove pre-created colleague thread on >=400 rejection
                         await _cleanup_precreated_thread()
-                        if resp.status == 409:
+                        # A refusal's own words tell the Chief of Staff what
+                        # the user can do about it (add a token, pick another
+                        # model), which a bare failure never does; a 5xx is
+                        # the server failing, not the thread refusing.
+                        refusal = None
+                        if resp.status < 500:
+                            try:
+                                refusal = await resp.json()
+                            except (aiohttp.ClientError, ValueError, TimeoutError):
+                                refusal = None
+                        detail = refusal.get("detail") if isinstance(refusal, dict) else None
+                        detail = detail if isinstance(detail, dict) else {}
+                        if resp.status == 409 and detail.get("code") != "computer_away":
                             # A running turn takes the hand-off as a steer, so
                             # a 409 means one it cannot ride: stopping,
                             # compacting, or reporting to another Home thread.

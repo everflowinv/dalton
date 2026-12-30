@@ -1,8 +1,8 @@
 /**
  * Entry of the chart render page (`chart-render.html`, built apart from the app
  * by `vite.chart-render.config.js` and shipped with chartkit into the sandbox).
- * Theme and locale go where the app reads them (localStorage, the `locale`
- * cookie) before anything mounts, so the chart starts as the user's would.
+ * Theme, locale and chart settings go where the app reads them (localStorage,
+ * the `locale` cookie) before anything mounts, so the chart starts as the user's would.
  */
 import ReactDOM from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,6 +12,7 @@ import { AuthContext, _localDevValue } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import i18n, { initI18n } from '@/i18n';
 import { applyCardStyle } from '@/lib/cardStyle';
+import { seedChartSettings } from '@/pages/MarketView/utils/chartSettings';
 import '@/index.css';
 
 import { ChartRenderApp } from './ChartRenderApp';
@@ -24,6 +25,7 @@ window.__LA_CHART_RENDER_STATUS__ = status;
 async function boot(): Promise<void> {
   const payload = readPayload(window.__LA_CHART_RENDER__);
   localStorage.setItem('theme', payload.theme);
+  if (payload.settings) seedChartSettings(payload.settings);
   document.documentElement.setAttribute('data-theme', payload.theme);
   // The app's default card style; with no attribute the page would draw Terminal.
   applyCardStyle('balanced');

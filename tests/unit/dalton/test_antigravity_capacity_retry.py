@@ -150,8 +150,18 @@ class TestAntigravityCapacityClassification:
 
 class TestAntigravityCapacityRetry:
     @pytest.mark.asyncio
-    async def test_503_no_capacity_retries_with_backoff_then_succeeds(
-        self, events, monkeypatch
+    @pytest.mark.parametrize(
+        "first",
+        [
+            AntigravityApiError(CAPACITY_503_MSG, status=503, body=CAPACITY_503_BODY),
+            AntigravityApiError(
+                "Antigravity API error 404: Requested entity was not found.", status=404
+            ),
+        ],
+        ids=["no_capacity", "passing_404"],
+    )
+    async def test_no_capacity_retries_with_backoff_then_succeeds(
+        self, events, monkeypatch, first
     ):
         sleeps: list[float] = []
 
@@ -178,9 +188,7 @@ class TestAntigravityCapacityRetry:
         async def handler(req: ModelRequest) -> ModelResponse:
             called_models.append(req.model)
             if len(called_models) == 1:
-                raise AntigravityApiError(
-                    CAPACITY_503_MSG, status=503, body=CAPACITY_503_BODY
-                )
+                raise first
             if len(called_models) == 2:
                 raise AntigravityApiError(
                     "Antigravity API error 503: busy",
@@ -891,7 +899,7 @@ class TestAntigravityCapacityRetry:
             user_id,
             model_name,
             reasoning_effort=None,
-            fast=False,
+            speed="standard",
             cache_key=None,
             custom_entry=None,
         ):
@@ -969,7 +977,7 @@ class TestAntigravityCapacityRetry:
             user_id,
             model_name,
             reasoning_effort=None,
-            fast=False,
+            speed="standard",
             cache_key=None,
             custom_entry=None,
         ):

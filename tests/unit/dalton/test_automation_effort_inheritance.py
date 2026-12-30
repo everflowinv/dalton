@@ -1033,8 +1033,15 @@ async def test_wakeup_turn_records_source_execution_id_and_recovers_via_retry_on
         "read_pending_input",
         create_autospec(
             pending_mod.read_pending_input,
-            return_value=SimpleNamespace(needs_client=False),
+            return_value=SimpleNamespace(needs_client=False, resend=False, context=False),
         ),
+    )
+    from src.server.database.runs import resume_input as _ri_db
+
+    monkeypatch.setattr(
+        _ri_db,
+        "read",
+        create_autospec(_ri_db.read, return_value=None),
     )
 
     orig_read_state = rr_db.read_resume_state
@@ -1317,8 +1324,15 @@ async def test_colleague_workspace_wakeup_restart_retries_as_recorded_sender_and
         "read_pending_input",
         create_autospec(
             pending_mod.read_pending_input,
-            return_value=SimpleNamespace(needs_client=False),
+            return_value=SimpleNamespace(needs_client=False, resend=False, context=False),
         ),
+    )
+    from src.server.database.runs import resume_input as _ri_db
+
+    monkeypatch.setattr(
+        _ri_db,
+        "read",
+        create_autospec(_ri_db.read, return_value=None),
     )
     verdict = await restart_mod.resume_verdict(
         {

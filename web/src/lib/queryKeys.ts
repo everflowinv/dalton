@@ -337,12 +337,15 @@ export const queryKeys = {
     // them apart, since one key cannot hold both shapes.
     groupChatPages: (wsId: string, archived: boolean) => [...queryKeys.threads.byWorkspace(wsId), { view: 'group-chats', archived, paged: true }],
     detail:      (threadId: string) => [...queryKeys.threads.all, 'detail', threadId],
+    // Each turn that waits for its computer, written only (lib/threadLifecycle/computerWait).
+    computerWaits: () => [...queryKeys.threads.all, 'computer-wait'],
+    computerWait: (threadId: string) => [...queryKeys.threads.computerWaits(), threadId],
     // The threads a bot handed work to, newest `limit` first. Under the
     // threads prefix, so the rows seed the lifecycle store and take the
     // title and archive patches every other list takes.
     byBotAll:    () => [...queryKeys.threads.all, 'bot'],
     byBot:       (botId: string) => [...queryKeys.threads.byBotAll(), botId],
-    botPage:     (botId: string, limit: number) => [...queryKeys.threads.byBot(botId), limit],
+    botPage:     (botId: string, limit: number, sortBy: string) => [...queryKeys.threads.byBot(botId), limit, sortBy],
     // The bots' own conversations, in no thread list: the bots list carries
     // them, and its read writes them here as a `{threads}` list (`botsQuery`).
     botConversations: () => [...queryKeys.threads.all, 'bot-conversations'],

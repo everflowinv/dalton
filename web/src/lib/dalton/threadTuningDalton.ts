@@ -1,6 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { isDaltonBuild } from '@/config/brand';
 import type { ThreadFieldSaveConditions } from '@/lib/dalton/threadFieldSaveDalton';
+import type { Speed } from '@/types/api';
 
 export type ClearLocalHandle = (() => void) & { confirm: () => void };
 
@@ -16,7 +17,7 @@ export interface DeferredTuningPick<V> {
 export interface CreatedThreadTuning {
   threadId: string;
   reasoningEffort: string | null;
-  fastMode: boolean | null;
+  speed: Speed | null;
 }
 
 export type CreatedRowTuningDecision<V> =
@@ -38,7 +39,7 @@ export type CreatedRowTuningDecision<V> =
  *   the user's pick locally).
  */
 export function resolveCreatedRowTuningAction<V>(
-  field: 'reasoning_effort' | 'fast_mode',
+  field: 'reasoning_effort' | 'speed',
   rowValue: V,
   createdTuning: CreatedThreadTuning | null | undefined,
   liveThreadId: string,
@@ -46,7 +47,7 @@ export function resolveCreatedRowTuningAction<V>(
   if (!createdTuning || createdTuning.threadId !== liveThreadId) {
     return { action: 'keep_local' };
   }
-  const expected = (field === 'reasoning_effort' ? createdTuning.reasoningEffort : createdTuning.fastMode) as V;
+  const expected = (field === 'reasoning_effort' ? createdTuning.reasoningEffort : createdTuning.speed) as V;
   if (rowValue !== expected) {
     return { action: 'follow_server' };
   }
@@ -57,13 +58,13 @@ export function resolveCreatedRowTuningAction<V>(
  * Builds the CAS guard field for a post-create background tuning repatch.
  */
 export function buildCreatedRowTuningConditions<V>(
-  field: 'reasoning_effort' | 'fast_mode',
+  field: 'reasoning_effort' | 'speed',
   expected: V,
 ): ThreadFieldSaveConditions {
   if (field === 'reasoning_effort') {
     return { expected_reasoning_effort: (expected ?? null) as string | null };
   }
-  return { expected_fast_mode: (expected ?? null) as boolean | null };
+  return { expected_speed: (expected ?? null) as Speed | null };
 }
 
 /**
@@ -88,14 +89,14 @@ export function shouldFlushDeferredTuningPick<V>(
  * Builds the optional CAS guard field sent on a deferred tuning flush.
  */
 export function buildDeferredTuningConditions<V>(
-  field: 'reasoning_effort' | 'fast_mode',
+  field: 'reasoning_effort' | 'speed',
   pick: DeferredTuningPick<V>,
 ): ThreadFieldSaveConditions | undefined {
   if (!pick.hasExpected) return undefined;
   if (field === 'reasoning_effort') {
     return { expected_reasoning_effort: (pick.expected ?? null) as string | null };
   }
-  return { expected_fast_mode: (pick.expected ?? null) as boolean | null };
+  return { expected_speed: (pick.expected ?? null) as Speed | null };
 }
 
 export type DaltonTuningHold<V> = {

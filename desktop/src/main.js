@@ -357,6 +357,10 @@ function createMainWindow(url) {
   // asking every consumer to re-derive the platform rule.
   const chromeHidden = process.platform === 'darwin' && store.get('appChrome')
   mainWindow = new BrowserWindow({
+    // Electron keeps the size, place and display mode under the name, and the
+    // size below is a first launch's.
+    name: 'main',
+    windowStatePersistence: true,
     width: 1440,
     height: 900,
     // Wider than the app's 767px phone breakpoint. Below that the sidebar stops
@@ -566,6 +570,7 @@ const glance = createGlance({
     // keep clear of, so it reserves no strip.
     recordFacts: (win) => recordWindowFacts(win, { chromeHidden: false, role: 'menubar' }),
     packs: packs.offered,
+    remote: remoteControl,
   },
 })
 
@@ -823,7 +828,7 @@ function installMenu() {
     onOpenInBrowser: openCurrentInBrowser,
     remoteControl: remoteControl.menuState(),
     onPauseRemoteControl: remoteControl.pause,
-    onResumeRemoteControl: remoteControl.resume,
+    onResumeRemoteControl: () => remoteControl.resume(),
     onCommand: (command) => commands.deliver({ command }),
     onGlance: () => glance.show(),
     menubarEnabled: settings.get().menubar.enabled,

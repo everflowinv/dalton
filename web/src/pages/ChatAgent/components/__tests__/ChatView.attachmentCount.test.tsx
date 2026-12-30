@@ -82,7 +82,7 @@ function sendWith(files: ReadyAttachment[], widgetSnapshots?: WidgetContextSnaps
       modelOptions: {
         model: null,
         reasoningEffort: null,
-        fastMode: null,
+        speed: null,
         ...(widgetSnapshots ? { widgetSnapshots } : {}),
       },
     });

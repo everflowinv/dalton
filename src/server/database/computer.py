@@ -1336,10 +1336,24 @@ async def update_computer_status(
     return dict(row)
 
 
+# On a 'starting' row whose claim is no start: its holder, replacing the sandbox
+# of a stopped computer, hands it back stopped.
+RETURNS_STOPPED_KEY = "returns_stopped"
+
+
+def returns_stopped(computer: Mapping[str, Any]) -> bool:
+    """Whether what holds the computer at 'starting' will leave it stopped, so
+    that a start asked for meanwhile is still to be made."""
+    return computer["status"] == "starting" and RETURNS_STOPPED_KEY in (
+        computer.get("config") or {}
+    )
+
+
 async def try_claim_computer_for_start(
     computer_id: str,
     *,
     from_status: str = "stopped",
+    is_start: bool = True,
     expected_provider_ref: Optional[str] = None,
     require_provider_ref: bool = False,
     guard: sql.Composable | None = None,
@@ -1353,7 +1367,9 @@ async def try_claim_computer_for_start(
     id the start's own writes fence on (``start_claim_fence``); no other read
     returns it, since only the start that took it may act on it. ``guard``
     is a predicate on the computer ``c`` the claim also requires, for a start
-    that holds only while the row still calls for it.
+    that holds only while the row still calls for it. A claim that is no start
+    marks the row (:func:`returns_stopped`), and every other clears the mark, so
+    one its holder died with misleads nobody.
     """
     if from_status not in COMPUTER_STATUSES:
         raise ValueError(f"Not a computer status: {from_status!r}")
@@ -1370,6 +1386,11 @@ async def try_claim_computer_for_start(
         " @> '{\"archiving\": true}'::jsonb"
     )
 
+    config = (
+        f"config - '{RETURNS_STOPPED_KEY}'::text"
+        if is_start
+        else f"COALESCE(config, '{{}}'::jsonb) || jsonb_build_object('{RETURNS_STOPPED_KEY}', TRUE)"
+    )
     params = {
         "computer_id": computer_id,
         "from_status": from_status,
@@ -1386,7 +1407,8 @@ async def try_claim_computer_for_start(
         await cur.execute(
             shadowed_write(
                 authority="computer",
-                computer_set="status = 'starting', start_claim_id = gen_random_uuid()",
+                computer_set="status = 'starting', start_claim_id = gen_random_uuid(),"
+                f" config = {config}",
                 workspace_set="status = 'starting'",
                 computer_fence="status = %(from_status)s",
                 computer_guard=computer_guard,

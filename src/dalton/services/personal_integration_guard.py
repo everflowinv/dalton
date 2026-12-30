@@ -571,16 +571,14 @@ async def _is_workspace_effectively_private_tx(
         if await cur.fetchone() is not None:
             return False
 
-        from src.dalton.sharing import _sharing_auth_enabled
+        from src.dalton.sharing import _sharing_auth_enabled, effective_shared_sql
 
         if not _sharing_auth_enabled():
             return True
 
         await cur.execute(
-            """
-            SELECT shared
-            FROM dalton_workspace_sharing
-            WHERE workspace_id = %s::uuid
+            f"""
+            SELECT {effective_shared_sql("%s::uuid")} AS shared
             """,
             (workspace_id,),
         )

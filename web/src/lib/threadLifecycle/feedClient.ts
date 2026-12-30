@@ -50,9 +50,10 @@ import {
   getAuthHeaders,
   streamFetch,
 } from '@/pages/ChatAgent/utils/api/transport';
-import type { ArtifactCommentEvent, ArtifactRecordEvent, Thread } from '@/types/api';
+import type { ArtifactCommentEvent, ArtifactRecordEvent, Speed, Thread } from '@/types/api';
 import { reconcilePendingApprovals, refreshPendingApprovals } from '@/lib/cliApprovals/reconcile';
 import { applyComputerHealthEvent, applyComputerStatusEvent, resyncComputers } from '@/pages/ChatAgent/utils/computerStatusFeed';
+import { computerWaitOver, endComputerWait, rereadComputerWaits } from './computerWait';
 import { invalidateVaultFanout } from '@/hooks/mcpFanout';
 import { reconcilePendingVendorTerms, refreshPendingVendorTerms } from '@/lib/vendorTerms/reconcile';
 import {
@@ -404,6 +405,8 @@ function onFeedEvent(raw: Record<string, unknown>): void {
         // A `thread_post` missed while detached.
         void qc.invalidateQueries({ queryKey: queryKeys.threadPosts.all });
         resyncComputers(qc);
+        // A wait that ended while detached.
+        void rereadComputerWaits(qc);
         // A `vault_changed` missed while detached would leave Secrets stale.
         invalidateVaultFanout(qc);
       }
@@ -455,7 +458,7 @@ function onFeedEvent(raw: Record<string, unknown>): void {
     // DALTON-HOOK(model-picker-races): thread_model lifecycle event payload allows null
     llm_model?: string | null;
     reasoning_effort?: string | null;
-    fast_mode?: boolean | null;
+    speed?: Speed | null;
     updated_at?: string | null;
   };
   switch (evt.type) {
@@ -491,6 +494,9 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }))) refreshBotConversation(evt.thread_id);
       // A bot's work on a call starting or ending; the event names no bot.
       if (hasCallsPage()) client.pendingBotCalls = true;
+      // Any other run takes the place of the one that waits, whose own late
+      // start says nothing new.
+      if (evt.type === 'run_started') endWait(evt.thread_id, (waiting) => waiting !== evt.run_id);
       scheduleInvalidate(evt.workspace_id);
       // Settled while the user is looking at the thread: stamp seen so the
       // dot never appears for a watched finish.
@@ -511,6 +517,13 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       // A background run's start carries its notification. After the store
       // has the run, so a listener reading it sees the run it is told about.
       if (evt.type === 'run_started') tellNotification(raw);
+      return;
+    }
+    // The turn that waited for its computer will not run: a day passed, or
+    // it was stopped elsewhere.
+    case 'turn_wait_ended': {
+      const qc = getLifecycleQueryClient();
+      if (qc && evt.thread_id) computerWaitOver(qc, evt.thread_id, evt.run_id);
       return;
     }
     // A run's end the server decided to tell the user about. The store needs
@@ -583,20 +596,20 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       }
       return;
     }
-    // The thread's own effort or fast mode changed, here or in another tab.
+    // The thread's own effort or speed changed, here or in another tab.
     // Read again rather than patched, and only marked while a save there is
     // out, for the reasons `thread_subagents` gives.
     case 'thread_tuning': {
       const qc = getLifecycleQueryClient();
       // null is a value for both: the thread went back to following Settings.
-      if (qc && evt.thread_id && evt.reasoning_effort !== undefined && evt.fast_mode !== undefined) {
+      if (qc && evt.thread_id && evt.reasoning_effort !== undefined && evt.speed !== undefined) {
         const key = queryKeys.threads.detail(evt.thread_id);
         const cached = qc.getQueryData<Thread>(key);
         const reading = qc.isFetching({ queryKey: key }) > 0;
         const agrees = !!cached
           && (evt.llm_model === undefined || cached.llm_model === evt.llm_model)
           && (cached.reasoning_effort ?? null) === evt.reasoning_effort
-          && (cached.fast_mode ?? null) === evt.fast_mode;
+          && (cached.speed ?? null) === evt.speed;
         if (reading || !agrees) {
           const saving = qc.isMutating({ mutationKey: threadFieldMutationKey(evt.thread_id) }) > 0;
           void qc.invalidateQueries({ queryKey: key, ...(saving ? { refetchType: 'none' as const } : {}) });
@@ -752,6 +765,11 @@ function onFeedEvent(raw: Record<string, unknown>): void {
       if (typeof evt.type === 'string') runPackFeedEvent(evt.type, raw);
       return;
   }
+}
+
+function endWait(threadId: string | null | undefined, isIt: (waitingRunId: string) => boolean): void {
+  const qc = getLifecycleQueryClient();
+  if (qc && threadId) endComputerWait(qc, threadId, isIt);
 }
 
 /**

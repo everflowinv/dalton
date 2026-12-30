@@ -739,8 +739,8 @@ describe('resolveSubagentModelValue, taskRunFromWire & describeMember', () => {
                 reasoningEffort: resolved.seriesEffort ?? c.effort,
                 defaultEffort: c.effort,
                 onReasoningEffortChange: () => undefined,
-                fastMode: null,
-                onFastModeChange: () => undefined,
+                speed: null,
+                onSpeedChange: () => undefined,
                 reasoningEfforts: resolved.seriesEffort ? ['low', 'medium', 'high', 'xhigh'] : undefined,
               }}
             />

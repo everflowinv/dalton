@@ -164,6 +164,7 @@ vi.mock('@/hooks/useDefaultModelChange', () => ({
 
 vi.mock('@/hooks/useSlotDefaultModels', () => ({
   useDefaultModel: () => '',
+  useSlotDefaultModels: () => ({ default: null, background: null }),
 }));
 
 vi.mock('@/hooks/useTurnModels', () => ({

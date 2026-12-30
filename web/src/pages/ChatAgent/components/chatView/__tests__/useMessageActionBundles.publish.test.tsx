@@ -76,12 +76,12 @@ describe('useMessageActionBundles: the Publish entry follows the caller', () => 
     const getModelOptions = vi.fn(() => ({
       model: 'claude-opus-5-5-oauth',
       reasoningEffort: 'low',
-      fastMode: false,
+      speed: 'standard' as const,
     }));
     const getRetryModelOptions = vi.fn(() => ({
       model: 'claude-opus-5-5-oauth',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard' as const,
     }));
     const { result } = renderHook(() =>
       useMessageActionBundles(
@@ -114,7 +114,7 @@ describe('useMessageActionBundles: the Publish entry follows the caller', () => 
     expect(onRetry).toHaveBeenCalledWith({
       model: 'claude-opus-5-5-oauth',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard' as const,
     });
   });
 });

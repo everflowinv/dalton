@@ -76,7 +76,7 @@ def resolver(monkeypatch):
     """Stand-in for resolve_oauth_llm_client: each call returns a model with a newer token."""
     counter = {"n": 0}
 
-    async def _resolve(user_id, model_name, reasoning_effort=None, fast=False, cache_key=None, custom_entry=None):
+    async def _resolve(user_id, model_name, reasoning_effort=None, speed="standard", cache_key=None, custom_entry=None):
         counter["n"] += 1
         return _oauth_model(model_name, token=f"t{counter['n']}", user=user_id)
 
@@ -226,7 +226,7 @@ async def test_same_token_back_forces_expiry_then_uses_refreshed(monkeypatch):
     """The store still calls the refused token valid: expire it, resolve again."""
     tokens = iter(["t0", "t1"])
 
-    async def _resolve(user_id, model_name, reasoning_effort=None, fast=False, cache_key=None, custom_entry=None):
+    async def _resolve(user_id, model_name, reasoning_effort=None, speed="standard", cache_key=None, custom_entry=None):
         return _oauth_model(model_name, token=next(tokens), user=user_id)
 
     monkeypatch.setattr(
@@ -244,7 +244,7 @@ async def test_same_token_back_forces_expiry_then_uses_refreshed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_same_token_even_after_expiry_gives_up(monkeypatch):
-    async def _resolve(user_id, model_name, reasoning_effort=None, fast=False, cache_key=None, custom_entry=None):
+    async def _resolve(user_id, model_name, reasoning_effort=None, speed="standard", cache_key=None, custom_entry=None):
         return _oauth_model(model_name, token="t0", user=user_id)
 
     monkeypatch.setattr(
@@ -348,7 +348,7 @@ async def test_subagent_narrowed_cache_key_survives_rebuild(monkeypatch):
             ),
         )
 
-    async def _resolve(user_id, model_name, reasoning_effort=None, fast=False, cache_key=None, custom_entry=None):
+    async def _resolve(user_id, model_name, reasoning_effort=None, speed="standard", cache_key=None, custom_entry=None):
         return _build("t1")
 
     monkeypatch.setattr(

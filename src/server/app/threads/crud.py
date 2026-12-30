@@ -596,7 +596,7 @@ async def update_thread_endpoint(
     thread_id: str, request: ThreadUpdateRequest, x_user_id: WorkspaceWriteUserId
 ):
     """Update user-editable thread fields: title, pin, archive, model,
-    subagent switch, effort, fast mode.
+    subagent switch, effort, speed.
 
     Applies only the fields explicitly present in the request body
     (``model_fields_set``) — a pin toggle can't clear the title.
@@ -706,8 +706,8 @@ async def update_thread_endpoint(
         # the level it started on.
         if "reasoning_effort" in provided:
             updates["reasoning_effort"] = request.reasoning_effort
-        if "fast_mode" in provided:
-            updates["fast_mode"] = request.fast_mode
+        if "speed" in provided:
+            updates["speed"] = request.speed
         # DALTON-HOOK(model-picker-races): atomically clear standard reasoning_effort in the same SQL UPDATE when switching to a built-in Antigravity variant
         if "llm_model" in provided and request.llm_model is not None:
             from src.dalton.llm.thread_model_dalton import apply_antigravity_effort_clear
@@ -719,8 +719,8 @@ async def update_thread_endpoint(
             cas_guards["expected_llm_model"] = request.expected_llm_model
         if "expected_reasoning_effort" in provided:
             cas_guards["expected_reasoning_effort"] = request.expected_reasoning_effort
-        if "expected_fast_mode" in provided:
-            cas_guards["expected_fast_mode"] = request.expected_fast_mode
+        if "expected_speed" in provided:
+            cas_guards["expected_speed"] = request.expected_speed
         if cas_guards and "reasoning_effort" in updates:
             from src.dalton.llm.thread_model_dalton import (
                 enforce_conditional_effort_clear_guard,
@@ -783,13 +783,13 @@ async def update_thread_endpoint(
                 workspace_id=str(updated_thread["workspace_id"]),
                 llm_model=updated_thread.get("llm_model"),
             )
-        if "reasoning_effort" in updates or "fast_mode" in updates:
+        if "reasoning_effort" in updates or "speed" in updates:
             await publish_thread_tuning(
                 user_id=x_user_id,
                 thread_id=thread_id,
                 workspace_id=str(updated_thread["workspace_id"]),
                 reasoning_effort=updated_thread["reasoning_effort"],
-                fast_mode=updated_thread["fast_mode"],
+                speed=updated_thread["speed"],
             )
         if "archived" in updates:
             if updates["archived"]:

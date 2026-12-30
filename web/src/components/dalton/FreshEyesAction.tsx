@@ -406,7 +406,7 @@ function FreshEyesForm({
             tuning={
               seriesSelection
                 ? {
-                    fastMode: false,
+                    speed: 'standard',
                     reasoningEffort: seriesSelection.effort,
                     defaultEffort: seriesSelection.defaultEffort,
                     reasoningEfforts: seriesSelection.menuReasoningEfforts,
@@ -423,7 +423,7 @@ function FreshEyesForm({
                     reasoningEffort: rawReasoningEffort,
                     defaultEffort: modelDefaultEffort,
                     exactEffort: true,
-                    fastMode: false,
+                    speed: 'standard',
                     onReasoningEffortChange: (effort) => {
                       if (!selectedModel) return;
                       setUserSelection({ modelName: selectedModel, reasoningEffort: effort });

@@ -37,6 +37,7 @@ from src.server.services.persistence._rows import (
 from src.server.services.persistence.sync_result import UnsavedFile, UnsavedReason
 from src.server.services.persistence.transfer import (
     transfer_mode,
+    _provider,  # DALTON-HOOK(own-computers)
     INPROCESS_MAX_INFLIGHT_BYTES,
     MULTIPART_THRESHOLD_BYTES,
     PACK_MAX_BYTES,
@@ -191,6 +192,7 @@ async def _sign_push_items(
     *,
     expires: int,
     unlink_after: bool,
+    sandbox_provider: str | None = None,  # DALTON-HOOK(own-computers)
 ) -> (
     tuple[
         list[dict[str, Any]], dict[str, tuple[str, int]], dict[str, dict[str, Any]]
@@ -231,6 +233,15 @@ async def _sign_push_items(
     if any(s is None for s in signatures):
         logger.info(
             f"Store cannot presign uploads; relaying "
+            f"{len(representative)} blob(s) for workspace {workspace_id}"
+        )
+        return None
+    # DALTON-HOOK(own-computers): fall back to relay before opening multipart uploads if any presigned URL is internal
+    from src.dalton.own_computers import any_signature_internal_for_own_computer
+
+    if any_signature_internal_for_own_computer(sandbox_provider, signatures):
+        logger.info(
+            f"Presigned upload URL is internal for own computer; relaying "
             f"{len(representative)} blob(s) for workspace {workspace_id}"
         )
         return None
@@ -482,6 +493,7 @@ async def _push_direct(
             representative,
             expires=expires,
             unlink_after=unlink_after,
+            sandbox_provider=_provider(sandbox),  # DALTON-HOOK(own-computers)
         )
         if signed is None:
             return None

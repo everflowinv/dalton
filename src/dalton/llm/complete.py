@@ -2041,6 +2041,8 @@ async def dalton_complete(
     response_schema: Type[BaseModel] | dict[str, Any] | None = None,
     slot: Literal["background", "primary"] = "background",
     reasoning_effort: str | None = None,
+    waited_on: bool = False,
+    timeout: float | None = None,
     is_byok: bool = True,
     timeout_s: float = 300.0,
     stale_after_s: int = 900,
@@ -2096,6 +2098,8 @@ async def dalton_complete(
             response_schema=response_schema,
             slot=slot,
             reasoning_effort=reasoning_effort,
+            waited_on=waited_on,
+            timeout=timeout,
             is_byok=is_byok,
             timeout_s=timeout_s,
             stale_after_s=stale_after_s,
@@ -2132,6 +2136,8 @@ async def _dalton_complete_impl(
     response_schema: Type[BaseModel] | dict[str, Any] | None = None,
     slot: Literal["background", "primary"] = "background",
     reasoning_effort: str | None = None,
+    waited_on: bool = False,
+    timeout: float | None = None,
     is_byok: bool = True,
     timeout_s: float = 300.0,
     stale_after_s: int = 900,
@@ -2627,6 +2633,20 @@ async def _dalton_complete_impl(
 
         async def _on_resolved_model(resolved_model: str, resolved_llm: Any) -> None:
             nonlocal resend_sent, attempt_started_at, credential_scope
+            if (
+                outer_timeout is not None
+                and timeout is None
+                and not waited_on
+                and deadline is None
+                and resolved_llm is not None
+            ):
+                from src.llms.client_copy import client_speed
+
+                if client_speed(resolved_llm) == "flex":
+                    # Leave room for ask_at_its_speed to retry once at standard speed after a Flex timeout.
+                    outer_timeout.reschedule(
+                        asyncio.get_running_loop().time() + send_timeout_s * 2
+                    )
             if not admitted_and_claimed and defer_admission_to_client:
                 early = await _admit_and_claim(resolved_model, resolved_llm)
                 if early is not None:
@@ -2653,12 +2673,13 @@ async def _dalton_complete_impl(
         llm_call_entered = True
         if journal_trace is not None:
             journal_trace["provider_call_entered"] = True
+        outer_timeout: asyncio.Timeout | None = None
         with (
             collect_api_call_usage(is_unbilled_error=_is_unbilled_provider_error) as collected_usages,
             _bind_pre_send_model_gate(_on_resolved_model),
         ):
-            raw_result = await asyncio.wait_for(
-                llm_service.complete(
+            async with asyncio.timeout(send_timeout_s) as outer_timeout:
+                raw_result = await llm_service.complete(
                     user_id=llm_user_id,
                     system_prompt=system_prompt,
                     user_prompt=user_prompt,
@@ -2667,12 +2688,12 @@ async def _dalton_complete_impl(
                     request_model=None if defer_model_resolution else effective_model,
                     is_byok=is_byok,
                     reasoning_effort=reasoning_effort,
+                    waited_on=waited_on,
+                    timeout=send_timeout_s if timeout is None else min(timeout, send_timeout_s),
                     disable_tracing=disable_tracing,
                     return_token_usage=True,
                     **({"ignore_custom_models": True} if ignore_custom_models else {}),
-                ),
-                timeout=send_timeout_s,
-            )
+                )
         if defer_model_resolution and not effective_model:
             raise RuntimeError("LLMService.complete returned without reporting a resolved model")
         llm_call_completed = True
@@ -3352,6 +3373,8 @@ async def complete_user_background(
     purpose: str,
     slot: Literal["background", "primary"] = "background",
     reasoning_effort: str | None = None,
+    waited_on: bool = False,
+    timeout: float | None = None,
     between_turns: Any = None,
 ) -> Any:
     """Run a user-attributed Background-slot completion: an instance of
@@ -3378,6 +3401,8 @@ async def complete_user_background(
                 response_schema=response_schema,
                 slot=slot,
                 reasoning_effort=reasoning_effort,
+                waited_on=waited_on,
+                timeout=timeout,
                 between_turns=between_turns,
             ),
             timeout=timeout_s,
@@ -3391,6 +3416,8 @@ async def complete_user_background(
         response_schema=response_schema,
         slot=slot,
         reasoning_effort=reasoning_effort,
+        waited_on=waited_on,
+        timeout=timeout,
         purpose=purpose,
         timeout_s=timeout_s,
         persist_response=False,

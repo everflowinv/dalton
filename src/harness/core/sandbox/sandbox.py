@@ -15,6 +15,7 @@ import structlog
 from src.utils.refusals import refused
 
 from harness.config.core import CoreConfig
+from harness.core.sandbox.abandoned import report_abandoned
 from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox._defaults import (
     DEFAULT_DEPENDENCIES,
@@ -177,7 +178,9 @@ class Sandbox:
         self._allow_reconnect = allow_reconnect
         self.runtime: SandboxRuntime | None = None
         self.sandbox_id: str | None = None
-        self.tool_generator = ToolFunctionGenerator()
+        from src.dalton.own_computers import is_trusted_sandbox_host  # DALTON-HOOK(own-computers)
+
+        self.tool_generator = ToolFunctionGenerator(trusted_host=is_trusted_sandbox_host(config.sandbox))
         # Set by the host while the file mount serves this sandbox; None
         # means the store-backed paths are not on its filesystem.
         self.livefs: MountHandle | None = None
@@ -224,6 +227,8 @@ class Sandbox:
         self._ready_event: asyncio.Event | None = None
         self._init_task: asyncio.Task[None] | None = None
         self._init_error: Exception | None = None
+        #: Stands for a machine known to be away (``open_unreachable``).
+        self.stands_in = False
         # Every failed open evicts its session through cleanup, so cleanup keeps
         # a sandbox no reconnect has completed on: an errored one may hold the
         # only copy of files its backup lacks. A later call that reaches the
@@ -360,6 +365,16 @@ class Sandbox:
     def _user_servers(self) -> list:
         """The user's own (``source="user"``, untrusted) servers from the effective set."""
         return [s for s in self.config.mcp.servers if is_untrusted_server(s)]
+
+    def open_unreachable(self, error: Exception) -> None:
+        """Stand for a machine known to be away without dialing it: every call
+        raises ``error`` at once, as after a lazy start that failed with it.
+        For a turn that runs without its computer, on a sandbox of its own
+        that no cache may hold."""
+        self._ready_event = asyncio.Event()
+        self._ready_event.set()
+        self._init_error = error
+        self.stands_in = True
 
     async def wait_ready(self) -> None:
         """``_wait_ready`` for a caller outside the sandbox package: one handed
@@ -1316,6 +1331,13 @@ class Sandbox:
                         logger.info("Sandbox deleted", sandbox_id=self.sandbox_id)
                     except Exception as e:
                         logger.error(f"Error deleting sandbox: {e}")
+                        if self.recreatable and self.sandbox_id:
+                            # Nothing will name it any more, and it bills on.
+                            await report_abandoned(
+                                self.config.sandbox.provider,
+                                self.sandbox_id,
+                                f"its delete failed: {type(e).__name__}",
+                            )
         finally:
             self.runtime = None
             self.sandbox_id = None

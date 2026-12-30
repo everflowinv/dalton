@@ -602,3 +602,24 @@ def test_the_backend_log_hides_a_share_code_on_the_drive_and_chat_addresses():
 
     for url in ("/drive?shared=1&link=GRANTs3cret", "/chat/t/T1?drive=shared%3D1%26link%3DGRANTs3cret"):
         assert "GRANTs3cret" not in redact_url(url), url
+
+
+def test_dalton_edge_log_redacts_ssh_pairing_tokens():
+    text = (SCRIPTS_DALTON.parents[1] / "deploy" / "dalton" / "Caddyfile").read_text(
+        encoding="utf-8"
+    )
+    token = "pairTok_Secret123"
+    uri_rules = re.findall(r"request>uri regexp `([^`]+)`", text)
+    referer_rules = re.findall(r"request>headers>Referer regexp `([^`]+)`", text)
+    assert uri_rules and referer_rules
+    for suffix in ("script", "report", "tunnel"):
+        uri = f"/api/v1/computers/ssh/pairings/{token}/{suffix}"
+        for rule in uri_rules:
+            redacted = re.sub(rule, r"\1\2REDACTED", uri)
+            assert token not in redacted, uri
+            assert f"/{suffix}" in redacted, uri
+        referer = f"https://app.example.com/api/v1/computers/ssh/pairings/{token}/{suffix}"
+        for rule in referer_rules:
+            redacted = re.sub(rule, r"\1\2REDACTED", referer)
+            assert token not in redacted, referer
+            assert f"/{suffix}" in redacted, referer

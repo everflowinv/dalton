@@ -87,7 +87,7 @@ describe('antigravityPicker (shared ChatInput & HandoffModelPicker rules)', () =
       onModelChange,
       onEffortChange,
       standardTuning: {
-        fastMode: null,
+        speed: null,
         reasoningEffort: null,
         defaultEffort: null,
         onReasoningEffortChange: vi.fn(),
@@ -147,7 +147,7 @@ describe('antigravityPicker (shared ChatInput & HandoffModelPicker rules)', () =
       onModelChange: vi.fn(),
       onEffortChange: vi.fn(),
       standardTuning: {
-        fastMode: null,
+        speed: null,
         reasoningEffort: null,
         defaultEffort: null,
         onReasoningEffortChange: vi.fn(),
@@ -179,7 +179,7 @@ describe('antigravityPicker (shared ChatInput & HandoffModelPicker rules)', () =
       onModelChange,
       onEffortChange,
       standardTuning: {
-        fastMode: null,
+        speed: null,
         reasoningEffort: 'high',
         defaultEffort: 'medium',
         onReasoningEffortChange: vi.fn(),

@@ -315,6 +315,12 @@
     "testing": "Sending…",
     "title": "Push notifications & recipients"
   },
+  "ownComputer": {
+    "files": "Chats are kept on the server, and by default workspace files stay on this computer. To keep a copy on the server, tick “Back up workspace files” when you add it.",
+    "access": "Only you can see the workspaces on this computer. To share one with colleagues, keep it on a cloud computer.",
+    "research": "Internal research sources work normally with the same access as on the cloud. Results are sent to this computer and stay there once saved to files; handle them under company policy.",
+    "secrets": "Keys used in these workspaces are placed on this computer."
+  },
   "personalIntegrationApproval": {
     "approveButton": "Confirm",
     "attendeesCleared": "Attendees: clear all attendees",
@@ -478,6 +484,7 @@
     "formerMember": "Former member"
   },
   "sharing": {
+    "disabledOwnComputer": "This workspace is on your own computer, so only you can see it.",
     "dispatchedByBadge": "Dispatched by {{name}}",
     "ownerCanEndPause": "{{name}}'s question is waiting for confirmation. Sending a new message will end it.",
     "shareWithColleaguesDesc": "When turned on, internal colleagues can view and edit files in this workspace and continue conversations here. Each question is billed to the person who asks it.",

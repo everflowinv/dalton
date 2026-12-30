@@ -596,6 +596,27 @@ bash scripts/dalton/check_public_edge.sh
      ```
      之后 Docker 预览回到 `http://localhost:<端口>`（仅本机访问），artifact 回到 `/api/v1/artifacts/g/...` 地址。
 
+### 5.2 成员自己的电脑：连接网关
+
+成员的 Mac、Windows 和 Linux 电脑主动连到网关，后端再经这条连接操作那台电脑。网关是独立容器 `ssh-gateway`，默认不启动；重启它时各台电脑会自动重连。
+
+- **请求路径**：成员电脑 → 边缘服务器公网 TCP 端口 `2022`（四层转发）→ 经 Tailscale 到本机 `tailscale serve --bg --tcp=2022 tcp://127.0.0.1:2022` → 网关容器。后端在容器网络内拨 `ssh-gateway:2023`，这个端口只在容器网络内可达。
+- **边缘服务器限流**：转发后网关看到的来源都是同一个地址，所以在边缘服务器上按真实来源限制并发连接数和新建速率。先配好限流，再开放端口。
+- **生产 `.env`**：
+  - `SSH_GATEWAY_ADDRESS=ssh-gateway:2023`
+  - `SSH_GATEWAY_PUBLIC_ADDRESS=ssh.example.com:2022`（成员电脑连接的地址）
+  - `SSH_RELEASE_DIR=/app/var/dalton/ssh-release`（Linux 和 Windows 的安装文件，见下）
+  - `DALTON_CAP_OWN_COMPUTERS=true`（打开后所有成员都能添加自己的电脑，最后再设）
+- **启动**：
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.dalton.yml --profile ssh-gateway up -d --no-deps --no-build ssh-gateway
+  docker compose -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --force-recreate backend
+  ```
+  `deploy_main.sh` 之后每次重启后端时会一并更新已存在的网关容器。
+- **安装文件**：在要上线的提交上手动运行 GitHub 的 Helper 流程，下载 `linux-helper-*` 产物，核对清单里的 SHA-256，把助手程序和 Windows 环境（`.wsl`）放进 `var/dalton/ssh-release/`。清单 `linux-x86_64.json`、`linux-aarch64.json` 只保留 `helper`、`helper_version`、`windows` 和对应的 `sizes`；Python 运行环境由各台电脑按上游默认来源安装。
+- **检查**：`docker logs dalton-langalpha-ssh-gateway-1` 出现 `Tunnel gateway listening on`；`docker port dalton-langalpha-ssh-gateway-1` 只列出 `127.0.0.1:2022`。
+- **关闭**：去掉 `DALTON_CAP_OWN_COMPUTERS` 并重建后端后，成员只能继续使用已添加的电脑。要全部断开，再停掉网关容器和边缘服务器的端口转发。
+
 ## 6. 健康检查清单
 
 ```bash

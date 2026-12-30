@@ -22,6 +22,7 @@ import { useUser } from '@/hooks/useUser';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { HomeRowIcon } from '@/hooks/useHomeWorkspace';
 import { isHomeWorkspace } from '@/lib/homeWorkspace';
+import type { Speed } from '@/types/api';
 import { useNavigate, useParams, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,6 +37,7 @@ import type { ChatInputHandle } from '../../../components/ui/chat-input';
 import type { ComposerSend, ContextPayload, ReadyAttachment } from '../../../components/ui/chat-input.types';
 import { attachmentSendParts } from '../utils/fileUpload';
 import { navigateWithCrossPageSend, type CrossPageSendOptions } from '@/lib/dalton/crossPageSend'; // DALTON-HOOK(composer-drafts)
+import { snapshotRouteParts } from '../utils/widgetPrompt';
 import FilePanel, { SYSTEM_DIR_PREFIXES } from './FilePanel';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useSidePanelWidth } from './filePanel/useSidePanel';
@@ -376,25 +378,19 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
     attachments: ReadyAttachment[] = [],
     slashCommands: Array<{ type: string; skillName?: string; name?: string }> = [],
     {
-      model, reasoningEffort, fastMode, subagentsAllowed, reasoningEffortOverride, fastModeOverride, ...crossPageSend // DALTON-HOOK(composer-drafts)
-    }: CrossPageSendOptions & { // DALTON-HOOK(composer-drafts)
-      model?: string | null;
-      reasoningEffort?: string | null;
-      fastMode?: boolean | null;
-      subagentsAllowed?: boolean;
-      reasoningEffortOverride?: string;
-      fastModeOverride?: boolean;
-    } = {},
+      model, reasoningEffort, speed, widgetSnapshots, subagentsAllowed, reasoningEffortOverride, speedOverride, ...crossPageSend // DALTON-HOOK(composer-drafts)
+    }: CrossPageSendOptions & Partial<ComposerSend['modelOptions']> = {}, // DALTON-HOOK(composer-drafts)
     // DALTON-HOOK(composer-drafts): return explicit boolean send outcome so ChatInput restores draft on failure (handed-off copy stays parked until ChatView settles)
   ): Promise<boolean> => {
-    if ((!message.trim() && (!attachments || attachments.length === 0)) || isSendingMessage || !workspaceId) {
+    if ((!message.trim() && (!attachments || attachments.length === 0) && !widgetSnapshots?.length) || isSendingMessage || !workspaceId) {
       return false;
     }
 
     setIsSendingMessage(true);
     try {
       const attached = attachmentSendParts(attachments);
-      const contexts: Array<Record<string, unknown>> = [...attached.contexts];
+      const cards = snapshotRouteParts(widgetSnapshots);
+      const contexts: Array<Record<string, unknown>> = [...attached.contexts, ...cards.contexts];
 
       // Skill contexts from slash commands
       for (const cmd of slashCommands) {
@@ -416,9 +412,10 @@ function ThreadGallery({ workspaceId, onBack, onThreadSelect }: ThreadGalleryPro
           ...(attached.meta.length > 0 ? { attachmentMeta: attached.meta } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoningEffort } : {}),
-          ...(typeof fastMode === 'boolean' ? { fastMode } : {}),
+          ...(speed ? { speed } : {}),
           ...(reasoningEffortOverride !== undefined ? { reasoningEffortOverride } : {}),
-          ...(fastModeOverride !== undefined ? { fastModeOverride } : {}),
+          ...(speedOverride !== undefined ? { speedOverride } : {}),
+          ...cards.options,
           ...privacySendOptions,
       });
       // DALTON-HOOK(composer-drafts): signal successful navigation handoff (copy stays parked until ChatView settles)

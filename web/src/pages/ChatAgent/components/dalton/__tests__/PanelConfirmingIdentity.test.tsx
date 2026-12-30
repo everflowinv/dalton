@@ -33,6 +33,7 @@ const h = vi.hoisted(() => {
     messages: emptyMessages,
     liveMessages,
     isLoading: false,
+    queuedTurns: [],
     hasActiveSubagents: false,
     awaitingReportBack: false,
     reportBackOwed: false,

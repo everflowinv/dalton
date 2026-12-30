@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 from harness.core.project_context import ProjectContext
+from src.llms.preferences import RunUse
 from src.server.ports.workspace_layout import resolve_project_placement
 from src.server.contracts.message_refs import OwnChat
 from src.server.services.agent_profiles import EVERY_PART, NO_BOT, TurnBot, TurnScope
@@ -55,7 +56,8 @@ def thread_resolver(
     thread: Mapping[str, Any] | None,
     is_byok: bool,
     reasoning_effort: str | None = None,
-    fast_mode: bool | None = None,
+    speed: str | None = None,
+    use: RunUse = "chat",
     enabled_subagents: list[str] | None = None,
     ignore_custom_models: bool = False,  # DALTON-HOOK(cos-settings-tools)
     preserve_antigravity_variant: bool = False,  # DALTON-HOOK(model-picker-races)
@@ -64,10 +66,11 @@ def thread_resolver(
     """Maps a model name (None for the account default) to the config a turn
     on the thread runs it under, in the route's workspace and role.
 
-    Omitted effort and fast mode follow the thread's row, then the user's
+    Omitted effort and speed follow the thread's row, then the user's
     Settings. A client sends what its composer shows, so the row decides only
     for a turn no composer started: a report-back, a resume after a reload, a
-    call between turns.
+    call between turns. ``use`` is ``wakeup`` for a turn a wake-up starts,
+    whose own speed setting stands in front of the thread's.
 
     A bot's own conversation resolves under the bot's profile
     (``agent_profiles.TurnScope``): the subagent roster names the tool sets
@@ -81,7 +84,7 @@ def thread_resolver(
     row = thread or {}
     row_model = row.get("llm_model")
     row_effort = row.get("reasoning_effort")
-    fast = fast_mode if fast_mode is not None else row.get("fast_mode")
+    speed = speed or row.get("speed")
     read: list[TurnBot] = [bot] if bot is not None else []
 
     async def resolve(
@@ -123,7 +126,8 @@ def thread_resolver(
                 model,
                 is_byok,
                 reasoning_effort=effective_effort,
-                fast_mode=fast,
+                speed=speed,
+                use=use,
                 thread_id=thread_id,
                 enabled_subagents=enabled_subagents,
                 workspace_id=route.workspace_id,
@@ -267,6 +271,7 @@ class AgentInputs:
         answers: str | None = None,
         call: tuple[str | None, str | None, str | None] = (None, None, None),
         teammate: str | None = None,
+        ask_every_order: bool = False,
     ) -> AgentInputs:
         """``workspace_id`` is the one whose folder the turn runs in;
         ``acting_for`` the thread's, when that is another (Home's turn in its
@@ -279,7 +284,8 @@ class AgentInputs:
         (``mention.call_of``). A workspace bot's caller is the turn's sender,
         whose call every one of its turns answers. ``teammate`` is the member
         whose call led to a turn of another person's bot
-        (``bots.teammate_turns``)."""
+        (``bots.teammate_turns``). ``ask_every_order`` puts each order to the
+        user first (``DirectMCPBinding.ask_every_order``)."""
         from dataclasses import replace
 
         from harness.agent.subagents.ceiling import registry_servers, turn_reach
@@ -361,6 +367,8 @@ class AgentInputs:
                 teammate=teammate or colleague_sender(identity, eff_owner_id),
             ),
         )
+        if ask_every_order:
+            direct_mcp.ask_every_order()
         if bot.bot is not None and bot.bot.memory_from_home:
             # Before the build, whose first read of the bot's memory finds it.
             await bot_memory.copy_from_home(

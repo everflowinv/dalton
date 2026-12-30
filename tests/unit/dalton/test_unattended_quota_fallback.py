@@ -649,7 +649,7 @@ async def test_pre_dispatch_policy_refuses_second_model_and_picks_third(
         llm_model="gemini-4-hydrogen-high-oauth",
         llm_model_system_only=False,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         subagents_enabled=None,
         origin=SimpleNamespace(type="automation"),
     )
@@ -4137,7 +4137,7 @@ async def test_primary_needs_reauth_with_only_capacity_cooled_backup_uses_backup
         platform=None,
         origin=SimpleNamespace(type="automation"),
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         hitl_response=None,
     )
     cont_cfg = await auto_tm_mod.resolve_turn_config_with_automation_inheritance(
@@ -4329,7 +4329,7 @@ async def test_channel_human_chat_ignores_capacity_cooldown(
         platform="feishu",
         origin=None,
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         hitl_response=None,
     )
     chan_tm_cfg = await auto_tm_mod.resolve_turn_config_with_automation_inheritance(
@@ -4634,7 +4634,7 @@ async def test_capacity_cooled_candidates_preserve_whitelist_order_across_initia
         platform=None,
         origin=SimpleNamespace(type="automation"),
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         hitl_response=None,
     )
 
@@ -5017,6 +5017,8 @@ async def test_core_profile_assist_json_401_with_transient_oauth_refresh_uses_co
             request_model: str | None = None,
             is_byok: bool = True,
             reasoning_effort: str | None = None,
+            waited_on: bool = False,
+            timeout: float | None = None,
             disable_tracing: bool = True,
             return_token_usage: bool = True,
             ignore_custom_models: bool = False,
@@ -5029,6 +5031,8 @@ async def test_core_profile_assist_json_401_with_transient_oauth_refresh_uses_co
                 slot,
                 is_byok,
                 reasoning_effort,
+                waited_on,
+                timeout,
                 disable_tracing,
                 return_token_usage,
                 ignore_custom_models,
@@ -5157,7 +5161,7 @@ async def test_core_profile_automation_turn_uses_user_fallback_models_on_oauth_r
             origin=None,
             hitl_response=None,
             reasoning_effort=None,
-            fast_mode=None,
+            speed=None,
             automation_delivery={"id": exec_id, "targets": []},
         )
         records: list[dict[str, Any]] = []

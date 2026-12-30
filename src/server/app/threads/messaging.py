@@ -383,6 +383,9 @@ _SERVER_ONLY_FIELDS = (
     "restart_from_run_id",  # DALTON-HOOK(cos-settings-tools)
     "approved_dispatch_payloads",  # DALTON-HOOK(cos-verbatim-forward)
     "turn_sender_token",  # DALTON-HOOK(account-defaults)
+    "without_computer",
+    "resumes_run_id",
+    "waited_s",
 )
 
 
@@ -752,7 +755,7 @@ async def _handle_send_message(
             # (``/workspace-bots``): a member's turn runs on them and saves
             # none of its own on the thread.
             request = request.model_copy(
-                update={"llm_model": None, "reasoning_effort": None, "fast_mode": None}
+                update={"llm_model": None, "reasoning_effort": None, "speed": None}
             )
         # No turn of any kind (a message, a steer, an edit, an answer, a
         # retry) runs in a group chat: refused before the send touches it.
@@ -874,6 +877,7 @@ async def _handle_send_message(
         # Resolve LLM config eagerly — credit check must happen before SSE stream starts
         from src.server.handlers.chat.thread_picks import ThreadPicks
         from src.server.services.thread_agent import thread_resolver
+        from src.server.services.report_back.handoff import carry
         from src.server.services.agent_profiles import TurnBot
         from src.server.models.bot import conversation_bot_id
         from src.server.dependencies.usage_limits import enforce_credit_limit
@@ -890,7 +894,10 @@ async def _handle_send_message(
         # The bot whose own conversation it is, read once for the turn: its
         # config is resolved under the scope its agent is built and run with.
         turn_bot = await TurnBot.of_thread(thread_meta, user_id=identity.owner)
-        # Likewise a turn naming no effort or fast mode runs the thread's own
+        speed, use = await carry.turn_speed(
+            request, thread_meta, thread_id, resent=is_dispatch and retry_of_run_id is not None
+        )
+        # Likewise a turn naming no effort or speed runs the thread's own
         # (``thread_resolver`` says when the row decides).
         resolve = thread_resolver(
             user_id,
@@ -900,7 +907,8 @@ async def _handle_send_message(
             thread=thread_meta,
             is_byok=is_byok,
             reasoning_effort=getattr(request, "reasoning_effort", None),
-            fast_mode=getattr(request, "fast_mode", None),
+            speed=speed,
+            use=use,
             enabled_subagents=request.subagents_enabled,
             # DALTON-HOOK(cos-settings-tools): forward execution-level system-catalog flag on server firing requests
             **({"ignore_custom_models": True} if getattr(request, "llm_model_system_only", False) else {}),
@@ -2287,6 +2295,32 @@ async def get_dispatches_liveness(
     }
 
 
+@router.post("/{thread_id}/answer-without-computer", status_code=202)
+async def answer_without_computer(
+    thread_id: str,
+    x_user_id: CurrentUserId,
+    run_id: UUID = Query(..., description="The waiting run, from the thread's status"),
+):
+    """Run the turn that waits for its computer now, without it.
+
+    409 ``not_waiting`` once the wait is over, which the client answers by
+    reading the thread again: the computer may have come back."""
+    access = await thread_access(thread_id, x_user_id)
+    if access.is_shared:
+        await refuse_others_retry(str(run_id), x_user_id)
+    from src.server.services.computer_wait_actions import answer_without
+
+    if not await answer_without(thread_id, str(run_id)):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "not_waiting",
+                "message": "The turn is not waiting for its computer any more.",
+            },
+        )
+    return {"run_id": str(run_id)}
+
+
 @router.post("/{thread_id}/cancel", status_code=200)
 async def cancel_thread(
     thread_id: str,
@@ -2324,12 +2358,31 @@ async def send_steer_now(
     x_user_id: RunUserId,
 ):
     """Send a queued message now: a command the agent waits on moves to the
-    background, however busy it is, and nothing is stopped. ``sent_now`` is
-    false once the message was read or settled, which leaves nothing to do."""
+    background, however busy it is, and nothing is stopped. One queued for the
+    next turn (``next_turn``) is read in this turn instead. ``sent_now`` is
+    false once the message was read or settled, which leaves nothing to do,
+    and for one carrying files, which waits for its own turn."""
     await turn_access(thread_id, x_user_id)
     from src.server.services.runs.admission import send_steer_now as mark_send_now
 
     return {"sent_now": await mark_send_now(thread_id, request_key, x_user_id)}
+
+
+@router.delete("/{thread_id}/steers/{request_key}")
+async def take_back_steer(
+    thread_id: str,
+    request_key: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    x_user_id: CurrentUserId,
+):
+    """Take back a message of the caller's no turn has read, a steer or one
+    queued for the next turn. ``returned`` is the message, in the shape of the
+    status's ``pending_steers``, or null when a turn already has it. For the
+    signed-in user alone: a computer's agent could otherwise drop what they
+    queued without their knowing."""
+    await turn_access(thread_id, x_user_id)
+    from src.server.services.runs.admission import take_back_steer as take_back
+
+    return {"returned": await take_back(thread_id, request_key, x_user_id)}
 
 
 @router.post("/{thread_id}/summarize", status_code=200)
@@ -2554,7 +2607,7 @@ async def retry_thread(
                 request_key=(body.request_key if body else None),
                 llm_model=(body.llm_model if body else None),
                 reasoning_effort=(body.reasoning_effort if body else None),
-                fast_mode=(body.fast_mode if body else None),
+                speed=(body.speed if body else None),
                 keep_full_context=bool(body and body.keep_full_context),
                 **await retried_replay_fields(thread_id, latest["turn_index"]),
             )
@@ -2582,6 +2635,10 @@ async def retry_thread(
         request = request.model_copy(update={"require_side_chat": True})
     if body and body.about_tasks and is_server_request(raw_request):
         request = request.model_copy(update={"about_tasks": body.about_tasks})
+    if body and body.without_computer and is_server_request(raw_request):
+        request = request.model_copy(update={"without_computer": True})
+    if body and body.resumes_run_id and is_server_request(raw_request):
+        request = request.model_copy(update={"resumes_run_id": body.resumes_run_id})
     # Retry provenance travels as a route-internal parameter, never in the
     # body.
     # DALTON-HOOK(team-model-catalog): forward retried DB row & explicit retry checkpoint so _handle_send_message runs verify_resume_route on the right run before client build

@@ -8,6 +8,7 @@ automations and their execution history.
 import re
 from datetime import UTC, datetime
 from enum import Enum
+from collections.abc import Mapping
 # DALTON-HOOK(company-automations): discriminated agent and script response types
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from uuid import UUID
@@ -28,6 +29,7 @@ from pydantic import (
 from src.dalton.automations.execution_data_gaps_types import OptionalExecutionDataGaps
 # DALTON-HOOK(automation-effort): share canonical reasoning effort literal with automation models
 from src.llms.reasoning import ReasoningLevel
+from src.llms.preferences import Speed
 from src.server.utils.error_sanitization import validation_error_text
 from src.utils.timezone_utils import zone_or_none
 
@@ -426,7 +428,8 @@ class _ScheduleFields(BaseModel):
         # The monitor skips a config it cannot parse without a word, so one
         # stored unchecked leaves an alert that reads as watching and never
         # fires. The config is stored as sent, the monitor parses it again;
-        # only the symbol is stored as the monitor reads it (600519.SH, SPX).
+        # only the symbol is stored as the monitor reads it (600519.SH, SPX),
+        # and its part may add a mark of its own (``automation_saved``).
         if v is not None:
             try:
                 config = PriceTriggerConfig(**v)
@@ -537,6 +540,11 @@ class AutomationCreate(_ScheduleFields):
     reasoning_effort: Optional[ReasoningLevel] = Field(
         None, description="Reasoning effort override; null follows user/model default"
     )
+    speed: Optional[Speed] = Field(
+        None,
+        description="The speed its runs go at. Null follows the user's setting "
+        "for automations; a model without the speed runs Standard.",
+    )
     additional_context: Optional[List[Dict[str, Any]]] = Field(
         None, description="Additional context items (skills, images, etc.)"
     )
@@ -605,6 +613,7 @@ class AutomationUpdate(_ScheduleFields):
     llm_model: Optional[str] = Field(None, max_length=100)
     # DALTON-HOOK(automation-effort): optional per-automation reasoning effort override (null clears override)
     reasoning_effort: Optional[ReasoningLevel] = None
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     # Thread strategy
@@ -662,6 +671,14 @@ class AutomationUpdate(_ScheduleFields):
             )
         self._refuse_other_kinds(kind)
         return self
+
+    def saved_fields(self) -> dict[str, Any]:
+        """What this edit writes: a null leaves a field as it is, but a null
+        ``speed`` is a choice, the user's setting for automations."""
+        fields = self.model_dump(exclude_none=True)
+        if "speed" in self.model_fields_set:
+            fields["speed"] = self.speed
+        return fields
 
 
 # DALTON-HOOK(report-delivery): validate metadata.report_profile structure
@@ -909,6 +926,7 @@ class AutomationResponse(BaseModel):
     llm_model: Optional[str] = None
     # DALTON-HOOK(automation-effort): expose per-automation reasoning effort override
     reasoning_effort: Optional[str] = None
+    speed: Optional[Speed] = None
     additional_context: Optional[List[Dict[str, Any]]] = None
 
     thread_strategy: str
@@ -976,6 +994,17 @@ class AutomationResponse(BaseModel):
         return self
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def show_the_trigger(cls, row: Any) -> Any:
+        """A stored row's trigger as its part shows it. Before the fields are
+        read, so a response held in another is not read as a row again."""
+        if not isinstance(row, Mapping):
+            return row
+        from src.packs import automation_shown
+
+        return {**row, "trigger_config": automation_shown(row.get("trigger_type"), row.get("trigger_config"))}
 
 
 # DALTON-HOOK(company-automations): script read model for manifest data tasks

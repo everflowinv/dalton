@@ -45,6 +45,7 @@ from src.server.database.artifacts.versions import PublishResult, StoredVersionF
 from src.server.services.artifacts.manifest import ManifestEntry
 from src.server.services.artifacts.snapshot import Snapshot
 from src.server.utils.api import get_current_user_id
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 # Panels the deployment manifest declares for this task (plugins/dalton_data/data_jobs/manifest.yaml).
 SENTIMENT_DASHBOARD_JOB_KEY = "sentiment-dashboard-refresh"
@@ -2242,6 +2243,94 @@ async def test_r2_7_master_switch_blocks_new_public_data_job_but_allows_downgrad
 
     del_spy = create_autospec(monitor_db.delete_monitor_tx, return_value=True)
     monkeypatch.setattr(monitor_db, "delete_monitor_tx", del_spy)
+    deleted = await monitor_service.delete_monitor_by_slug(pub_mon.slug, caller_id="adm-1")
+    assert deleted == {"deleted": True, "slug": pub_mon.slug}
+
+
+@pytest.mark.asyncio
+async def test_admin_cannot_republish_own_computer_monitor_but_can_downgrade_and_delete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Admins cannot pull live files from another user's ssh computer on republish,
+    but retain downgrade and delete control over the published monitor."""
+    from src.dalton.sharing import OWN_COMPUTER_SHARING_REASON
+    from src.server.database import artifacts as artifacts_db
+    from src.server.services.artifacts import snapshot as artifact_snapshot
+
+    monkeypatch.setenv("DALTON_ARTIFACT_PUBLISHING_ENABLED", "1")
+    pub_mon = _make_monitor(owner_user_id="member-1", visibility="public")
+    ssh_ws = {
+        "workspace_id": WS_ID,
+        "user_id": "member-1",
+        "status": "running",
+        "computer_kind": "ssh",
+    }
+
+    monkeypatch.setattr(
+        monitor_perms,
+        "get_user_tier",
+        create_autospec(monitor_perms.get_user_tier, return_value="admin"),
+    )
+    monkeypatch.setattr(
+        monitor_service,
+        "get_user_tier",
+        create_autospec(monitor_service.get_user_tier, return_value="admin"),
+    )
+    monkeypatch.setattr(
+        monitor_db,
+        "get_monitor_by_slug",
+        create_autospec(monitor_db.get_monitor_by_slug, return_value=pub_mon),
+    )
+    monkeypatch.setattr(
+        monitor_service,
+        "_get_superseded_shared_document",
+        create_autospec(monitor_service._get_superseded_shared_document, return_value=None),
+    )
+    monkeypatch.setattr(
+        monitor_service,
+        "db_get_workspace",
+        create_autospec(monitor_service.db_get_workspace, return_value=ssh_ws),
+    )
+    artifact_spy = create_autospec(artifacts_db.get_artifact)
+    monkeypatch.setattr(artifacts_db, "get_artifact", artifact_spy)
+    snap_spy = create_autospec(artifact_snapshot.capture_workspace_monitor_snapshot)
+    monkeypatch.setattr(artifact_snapshot, "capture_workspace_monitor_snapshot", snap_spy)
+
+    with pytest.raises(HTTPException) as exc_repub:
+        await monitor_service.republish_workspace_monitor(
+            pub_mon.slug, RepublishMonitorRequest(), caller_id="adm-1"
+        )
+    assert exc_repub.value.status_code == 403
+    assert exc_repub.value.detail["code"] == OWN_COMPUTER_SHARING_REASON
+    artifact_spy.assert_not_called()
+    snap_spy.assert_not_called()
+
+    # Admin can still downgrade and delete the published version.
+    monkeypatch.setattr(
+        monitor_db,
+        "update_monitor_settings_tx",
+        create_autospec(
+            monitor_db.update_monitor_settings_tx,
+            return_value=_make_monitor(
+                owner_user_id="member-1", visibility="company", acl_revision=2
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        monitor_db,
+        "list_monitor_versions",
+        create_autospec(monitor_db.list_monitor_versions, return_value=[]),
+    )
+    downgraded = await monitor_service.update_monitor_settings(
+        pub_mon.slug, UpdateMonitorRequest(visibility="company"), caller_id="adm-1"
+    )
+    assert downgraded["monitor"]["visibility"] == "company"
+
+    monkeypatch.setattr(
+        monitor_db,
+        "delete_monitor_tx",
+        create_autospec(monitor_db.delete_monitor_tx, return_value=True),
+    )
     deleted = await monitor_service.delete_monitor_by_slug(pub_mon.slug, caller_id="adm-1")
     assert deleted == {"deleted": True, "slug": pub_mon.slug}
 

@@ -1275,6 +1275,7 @@ cleanup_old_container_logs() {
   find "$CONTAINER_LOG_DIR" -maxdepth 1 -type f \( \
     -name 'backend-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.log.gz' \
     -o -name 'crawler-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.log.gz' \
+    -o -name 'ssh-gateway-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.log.gz' \
     -o -name 'edge-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z.log.gz' \
   \) -mtime +"$CONTAINER_LOG_RETENTION_DAYS" -delete 2>/dev/null || true
   return 0
@@ -1667,6 +1668,20 @@ apply_crawler() {
     fi
     return "$rc"
   fi
+}
+
+# The tunnel gateway runs the backend's image and code. Members' machines reconnect
+# by themselves, and a deployment without one running is left without one.
+refresh_ssh_gateway() {
+  local out rc=0
+  [ "$BACKEND_TOUCHED" = "1" ] || return 0
+  [ -n "$(docker ps -q --filter name=dalton-langalpha-ssh-gateway-1)" ] || return 0
+  _populate_backend_compose_args || return 1
+  save_container_logs "ssh-gateway" "dalton-langalpha-ssh-gateway-1"
+  echo "$(date '+%T') recreating ssh-gateway container"
+  out=$(docker compose "${BACKEND_COMPOSE_ARGS[@]}" --profile ssh-gateway up -d --no-deps --no-build --force-recreate ssh-gateway 2>&1) || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out" | tail -1
+  return "$rc"
 }
 
 # Returns: 0 = image build inputs changed, 1 = unchanged, 2 = git diff error.
@@ -7062,6 +7077,7 @@ revert_deploy() {
           failed_steps+=("crawler_revert")
         fi
       fi
+      refresh_ssh_gateway || { post_ok=0; failed_steps+=("ssh_gateway_revert"); }
     else
       echo "WARN: failed to restore ${BACKEND_IMAGE_REPO}:${BACKEND_IMAGE_TAG} from ${IMAGE_ROLLBACK_TAG}; skipping container recreate"
       post_ok=0
@@ -7085,6 +7101,7 @@ revert_deploy() {
           post_ok=0
           failed_steps+=("backend_revert")
         fi
+        refresh_ssh_gateway || { post_ok=0; failed_steps+=("ssh_gateway_revert"); }
       fi
       if [ "$CRAWLER_TOUCHED" = "1" ]; then
         echo "$(date '+%T') reverting crawler"
@@ -10497,6 +10514,9 @@ run_deploy_main() {
     revert_deploy
     release_deploy_lock || true
     exit 1
+  fi
+  if ! refresh_ssh_gateway; then
+    echo "WARN: ssh-gateway recreate failed; members' own machines stay offline until it runs (docs/dalton/OPERATIONS.md, section 5.2)" >&2
   fi
   if [ "$RECREATE_EDGE" = "1" ]; then
     if ! wait_edge_ready; then

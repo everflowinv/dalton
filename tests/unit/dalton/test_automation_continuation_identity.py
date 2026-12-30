@@ -115,6 +115,7 @@ def _make_test_agent_config() -> AgentConfig:
     config.withheld_skills = frozenset()
     config.turn_cli_available = False
     config.skills_signature = "sig"
+    config.run_speed = None
     config.feature_enabled.return_value = False
     return config
 
@@ -256,6 +257,7 @@ async def _run_ptc_through_graph_config(
         ),
         patch(f"{_PTC}._resolve_fork", create_autospec(ptc_run._resolve_fork, return_value=("system", None))),
         patch(f"{_PTC}._resolve_origin_meta", create_autospec(ptc_run._resolve_origin_meta, return_value={})),
+        patch("src.server.database.runs.restart_resume.follows_a_wait", AsyncMock(return_value=False)),
         patch(f"{_PTC}.begin_run", create_autospec(ptc_run.begin_run, side_effect=_fake_begin_run)),
         patch("src.server.handlers.chat.thread_picks.remember_picks", create_autospec(__import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks, return_value=None)),
         patch(f"{_PTC}.init_tracking", create_autospec(ptc_run.init_tracking, return_value=(object(), object()))),
@@ -1117,6 +1119,7 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
         ),
                 patch(f"{_PTC}._resolve_fork", create_autospec(ptc_run._resolve_fork, return_value=("system", None))),
                 patch(f"{_PTC}._resolve_origin_meta", create_autospec(ptc_run._resolve_origin_meta, return_value={})),
+                patch("src.server.database.runs.restart_resume.follows_a_wait", AsyncMock(return_value=False)),
                 patch("src.server.handlers.chat.thread_picks.remember_picks", create_autospec(__import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks, return_value=None)),
                 patch(f"{_PTC}.init_tracking", create_autospec(ptc_run.init_tracking, return_value=(object(), object()))),
                 patch(f"{_PTC}.build_run_credit_gate", create_autospec(ptc_run.build_run_credit_gate, return_value=None)),
@@ -1219,5 +1222,27 @@ async def test_s2_timeout_parsing_single_source_and_strict_validation():
     assert "unnest(%s::uuid[], %s::double precision[])" in main_sql
     assert main_params[0] == [_AUTOMATION, "66666666-6666-4666-8666-666666666666"]
     assert main_params[1] == [600.0, default_val]
+
+
+def test_is_run_live_accepts_restart_interrupted_run_row():
+    """Restart-interrupted cancelled run rows are live until the resume window expires."""
+    from src.server.contracts.status import RESTART_INTERRUPTED_META, RESTART_RESUME_TTL
+
+    now = datetime.now(timezone.utc)
+    fresh = {
+        "status": "cancelled",
+        "metadata": {RESTART_INTERRUPTED_META: True},
+        "cancel_requested_at": now - timedelta(minutes=5),
+    }
+    expired = {
+        "status": "cancelled",
+        "metadata": {RESTART_INTERRUPTED_META: True},
+        "cancel_requested_at": now - RESTART_RESUME_TTL - timedelta(seconds=1),
+    }
+    assert exec_db._is_run_live(fresh) is True
+    assert exec_db._is_run_live(expired) is False
+    assert exec_db._is_run_live({"status": "in_progress"}) is True
+    assert exec_db._is_run_live({"status": "completed"}) is False
+    assert exec_db._is_run_live(None) is False
 
 

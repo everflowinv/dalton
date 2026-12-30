@@ -291,7 +291,8 @@ class TestSharingStorage:
         assert res["shared"] is True
         assert set(res.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
         sql = executed[0][0]
-        assert "SELECT workspace_id, shared, updated_by, updated_at" in sql
+        assert "SELECT s.workspace_id," in sql
+        assert dalton_sharing.effective_shared_sql("s.workspace_id") in sql
 
         # Missing row defaults to shared=False
         cur.fetchone.return_value = None
@@ -325,7 +326,8 @@ class TestSharingStorage:
         )
         assert res["shared"] is expected_shared
         assert set(res.keys()) == {"workspace_id", "shared", "updated_by", "updated_at"}
-        _, params = executed[0]
+        assert "FOR UPDATE" in executed[0][0]
+        _, params = executed[-1]
         # (ws_id, shared, updated_by)
         assert params == ("ws-1", expected_shared, "u-owner")
 
@@ -356,7 +358,9 @@ class TestPersonalGuardAndRouter:
             ws_config={},
             caller_user_id="u-owner",
         )
-        assert any("SELECT shared" in s for s in executed)
+        assert any(
+            dalton_sharing.effective_shared_sql("%s::uuid") in s for s in executed
+        )
         assert not any("dalton_user_sharing" in s for s in executed)
         assert not any("cos_access" in s or "web_access" in s for s in executed)
 
@@ -515,11 +519,11 @@ class TestRound4RevocationAndRestrictions:
         vis_sql, vis_n = sharing_hooks.visible_thread_workspace_sql("w", "%s")
         assert vis_n == 1
         assert "dalton_workspace_sharing" in vis_sql
-        assert "dws.shared = TRUE" in vis_sql
+        assert dalton_sharing.effective_shared_sql("w.workspace_id") in vis_sql
         assert "w.status != 'deleted'" in vis_sql
 
         sql_lc, params_lc = threads_read._lifecycle_snapshot("u-a", 10)
-        assert "dws.shared = TRUE" in sql_lc
+        assert dalton_sharing.effective_shared_sql("w.workspace_id") in sql_lc
         assert params_lc == ("u-a", "u-a", 10)
 
         captured_sqls: list[str] = []
@@ -531,7 +535,10 @@ class TestRound4RevocationAndRestrictions:
         cur.fetchall.return_value = []
         monkeypatch.setattr(threads_read.pool, "get_db_connection", get_conn)
         await threads_read.get_thread_labels(["11111111-1111-4111-8111-111111111111"], "u-a")
-        assert any("dws.shared = TRUE" in s and "ws.workspace_id" in s for s in captured_sqls)
+        assert any(
+            dalton_sharing.effective_shared_sql("ws.workspace_id") in s
+            for s in captured_sqls
+        )
 
         # Rename/archive/delete (authorize_thread_write_or_share) refuses creator after revoke
         meta = {

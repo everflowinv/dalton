@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders } from '@/test/utils';
+import type { Speed } from '@/types/api';
 
 // ---------------------------------------------------------------------------
 // Mocks, declared before any imports that depend on them
@@ -865,6 +866,27 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(await picture.file.text()).toBe('pixels');
   });
 
+  // DALTON-HOOK(composer-drafts): the chart panel keeps its screenshot until the send is accepted
+  it('leaves a picture its host still holds out of a refused queued send', async () => {
+    const { hook, posts } = await startTurn();
+    const dataUrl = `data:image/jpeg;base64,${btoa('pixels')}`;
+    let sent: Promise<unknown> = Promise.resolve();
+    await settle(() => {
+      sent = hook.result.current.handleSendMessage(
+        'What is this?', [{ type: 'image', data: dataUrl, description: 'NVDA' }],
+        [{ name: 'NVDA Daily', type: 'image', size: 0, dataUrl }],
+        { draft: { text: 'What is this?', files: [], mentions: [], commands: [] }, nextTurn: true, onAccepted: vi.fn() },
+      );
+    });
+    await settle(async () => {
+      posts[1].refuse('invalid');
+      await sent;
+    });
+
+    expect(hook.result.current.returnedDraft?.text).toBe('What is this?');
+    expect(hook.result.current.returnedDraft?.files).toEqual([]);
+  });
+
   // DALTON-HOOK(chat-large-upload): the server took the steer and a stop gave it back unread
   it('gives a taken steer back with its files, to upload again', async () => {
     const { hook, posts } = await startTurn();
@@ -931,7 +953,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
           displayModel: 'gpt-6.2-sol',
           antigravitySeriesId: null,
           reasoningEffort: liveEffort,
-          fastMode: null,
+          speed: null,
         }),
       }),
     );
@@ -992,7 +1014,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
         readComposerOptions: () => ({
           model: null,
           reasoningEffort: liveEffort,
-          fastMode: null,
+          speed: null,
         }),
       }),
     );
@@ -1045,7 +1067,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
       displayModel: 'gemini-4-neon-high-oauth' as string | null,
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon' as string | null,
       reasoningEffort: null as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-nr', null, {
@@ -1072,7 +1094,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
       displayModel: 'gemini-4-neon-low-oauth',
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard',
     };
 
     firstHang.resolve({ disconnected: false });
@@ -1109,7 +1131,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
       displayModel: 'gemini-4-neon-low-oauth' as string | null,
       antigravitySeriesId: 'antigravity-oauth:gemini-4-neon' as string | null,
       reasoningEffort: null as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-nr', null, {
@@ -1134,7 +1156,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
       displayModel: 'gpt-6.2-sol',
       antigravitySeriesId: null,
       reasoningEffort: 'high',
-      fastMode: true,
+      speed: 'fast',
     };
 
     firstHang.resolve({ disconnected: false });
@@ -1147,7 +1169,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
     expect(mockSendStream.mock.calls[2][3]).toMatchObject({
       llmModel: 'gemini-4-neon-low-oauth',
       reasoningEffort: null,
-      fastMode: false,
+      speed: 'standard',
     });
   });
 
@@ -1172,7 +1194,7 @@ describe('useChatMessages: a send naming staged files while a turn runs', () => 
       displayModel: 'gpt-6.2-sol' as string | null,
       antigravitySeriesId: null as string | null,
       reasoningEffort: 'high' as string | null,
-      fastMode: false as boolean | null,
+      speed: 'standard' as Speed | null,
     };
     const { result } = renderHookWithProviders(() =>
       useChatMessages('ws-nr', null, {

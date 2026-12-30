@@ -78,7 +78,7 @@ class ThreadPicks:
                 workspace_id=workspace_id,
                 llm_model=changed.llm_model,
                 reasoning_effort=changed.reasoning_effort,
-                fast_mode=changed.fast_mode,
+                speed=changed.speed,
             )
         elif changed:  # DALTON-HOOK(model-picker-races)
             await publish_ordinary_pick_change(thread_id, changed, self.model, self._antigravity_clear)  # DALTON-HOOK(model-picker-races)

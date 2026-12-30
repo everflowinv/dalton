@@ -22,9 +22,16 @@ from harness.core.sandbox.providers.ssh_errors import (
     SSHFolderMarked,
     connect_failure,
 )
-from harness.core.sandbox.runtime import RuntimeHealth, SandboxGoneError, SandboxTransientError
+from harness.core.sandbox.runtime import SandboxGoneError, SandboxTransientError
 from src.config.product import get_product
-from src.server.models.computer_ssh import RuntimeDetails, RuntimePreview, RuntimeSelection, SystemDependencies
+from src.server.models.computer_ssh import (
+    ComputerSSHAutomaticStart,
+    ComputerSSHInstallation,
+    RuntimeDetails,
+    RuntimePreview,
+    RuntimeSelection,
+    SystemDependencies,
+)
 from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import account, browser_settings
 from src.server.services.background_starts import schedule_start
@@ -37,6 +44,7 @@ from src.server.app.status_stream import (
 from src.server.database.computer import (
     MAKE_PRIMARY_INTENT,
     REMOVAL_INTENT,
+    RETURNS_STOPPED_KEY,
     computer_capacity_lock,
     get_computer,
     get_computers_for_user,
@@ -45,7 +53,9 @@ from src.server.database.computer import (
     removal_held,
     rename_computer as db_rename_computer,
     set_computer_files_backup,
+    returns_stopped,
 )
+from src.server.database.computer_kind_move import KIND_MOVE_KEY, MOVED_FROM_KEY
 from src.server.database.computer_names import ComputerNameTaken, name_taken
 from src.server.database.home_stand_in import read_stand_in, stand_in_needed
 from src.server.database.workspace import (
@@ -135,6 +145,7 @@ from src.server.services.ssh_computers import (
 from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, save_runtime_choice
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.system_dependencies import system_dependencies
+from src.server.services.windows_start import is_windows
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
@@ -172,6 +183,10 @@ router = APIRouter(prefix="/api/v1/computers", tags=["Computers"])
 # rebuilds one, so only a machine its owner brought may go without.
 _FILES_BACKUP_REQUIRED = (
     "File backup can only be turned off on a computer you brought yourself."
+)
+# What a row's config holds for the server's own work, never told to its owner.
+_OPERATORS_CONFIG = frozenset(
+    {"runtime_upgrade", KIND_MOVE_KEY, MOVED_FROM_KEY, RETURNS_STOPPED_KEY}
 )
 _PRIMARY_IN_THE_APP = "Choosing your primary computer is done in the app."
 _MOVE_IN_THE_APP = "Moving a computer's workspaces to remove it is done in the app."
@@ -450,7 +465,7 @@ def computer_to_response(
         updated_at=computer["updated_at"],
         last_activity_at=computer.get("last_activity_at"),
         stopped_at=computer.get("stopped_at"),
-        config=({k: v for k, v in computer["config"].items() if k != "runtime_upgrade"}
+        config=({k: v for k, v in computer["config"].items() if k not in _OPERATORS_CONFIG}
                 if owner and computer.get("config") is not None else None),
         disk=disk_from_row(computer),
         spec_change=spec_change_from_row(computer),
@@ -568,7 +583,10 @@ async def create_computer(
                 plan = await plan_create(
                     x_user_id, request.ssh, settings=sandbox.settings_for(SSH_KIND)
                 )
-        if not request.files_backup and provider_class(kind).recreatable:
+        # DALTON-HOOK(own-computers): a member's own machine keeps no server copy unless asked
+        from src.dalton.own_computers import files_backup_for_create
+        files_backup = files_backup_for_create(kind, request.files_backup, chosen="files_backup" in request.model_fields_set)
+        if not files_backup and provider_class(kind).recreatable:
             raise HTTPException(
                 status_code=422,
                 detail=_FILES_BACKUP_REQUIRED,
@@ -616,7 +634,7 @@ async def create_computer(
                 # declines it for a machine whose files are not backed up.
                 is_primary=True,
                 prepare=True,
-                files_backup=request.files_backup,
+                files_backup=files_backup,  # DALTON-HOOK(own-computers)
                 **create_kwargs,
             )
         computer_id = str(computer["computer_id"])
@@ -885,12 +903,26 @@ async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipa
 
 
 @router.post("/{computer_id}/ssh/runtime/check")
-async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> RuntimeHealth:
+async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHInstallation:
     """Check the installation without starting the computer or changing files."""
     computer = await _owned_runtime(computer_id, principal)
     async with _computer_action_errors("check runtime", computer_id):
         with _repair_refusals():
             return await _computer_manager().check_ssh_runtime(computer)
+
+
+@router.post("/{computer_id}/ssh/automatic-start")
+async def turn_on_automatic_start(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHAutomaticStart:
+    """Have Windows start the computer by itself again, on a PC that no longer
+    does. Nothing on it restarts. Null when the PC did not say how it went."""
+    computer = await _owned_machine(computer_id, principal)
+    if not is_windows(computer):
+        raise HTTPException(status_code=409, detail="A Windows PC is required.")
+    async with _computer_action_errors("turn on automatic start", computer_id):
+        with _repair_refusals():
+            return ComputerSSHAutomaticStart(
+                automatic_start=await _computer_manager().turn_on_automatic_start(computer)
+            )
 
 
 @router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)
@@ -1272,6 +1304,9 @@ async def start_computer(
                 message=f"Computer is already {status}",
             )
         if status == "starting" and lazy:
+            if returns_stopped(computer):
+                # Held for a new sandbox, not a start: this one waits it out.
+                schedule_computer_start(computer_id)
             payload = ComputerActionResponse(
                 computer_id=computer_id,
                 status=status,

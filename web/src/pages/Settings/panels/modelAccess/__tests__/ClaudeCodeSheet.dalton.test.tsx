@@ -54,6 +54,8 @@ vi.mock('@/hooks/useClaudeCodeCustody', () => ({
 }));
 vi.mock('@/lib/desktop', () => ({
   canRemoteControl: vi.fn<typeof canRemoteControl>(() => false),
+  appOnPc: () => false,
+  canAddThisMac: () => false,
 }));
 vi.mock('@/pages/ChatAgent/hooks/computerPanelStore', () => ({
   openComputersPanel: openComputersMock,

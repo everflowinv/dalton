@@ -33,6 +33,7 @@ vi.mock('@/config/hostMode', () => ({
 
 vi.mock('@/lib/desktop', () => ({
   isDesktopShell: () => h.desktop,
+  appOnPc: () => false,
   canRemoteControl: () => h.canPairMac,
   canAddThisMac: () => h.desktop && h.canPairMac,
   get desktop() {
@@ -561,8 +562,9 @@ describe('Dalton brand rendering across Setup and Onboarding', () => {
           () =>
             renderWithProviders(
               <ThisMacPairingBody
-                account="tester"
+                status={{ account: 'tester' } as never}
                 pairing={{
+                  setup: { inSteps: false } as never,
                   stage: 'approval',
                   elapsedSeconds: 0,
                   error: null,

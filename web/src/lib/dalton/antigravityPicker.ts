@@ -212,7 +212,7 @@ export function resolveHandoffAntigravity(input: HandoffAntigravityInput): Hando
     recent,
     onPick,
     tuning: {
-      fastMode: null,
+      speed: null,
       reasoningEffort: selection.effort,
       defaultEffort: selection.defaultEffort,
       reasoningEfforts: selection.menuReasoningEfforts,

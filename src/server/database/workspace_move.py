@@ -853,9 +853,10 @@ async def commit_workspace_move(move_id: str, runner_id: str) -> Optional[Dict[s
         user_id = str(move["user_id"])
         # The target, and for Make primary the primary it replaces, ahead of
         # the workspace; held for update when the flip will write them.
+        # DALTON-HOOK(own-computers): kind says whether sharing ends with the move
         await cur.execute(
             f"""
-            SELECT computer_id, provider_ref, layout_version, root_dir,
+            SELECT computer_id, provider_ref, layout_version, root_dir, kind,
                    ({_TAKES_A_WORKSPACE}) AS takes_a_workspace
             FROM computers
             WHERE computer_id = %(target)s
@@ -953,6 +954,9 @@ async def commit_workspace_move(move_id: str, runner_id: str) -> Optional[Dict[s
         )
         await bump_workspace_version(cur, workspace_id)
         await retire_workspace_grants(cur, workspace_id, source)
+        # DALTON-HOOK(own-computers): clear sharing and share-link file access when moving to a brought computer
+        from src.dalton.sharing import revoke_sharing_on_move_to_own_computer
+        await revoke_sharing_on_move_to_own_computer(cur, workspace_id, computer.get("kind"))
         if move["make_primary"]:
             await _flip_primary(cur, user_id, target)
         await cur.execute(

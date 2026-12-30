@@ -501,6 +501,7 @@ async def resolve_mcp_config(
         list(access.offered),
         user_id,
         allow_holder_superset=bool(user_id and is_holder(user_id)),
+        workspace_id=workspace_id,  # DALTON-HOOK(own-computers)
     )
     dalton_hidden_builtin_names = frozenset(s.name for s in access.offered) - frozenset(
         s.name for s in builtin_servers

@@ -443,7 +443,7 @@ async def test_main_roles_fallbacks_and_dynamic_task_resolve_ownership_independe
         is_byok=True,
         thread_id="thread-1",
         reasoning_effort=None,
-        fast_mode=None,
+        speed=None,
         user_defined=False,
         policy=Policy(),
     )

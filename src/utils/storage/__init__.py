@@ -102,6 +102,11 @@ def get_blob_transfer_mode(sandbox_provider: str | None) -> str:
     # so "direct" there would size scans for a path every push falls off.
     if STORAGE_PROVIDER in ("none", "oss"):
         return "relay"
+    # DALTON-HOOK(own-computers): relay when an own computer would get an internal signing endpoint
+    from src.dalton.own_computers import own_computer_blob_transfer_mode
+
+    if (_own_mode := own_computer_blob_transfer_mode(sandbox_provider)) is not None:
+        return _own_mode
     if mode != "auto":
         return mode
     from harness.core.sandbox.providers import provider_runs_remote

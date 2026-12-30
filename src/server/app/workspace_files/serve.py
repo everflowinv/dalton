@@ -443,7 +443,9 @@ async def serve_workspace_file_endpoint(
         # Judged on every request, so leaving the workspace or the
         # organization ends every grant the member holds at once.
         workspace = await db_get_workspace(workspace_id)
-        await member_or_404(workspace_access(workspace, viewer_id))
+        # DALTON-HOOK(own-computers): recheck Dalton colleague access for viewer-bound file grants
+        from src.dalton.sharing_hooks import authorize_viewer_file_grant
+        await authorize_viewer_file_grant(workspace, viewer_id, workspace_access_fn=workspace_access, member_or_404_fn=member_or_404)
         # Judged on the path the route reads as well as the one asked for: an
         # absolute spelling, a former folder name or a ``file:`` URL names a
         # thread folder only once folded into the workspace's.

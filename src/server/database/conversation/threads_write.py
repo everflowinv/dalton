@@ -104,7 +104,7 @@ async def create_thread(
     metadata: Optional[Dict[str, Any]] = None,
     subagents_allowed: Optional[bool] = None,
     reasoning_effort: Optional[str] = None,
-    fast_mode: Optional[bool] = None,
+    speed: Optional[str] = None,
     # DALTON-HOOK(colleague-dispatch): explicit thread creator user_id.
     user_id: Optional[str] = None,
     created_by: Optional[str] = None,
@@ -137,7 +137,7 @@ async def create_thread(
     is unique-indexed for dedup. Web-originated threads have external_id NULL.
     `subagents_allowed` None, or the side the owner's default is on, stores
     NULL, which follows the default (see ``_sql.stored_subagents_allowed``).
-    `reasoning_effort` and `fast_mode` are the thread's own picks; None stores
+    `reasoning_effort` and `speed` are the thread's own picks; None stores
     NULL, which follows the user's Settings. `llm_model` likewise, None
     following the account default.
     `bot` a ``BotConversation`` makes the thread a bot's conversation. A
@@ -189,9 +189,9 @@ async def create_thread(
     if reasoning_effort is not None:
         columns.append("reasoning_effort")
         params.append(reasoning_effort)
-    if fast_mode is not None:
-        columns.append("fast_mode")
-        params.append(fast_mode)
+    if speed is not None:
+        columns.append("speed")
+        params.append(speed)
     # DALTON-HOOK(colleague-dispatch): store thread owner user_id when provided.
     if user_id:
         columns.append("user_id")
@@ -663,16 +663,16 @@ async def update_thread_fields(
     llm_model: Any = _UNSET,
     subagents_allowed: Any = _UNSET,
     reasoning_effort: Any = _UNSET,
-    fast_mode: Any = _UNSET,
+    speed: Any = _UNSET,
     # DALTON-HOOK(agent-switch-model): allow atomic metadata merge alongside column updates
     metadata_merge: Any = _UNSET,
     # DALTON-HOOK(model-picker-races): optional expected-value CAS guards for background auto-saves
     expected_llm_model: Any = _UNSET,
     expected_reasoning_effort: Any = _UNSET,
-    expected_fast_mode: Any = _UNSET,
+    expected_speed: Any = _UNSET,
 ) -> Optional[Dict[str, Any]]:
     """Dynamic update of user-editable thread fields (title, pin, archive,
-    model, subagent switch, effort, fast mode).
+    model, subagent switch, effort, speed).
 
     Only title bumps ``updated_at``: pin, archive, model, the subagent
     switch and the thread's tuning must not reorder the recency sort (same reasoning as
@@ -713,9 +713,9 @@ async def update_thread_fields(
     if reasoning_effort is not _UNSET:
         sets.append("reasoning_effort = %s")
         params.append(reasoning_effort)
-    if fast_mode is not _UNSET:
-        sets.append("fast_mode = %s")
-        params.append(fast_mode)
+    if speed is not _UNSET:
+        sets.append("speed = %s")
+        params.append(speed)
     # DALTON-HOOK(agent-switch-model): allow atomic metadata merge alongside column updates (e.g. llm_model + pending handoff marker)
     if metadata_merge is not _UNSET:
         sets.append("metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb")
@@ -732,9 +732,9 @@ async def update_thread_fields(
     if expected_reasoning_effort is not _UNSET:
         where_clauses.append("reasoning_effort IS NOT DISTINCT FROM %s")
         where_params.append(expected_reasoning_effort)
-    if expected_fast_mode is not _UNSET:
-        where_clauses.append("fast_mode IS NOT DISTINCT FROM %s")
-        where_params.append(expected_fast_mode)
+    if expected_speed is not _UNSET:
+        where_clauses.append("speed IS NOT DISTINCT FROM %s")
+        where_params.append(expected_speed)
 
     try:
         async with pool.get_db_connection() as conn:

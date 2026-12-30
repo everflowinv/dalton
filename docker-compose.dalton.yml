@@ -146,6 +146,37 @@ services:
     networks:
       - crawl
 
+  # Tunnel gateway for members' own machines, off unless its profile is named
+  # (docs/dalton/OPERATIONS.md, section 5.2). It takes connections from the public
+  # port, so it gets the code read-only and neither the Docker socket nor
+  # ./var/dalton, which the backend has.
+  ssh-gateway:
+    image: dalton-langalpha-backend
+    build: !reset null
+    # Not the backend entrypoint: migrations are the backend's.
+    entrypoint: ["/usr/bin/tini", "-s", "--"]
+    init: false
+    # Loopback only: the edge server forwards the public port here.
+    ports: !override
+      - "127.0.0.1:${SSH_GATEWAY_PORT:-2022}:2022"
+    # Drops upstream's interpolated BYOK_ENCRYPTION_KEY, so the key comes from
+    # `env_file` as the backend's does.
+    environment: !override
+      DB_HOST: ${DB_HOST:-postgres}
+      SSH_GATEWAY_LISTEN: 0.0.0.0:2022
+      SSH_GATEWAY_DIAL_LISTEN: 0.0.0.0:2023
+      POSTGRES_CONVERSATION_POOL_MAX: ${SSH_GATEWAY_DB_POOL_MAX:-15}
+    volumes: !override
+      - ./src:/app/src:ro
+      - ./libs/market-protocol:/app/libs/market-protocol:ro
+      - ./libs/chartkit:/app/libs/chartkit:ro
+      - ./libs/edgar-engine:/app/libs/edgar-engine:ro
+      - ./plugins:/app/plugins:ro
+      - ./config.yaml:/app/config.yaml:ro
+      - ./config.dalton.yaml:/app/config.dalton.yaml:ro
+      - ./agent_config.yaml:/app/agent_config.yaml:ro
+      - ./agent_config.dalton.yaml:/app/agent_config.dalton.yaml:ro
+
   frontend:
     # Replace upstream 0.0.0.0:5173 port binding with loopback-only (requires Docker Compose v2.24.4+).
     ports: !override

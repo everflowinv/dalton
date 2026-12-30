@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from unittest.mock import create_autospec
 
@@ -304,13 +305,13 @@ def _make_cursor(
                 # 按 SELECT 列清单投影（codex r2 #3）：漏选的键不得出现在行里，
                 # 否则 is_home_row 对 status 的依赖测不出来（撤修即失败）。
                 cols = [
-                    c.strip().rsplit(" AS ", 1)[-1].strip()
+                    c.strip().rsplit(" AS ", 1)[-1].strip().rsplit(".", 1)[-1]
                     for c in sql.split("SELECT", 1)[1]
                     .split("FROM workspaces", 1)[0]
                     .split(",")
                 ]
                 rows_src = ws_rows
-                if "WHERE workspace_id = %s::uuid" in sql and p:
+                if re.search(r"WHERE (w\.)?workspace_id = %s::uuid", sql) and p:
                     rows_src = [r for r in ws_rows if str(r.get("workspace_id") or "") == str(p[0])]
                 elif "status <> 'deleted' AND user_id = %s" in sql and p:
                     rows_src = [

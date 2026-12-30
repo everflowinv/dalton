@@ -15,6 +15,7 @@ from src.dalton.services.personal_integration_guard import (
     PERSONAL_INTEGRATION_NOT_PUBLISHABLE_MESSAGE,
     is_thread_personal_private,
 )
+from src.dalton.sharing import effective_shared_sql
 from src.server.database.drive.records import DriveError
 
 THREAD_PUBLISH_OWNER_OR_CREATOR_CODE = "thread_publish_owner_or_creator_only"
@@ -24,10 +25,7 @@ THREAD_PUBLISH_OWNER_OR_CREATOR_MESSAGE = (
 
 
 #: Whether colleagues reach thread ``t`` through its workspace's sharing switch.
-SHARED_WORKSPACE_SQL = (
-    "EXISTS (SELECT 1 FROM dalton_workspace_sharing dws"
-    " WHERE dws.workspace_id = t.workspace_id AND dws.shared)"
-)
+SHARED_WORKSPACE_SQL = effective_shared_sql("t.workspace_id")
 
 
 def personal_data_publish_refusal() -> DriveError:

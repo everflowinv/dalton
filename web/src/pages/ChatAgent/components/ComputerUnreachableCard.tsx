@@ -30,7 +30,8 @@ import { useSendOnceConnected } from '../hooks/useRestoreMac';
 import {
   awayMachineOf, NOT_CONNECTED_CODE, SERVICE_CODE, unreachableNow, unreachableTurnCopy, type AwayMachine,
 } from '../utils/computerAway';
-import { awayDetail } from '../utils/connectionLine';
+import { awayDetail, networkWords } from '../utils/connectionLine';
+import { ownConnection } from '../utils/computerStatus';
 import { macTroublePanel } from './MacTroubleNotice';
 import { startFailureView } from './startFailure';
 
@@ -99,7 +100,8 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
   const locale = useLocale();
   const now = useNow();
   const computer = useAwayComputer(computerId);
-  const thisMac = useThisMac({ enabled: machine.remoteControl });
+  // Only a machine the app's helper answers for can be this one.
+  const thisMac = useThisMac({ enabled: !!listed?.ssh?.helper });
   const openComputers = useOpenComputers();
   const here = listed ? thisMac.of(listed) : null;
   // Held here, above what the card shows: another read of the shell can see
@@ -144,10 +146,12 @@ function LiveCard({ computerId, listed, code, machine, onRetry }: {
     );
   }
   if (state.kind === 'back') {
+    // Back, and likely to go again: say so where the message just failed.
+    const network = computer && ownConnection(computer)?.helper?.network;
     return (
       <NoticePanel role="status" icon={CircleCheck} title={say('back')}
         actions={button(t('chatView:chat.computerUnreachable.sendAgain'), onRetry)}>
-        {t('chatView:chat.computerUnreachable.backDetail')}
+        {network ? networkWords(t, network) : t('chatView:chat.computerUnreachable.backDetail')}
       </NoticePanel>
     );
   }

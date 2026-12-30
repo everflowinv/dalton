@@ -292,6 +292,7 @@ class CapabilityId(StrEnum):
     GOOGLE_GMAIL             = "google_gmail"              # 个人 Gmail OAuth 连接与对话工具
     UPSTREAM_RESEARCH_SKILLS = "upstream_research_skills"  # 核心安装保留的上游技能（Core 默认开，Everflow 默认关）
     MCP_GATEWAY              = "mcp_gateway"               # 远程 MCP 网关（默认关闭）
+    OWN_COMPUTERS            = "own_computers"             # 成员连接自己的电脑（两种形态默认关闭）
 ```
 
 - **首阶段部署静态固定与多进程一致性**：第 ① 阶段所有能力开关随容器部署配置静态确定（修改能力需重启后端容器），`effective_capabilities()` 通过纯函数计算并产出确定性的 `capabilities_fingerprint()` 短哈希，天然保证 `--workers 2` 多进程间视图一致；后台定时循环继续复用现有的 PostgreSQL / Redis 分布式锁。第 ② 阶段引入在线插件热安装时，将另行设计跨进程配置广播、已建立的 MCP 连接撤销（`src/harness/core/mcp_registry.py:841-879`）与在线沙箱热同步。

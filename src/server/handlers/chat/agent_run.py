@@ -48,6 +48,9 @@ from src.server.services.commands.mirror import mirror_computer
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
 from src.server.services import agent_messages
 from src.server.services.drive import former_memos
+from src.server.services.computer_wait_actions import waited_already
+from src.server.services.computer_wait import ComputerWait
+from src.server.services.computer_watch import TurnComputerWatch
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
 from src.server.services.history.window import runs_held
 from src.server.services.llm.claude_code import run_stamp
@@ -127,7 +130,11 @@ from .request_prep import (
     with_bot_surface,
     user_skill_commands,
 )
-from src.server.contracts.turn_kinds import UNWATCHED_RUN_META, announced
+from src.server.contracts.turn_kinds import (
+    RUN_SPEED_META,
+    UNWATCHED_RUN_META,
+    announced,
+)
 from src.server.services import automation_delivery, automation_settlement
 from src.server.services.credit_gate_port import build_run_credit_gate
 from src.server.services.metered_charges import charge_owed
@@ -145,7 +152,12 @@ from src.server.services.artifacts.comments import CommentSendScope, stamp_send
 from src.server.services.turn_origin import origin_thread_handles, read_saved_from_thread
 from src.server.services.turn_runtime import TurnRoute
 
-from .admission_gate import agent_steer_of, steer_allowed, wait_or_steer
+from .admission_gate import (
+    agent_steer_of,
+    behind_no_wait,
+    steer_allowed,
+    wait_or_steer,
+)
 from .attachments import attach_request_files
 from .error_handling import handle_workflow_error
 from .agent_change import cancel_tool_calls_it_lacks, opens_afresh, set_aside_card
@@ -155,12 +167,19 @@ from src.server.services.llm.config import apply_fetch_override  # DALTON-HOOK(a
 from src.server.services.llm.subagents import run_effort
 from src.server.services.llm import thread_model
 from .thread_picks import ThreadPicks
-from .steering import open_with_steers_ahead, opening_message_ref
+from .steering import (
+    needs_own_turn,
+    open_with_steers_ahead,
+    opening_message_ref,
+    own_turn_fields,
+    reads_stop_as_answer,
+)
 from .run_stream_reader import stream_from_log
 from .computer_acquire import (
+    ParkedForComputer,
     StoppedAwaitingComputer,
     acquire_session,
-    close_stopped_while_acquiring,
+    close_without_computer,
 )
 from .detached import fire_and_forget as _fire_and_forget
 from src.server.handlers.handoff_brief import brief_for_turn, brief_kept_at_head, brief_owed_at
@@ -356,6 +375,7 @@ async def astream_agent_workflow(
     start_time = time.time()
     handler = None
     run_handle = None
+    computer_wait: ComputerWait | None = None
     token_callback = None
     tool_tracker = None
     agent_graph = None
@@ -502,6 +522,14 @@ async def astream_agent_workflow(
                 # it may become both name them by it.
                 written_by = await identity.message_sender(request)
                 widget_ctxs = parse_widget_contexts(request.additional_context)
+                own_turn_only = needs_own_turn(request)
+                # Goes on from the turn that waits for its computer, or edits it.
+                past_wait = bool(
+                    request.resumes_run_id
+                    or request.retry_of_run_id
+                    or request.fork_from_turn is not None
+                    or request.hitl_response
+                )
                 # Admit a fresh turn, steer the running one, or 409 — see
                 # ``wait_or_steer``; who may steer at all is ``steer_allowed``.
                 # DALTON-HOOK(chat-large-upload): carry full ordered attachments and claim key on steers
@@ -535,6 +563,12 @@ async def astream_agent_workflow(
                     is_existing_colleague_thread=is_colleague_turn,
                     upload_claim_key=upload_claims.claim_key,
                     on_model=(request.llm_model or None) if dispatched else None,
+                    own_turn=own_turn_fields(request) if request.next_turn or own_turn_only else None,
+                    own_turn_only=own_turn_only,
+                    joins_waiting=steerable
+                    and not dispatched
+                    and not reads_stop_as_answer(request.platform),
+                    past_wait=past_wait,
                 )
                 if held_by is None:
                     ready, steering_event = await admit()
@@ -852,6 +886,26 @@ async def astream_agent_workflow(
                 origin_meta = await _resolve_origin_meta(request, thread_id)
                 carried = carry.carried_pair(request, prior)
                 firing = carry.carried_firing(request, prior)
+                unsent = pending_input_stamp(request)
+                computer_wait = ComputerWait.begin(
+                    parks=bool(unsent)
+                    and not needs_resend(unsent)
+                    and not reads_stop_as_answer(request.platform)
+                    and not (
+                        firing or (run_metadata or {}).get("automation_execution_id")
+                    ),
+                    continues=carry.carried_wait(request, prior),
+                    latest=prior.latest,
+                    waited=await waited_already(
+                        request,
+                        thread_id,
+                        prior.latest,
+                        retried=prior.retried,
+                        handed_off=dispatched,
+                    ),
+                    resumes=request.resumes_run_id,
+                    without_computer=bool(request.without_computer),
+                )
                 # The group chat call the turn answers: its own, or the one of the
                 # turn it continues, whose calls it then takes over. A delivery
                 # of another call continues nothing.
@@ -933,7 +987,6 @@ async def astream_agent_workflow(
                     run_id=run_id,
                     answering=mention_rb.answers(answering),
                 )
-
                 # DALTON-HOOK(automation-continuation-identity): take over firing inside START txn after FOR UPDATE lock on execution
                 async def _on_start(conn) -> None:
                     if take_calls:
@@ -1023,6 +1076,22 @@ async def astream_agent_workflow(
                 # DALTON-HOOK(channel-button-resume): stamp claim metadata and admit claimed channel interrupt resume inside START txn
                 from src.dalton.channel_action_tokens import bind_channel_resume_start
                 run_metadata, home = bind_channel_resume_start(request, run_metadata, home)
+                start_wait = computer_wait.in_start(
+                    run_id,
+                    picks.in_start(
+                        thread_id,
+                        _on_start
+                        if (
+                            calls_of
+                            or turn_attachments
+                            or firing
+                            or _fb_exec_id
+                            or _has_pending_ucash
+                            or _is_cross_user_analyst
+                        )
+                        else None,
+                    ),
+                )
                 run_handle = await begin_run(
                     request,
                     scope=scope,
@@ -1056,6 +1125,7 @@ async def astream_agent_workflow(
                         # run another model than the turn's query row recorded.
                         **({"llm_model": effective_model} if effective_model else {}),
                         **({"reasoning_effort": effective_effort} if effective_effort else {}),
+                        RUN_SPEED_META: config.run_speed,
                         **(
                             {carry.PERSISTENT_SINCE_META: persistent_since}
                             if persistent_since is not None
@@ -1091,6 +1161,7 @@ async def astream_agent_workflow(
                             else {}
                         ),
                         **home.run_metadata(),
+                        **computer_wait.run_metadata(),
                         **identity.stamp(run_metadata),
                         # DALTON-HOOK(agent-switch-model): persist retried_origin on retry run row so retry-of-retry preserves it
                         **({"retried_origin": retried_origin} if retried_origin else {}),
@@ -1111,19 +1182,7 @@ async def astream_agent_workflow(
                     in_start=home.in_start(
                         user_id,
                         run_id,
-                        picks.in_start(
-                            thread_id,
-                            _on_start
-                            if (
-                                calls_of
-                                or turn_attachments
-                                or firing
-                                or _fb_exec_id
-                                or _has_pending_ucash
-                                or _is_cross_user_analyst
-                            )
-                            else None,
-                        ),
+                        start_wait if past_wait else behind_no_wait(run_id, start_wait),
                     ),
                     runs_in=home.moved_off,
                 )
@@ -1296,6 +1355,7 @@ async def astream_agent_workflow(
                 needs_startup=needs_startup,
                 skills_signature=config.skills_signature,
                 shared=identity.shared,
+                wait=computer_wait,
             )
         ) as acquiring:
             while True:
@@ -1373,6 +1433,7 @@ async def astream_agent_workflow(
             answers=mention_rb.answers(answering),
             call=mention_rb.call_of(answering),
             teammate=teammate,
+            ask_every_order=computer_wait.asks_orders,
         )
         from src.server.services.report_back.steer import SteeredReportInbox
 
@@ -1503,6 +1564,15 @@ async def astream_agent_workflow(
                 ),
                 cancel_notices=ThreadCancelNotices(thread_id, turn_context.tool_timezone),
                 reached_computers=reached_computers,
+                computer_watch=(
+                    None
+                    if computer_wait.offline
+                    else TurnComputerWatch(
+                        thread_id=thread_id,
+                        run_id=run_id,
+                        pauses=not reads_stop_as_answer(request.platform),
+                    )
+                ),
             )
 
         _mark_phase("graph_build")
@@ -1545,7 +1615,8 @@ async def astream_agent_workflow(
         ) is not None and (handoff_brief := await brief_kept_at_head(agent_graph, thread_id, owed)) is None:
             yield _turn_held({"status": "held", "reason": "brief"})
             handoff_brief = await brief_for_turn(
-                owed, session, inputs, user_id=user_id, route=route, reader=effective_model
+                owed, session, inputs, user_id=user_id, route=route, reader=effective_model,
+                after=prior.latest,
             )
             # DALTON-HOOK(agent-switch-model): brief written in-turn fulfills any pending switch handoff
             if prior_thread.pending_model_handoff is not None and handoff_brief is not None:
@@ -1913,6 +1984,14 @@ async def astream_agent_workflow(
             # backup — the reconcile mutates the skills ledger and dirs, and
             # the file backup should capture the converged state.
             ws_manager = WorkspaceManager.get_instance()
+            # What the Chief of Staff wrote on another computer has no turn of
+            # that computer's own to sweep it, so the mirror is owed until one
+            # succeeds, as a command's end there owes it.
+            for computer_id in sorted(reached_computers):
+                await mirror_computer(computer_id)
+            if computer_wait.offline:
+                # The turn never reached its own, so nothing there moved.
+                return
             if session and session.sandbox:
                 # The run is terminal, so a settle may move the folder now: the
                 # pass reads it under the folder hold, not from the turn start.
@@ -1943,11 +2022,6 @@ async def astream_agent_workflow(
                 logger.warning(
                     f"[AGENT_COMPLETE] file backup failed for {thread_id}: {e}"
                 )
-            # What the Chief of Staff wrote on another computer has no turn of
-            # that computer's own to sweep it, so the mirror is owed until one
-            # succeeds, as a command's end there owes it.
-            for computer_id in sorted(reached_computers):
-                await mirror_computer(computer_id)
             # A turn is what fills the shared disk, so its end is when the
             # reading the warning and the next turn's context rely on moves.
             if session and session.computer_id:
@@ -1993,9 +2067,9 @@ async def astream_agent_workflow(
                                 ),
                             ),
                         ),
-                    )
+                    ),
                 ),
-            ),
+            ),  # DALTON-HOOK(catalog-snapshot)
             metadata={
                 "workspace_id": workspace_id,
                 "runs_in": runs_in,
@@ -2003,6 +2077,9 @@ async def astream_agent_workflow(
                 "recorded_as": identity.recorded_as,
                 "sandbox_id": sandbox_id,
                 "sandbox": session.sandbox if session else None,
+                # Its session is its own and never in the cache, whose lack
+                # of one reads as a computer gone from under the run.
+                "own_session": computer_wait.offline,
                 "started_at": datetime.now().isoformat(),
                 "start_time": start_time,
                 "is_byok": is_byok,
@@ -2083,9 +2160,11 @@ async def astream_agent_workflow(
                 setup_over.set()
             yield event
 
-    except StoppedAwaitingComputer:
-        status = await close_stopped_while_acquiring(
-            scope, comments, manager, thread_id, run_id
+    except (StoppedAwaitingComputer, ParkedForComputer):
+        status = await close_without_computer(
+            scope, comments, manager, thread_id, run_id,
+            wait=computer_wait, request=request,
+            is_existing_colleague_thread=is_colleague_turn, workspace_id=workspace_id,  # DALTON-HOOK(chat-large-upload)
         )
         if status:
             async for event in stream_from_log(thread_id, run_id, last_event_id=None):
@@ -2099,9 +2178,18 @@ async def astream_agent_workflow(
                 f"[AGENT_CHAT] Generator cancelled before workflow started: "
                 f"thread_id={thread_id} workspace_id={workspace_id}"
             )
-            await scope.fail_open("client disconnected during setup")
-            if comments is not None:
-                await comments.run_never_began()
+            if computer_wait is not None and computer_wait.parked:
+                # Its reader left while it waited for a machine that is
+                # away: the message still goes once the machine is back.
+                await close_without_computer(
+                    scope, comments, manager, thread_id, run_id,
+                    wait=computer_wait, request=request,
+                    is_existing_colleague_thread=is_colleague_turn, workspace_id=workspace_id,  # DALTON-HOOK(chat-large-upload)
+                )
+            else:
+                await scope.fail_open("client disconnected during setup")
+                if comments is not None:
+                    await comments.run_never_began()
         else:
             logger.warning(
                 f"[AGENT_CHAT] Generator cancelled (client disconnect?): "

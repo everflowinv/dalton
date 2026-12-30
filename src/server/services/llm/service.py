@@ -38,7 +38,7 @@ from pydantic import BaseModel
 
 from harness.config.agent import CredentialSource
 # DALTON-HOOK(complete-parse-failure-billing): mark collector active before credential/config resolution.
-from src.llms.api_call import make_api_call, mark_api_call_tracking_active
+from src.llms.api_call import ask_at_its_speed, make_api_call, mark_api_call_tracking_active
 from src.llms.content_utils import format_llm_content
 from src.llms.llm import create_llm
 from src.server.services.persistence.between_turns import BetweenTurns, recorded
@@ -92,6 +92,8 @@ class LLMService:
         request_model: str | None = None,
         is_byok: bool = True,
         reasoning_effort: str | None = None,
+        waited_on: bool = False,
+        timeout: float | None = None,
         disable_tracing: bool = True,
         return_token_usage: bool = False,
         # DALTON-HOOK(workspace-dedup): opt-in guard to ignore user custom models/providers and use built-in catalog entries only.
@@ -102,6 +104,11 @@ class LLMService:
 
         ``between_turns`` names the thread the call is made for, which its
         usage is then recorded on; without it the call is recorded nowhere.
+        ``waited_on`` is a call somebody will see the answer of in seconds, or
+        that gives up after a few: it runs at standard speed. Any other runs
+        at the speed the user picked for background work. ``timeout`` is the
+        seconds each try may take: a Flex one that runs past it is asked again
+        at standard speed, which a limit around the whole call would cut off.
 
         Returns:
             - ``response_schema=None`` → the answer's text, without its reasoning.
@@ -134,6 +141,7 @@ class LLMService:
                 is_byok=is_byok,
                 slot=slot,
                 reasoning_effort=reasoning_effort,
+                speed="standard" if waited_on else None,
                 user_facing=False,
                 # DALTON-HOOK(workspace-dedup): forward ignore_custom_models only when requested.
                 **({"ignore_custom_models": True} if ignore_custom_models else {}),
@@ -185,7 +193,9 @@ class LLMService:
             recorded(between_turns, user_id, traced=not disable_tracing)
             if between_turns and user_id else contextlib.nullcontext()
         ):
-            answer = await call_with_oauth_refresh(llm, _call)
+            answer = await call_with_oauth_refresh(
+                llm, lambda c: ask_at_its_speed(c, _call, timeout=timeout)
+            )
         if response_schema is not None:
             return answer
         # A model that reasons answers in blocks, its reasoning among them.

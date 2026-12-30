@@ -41,6 +41,9 @@ function setup() {
     subagentHistory: { toolCalls: new Map() },
     setTokenUsage: vi.fn(),
     setNextSummary: vi.fn(),
+    setComputerWait: vi.fn(),
+    latestRunIdRef: { current: null },
+    latestRunEpochRef: { current: 0 },
     nextSummaryOwedRef: { current: false },
     t: (k: string) => k,
   };
@@ -129,7 +132,11 @@ describe('live: where a run\'s images were captured', () => {
       subagentHistory: { toolCalls: new Map() },
       setTokenUsage: vi.fn(),
       setNextSummary: vi.fn(),
+      latestRunIdRef: { current: null },
+      latestRunEpochRef: { current: 0 },
       nextSummaryOwedRef: { current: false },
+      setComputerWait: vi.fn(),
+      leaveQueue: vi.fn(),
       t: (k: string) => k,
     };
     const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn() };
@@ -205,7 +212,11 @@ describe('live: where a run\'s images were captured', () => {
       subagentHistory: { toolCalls: new Map() },
       setTokenUsage: vi.fn(),
       setNextSummary: vi.fn(),
+      latestRunIdRef: { current: null },
+      latestRunEpochRef: { current: 0 },
       nextSummaryOwedRef: { current: false },
+      setComputerWait: vi.fn(),
+      leaveQueue: vi.fn(),
       t: (k: string) => k,
     };
     const deps = { clearModelStatus: () => {}, armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn() };

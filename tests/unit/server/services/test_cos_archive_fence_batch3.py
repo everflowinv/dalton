@@ -102,6 +102,7 @@ def _computer_row(
 
 def test_archivable_kinds_matches_runtime_classes():
     from harness.core.sandbox.providers.daytona_runtime import DaytonaRuntime
+    from harness.core.sandbox.providers.daytona_v2_runtime import DaytonaV2Runtime
     from harness.core.sandbox.providers.docker import DockerRuntime
     from harness.core.sandbox.providers.e2b_runtime import E2BRuntime
     from harness.core.sandbox.providers.local_runtime import LocalRuntime
@@ -109,6 +110,7 @@ def test_archivable_kinds_matches_runtime_classes():
 
     runtime_by_kind = {
         "daytona": DaytonaRuntime,
+        "daytona_v2": DaytonaV2Runtime,
         "docker": DockerRuntime,
         "e2b": E2BRuntime,
         "local": LocalRuntime,
@@ -1291,8 +1293,8 @@ async def test_reap_stuck_stopping_logs_only_whitelisted_fields(monkeypatch, cap
 async def test_daytona_get_maps_404_to_sandbox_gone_and_reconcile_clears_fence(
     monkeypatch,
 ):
-    from daytona import DaytonaNotFoundError
-    from daytona._async.daytona import AsyncDaytona
+    from daytona.v0 import DaytonaNotFoundError
+    from daytona.v0._async.daytona import AsyncDaytona
     from harness.core.sandbox.providers.daytona import DaytonaProvider
     from src.server.services.computer_manager import _machines
 
@@ -1346,8 +1348,8 @@ async def test_daytona_get_maps_404_to_sandbox_gone_and_reconcile_clears_fence(
 async def test_daytona_get_preserves_transient_error_for_retry_and_keeps_fence(
     monkeypatch,
 ):
-    from daytona import DaytonaError
-    from daytona._async.daytona import AsyncDaytona
+    from daytona.v0 import DaytonaError
+    from daytona.v0._async.daytona import AsyncDaytona
     from harness.core.sandbox.providers.daytona import DaytonaProvider
     from src.server.services.computer_manager import _machines
 
@@ -1651,8 +1653,8 @@ async def test_reconcile_stopping_computer_sanitizes_raw_exception_before_real_t
     monkeypatch, caplog
 ):
     """Real reconcile_stopping_computer + real OTel TracerProvider + real Daytona SDK get() leak zero raw text."""
-    import daytona._utils.otel_decorator as daytona_otel
-    from daytona._async.daytona import AsyncDaytona
+    import daytona.v0._utils.otel_decorator as daytona_otel
+    from daytona.v0._async.daytona import AsyncDaytona
     from daytona_api_client_async.api.sandbox_api import SandboxApi
     from daytona_api_client_async.exceptions import ApiException
     from opentelemetry.sdk.trace import TracerProvider
@@ -1765,9 +1767,9 @@ async def test_archive_machine_real_daytona_sdk_sanitizes_all_exported_spans(
     monkeypatch, caplog
 ):
     """Real locked Daytona SDK AsyncSandbox.archive() failing with secrets leaks nothing into ANY span."""
-    import daytona._utils.otel_decorator as daytona_otel
-    from daytona.internal.event_subscription_manager import AsyncEventSubscriptionManager
-    from daytona._async.sandbox import AsyncSandbox
+    import daytona.v0._utils.otel_decorator as daytona_otel
+    from daytona.v0.internal.event_subscription_manager import AsyncEventSubscriptionManager
+    from daytona.v0._async.sandbox import AsyncSandbox
     from daytona_api_client_async.api.sandbox_api import SandboxApi
     from daytona_api_client_async.exceptions import ApiException
     from opentelemetry.sdk.trace import TracerProvider
@@ -1875,9 +1877,9 @@ async def test_archive_machine_daytona_sdk_post_submit_refresh_404_succeeds_and_
     monkeypatch,
 ):
     """Locked Daytona SDK archive() submits POST then calls refresh_data(); 404 on refresh_data settles archived."""
-    import daytona._utils.otel_decorator as daytona_otel
-    from daytona.internal.event_subscription_manager import AsyncEventSubscriptionManager
-    from daytona._async.sandbox import AsyncSandbox
+    import daytona.v0._utils.otel_decorator as daytona_otel
+    from daytona.v0.internal.event_subscription_manager import AsyncEventSubscriptionManager
+    from daytona.v0._async.sandbox import AsyncSandbox
     from daytona_api_client_async.api.sandbox_api import SandboxApi
     from daytona_api_client_async.exceptions import NotFoundException
     from opentelemetry.sdk.trace import TracerProvider
@@ -2278,8 +2280,8 @@ async def test_await_stop_and_retry_and_failed_stop_reconcile_suppress_daytona_r
     """
     import asyncio
 
-    import daytona._utils.otel_decorator as daytona_otel
-    from daytona._async.daytona import AsyncDaytona
+    import daytona.v0._utils.otel_decorator as daytona_otel
+    from daytona.v0._async.daytona import AsyncDaytona
     from daytona_api_client_async.api.sandbox_api import SandboxApi
     from daytona_api_client_async.exceptions import ApiException
     from opentelemetry.sdk.trace import TracerProvider
@@ -2358,7 +2360,7 @@ async def test_await_stop_and_retry_and_failed_stop_reconcile_suppress_daytona_r
     )
 
     # Path A: session attach _await_stop_and_retry -> _correct_stuck_stopping -> _reconcile_provider_stop
-    from daytona import DaytonaError
+    from daytona.v0 import DaytonaError
 
     caplog.set_level(logging.WARNING)
     caplog.clear()

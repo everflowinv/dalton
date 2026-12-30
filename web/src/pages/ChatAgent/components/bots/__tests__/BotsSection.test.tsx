@@ -8,7 +8,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localAuthMock } from '@/test/mocks/auth'; // DALTON-HOOK(test-isolation)
 vi.mock('@/contexts/AuthContext', (importOriginal) => localAuthMock(importOriginal)); // DALTON-HOOK(test-isolation)
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
@@ -16,7 +16,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { queryKeys } from '@/lib/queryKeys';
 import { publishLocalRunning, resetThreadLifecycle } from '@/lib/threadLifecycle/store';
 import { resetNavPrefs, setNavPrefs } from '../../../utils/navPrefs';
-import { expandedWorkspaces, resetNavPanelExpansion, toggleBotFold } from '../../navExpansionStore';
+import { expandedWorkspaces, resetNavPanelExpansion, setBotFolded } from '../../navExpansionStore';
 import { loadNavTreeKit } from '../../navTreeKit';
 import { BOT_WAKE_ATTR } from '../botAvatarLoad';
 import { BotsSection } from '../BotsSection';
@@ -33,6 +33,11 @@ vi.mock('@/api/bots', () => ({
   deleteBot: vi.fn(),
 }));
 import { listBots, listBotThreads } from '@/api/bots';
+vi.mock('../../../utils/api', async (actual) => ({
+  ...(await actual<object>()),
+  getThread: vi.fn(() => Promise.reject(new Error('gone'))),
+}));
+import { getThread } from '../../../utils/api';
 vi.mock('@/hooks/useIsMobile', () => ({ useIsMobile: vi.fn(() => false) }));
 import { useIsMobile } from '@/hooks/useIsMobile';
 const mockListBotThreads = vi.mocked(listBotThreads);
@@ -100,8 +105,8 @@ describe('BotsSection', () => {
     const row = screen.getByTestId('bot-row');
     if (trigger === 'hover') await userEvent.hover(row);
     else {
-      // Past the section's fold and its New bot button.
-      for (let i = 0; i < 3; i += 1) await userEvent.tab();
+      // Past the section's fold, its New bot button and its display options.
+      for (let i = 0; i < 4; i += 1) await userEvent.tab();
       expect(row).toHaveFocus();
     }
     const name = await screen.findByText('Sonnet 4.6');
@@ -121,7 +126,7 @@ describe('BotsSection', () => {
       threads: [{ thread_id: 't-bot', handle: 'scout-1234' }],
     });
     renderSection(client);
-    for (let i = 0; i < 3; i += 1) await user.tab();
+    for (let i = 0; i < 4; i += 1) await user.tab();
     expect(screen.getByTestId('bot-row')).toHaveFocus();
     await user.hover(screen.getByTestId('bot-row'));
     const copy = await screen.findByTestId('thread-handle');
@@ -156,11 +161,11 @@ describe('BotsSection', () => {
     expect(nested.getByText('Work 1')).toBeInTheDocument();
     expect(nested.getByText('Work 3')).toBeInTheDocument();
     expect(nested.queryByText('Work 4')).toBeNull();
-    expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3);
+    expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3, 'updated_at');
 
     await userEvent.click(nested.getByRole('button', { name: 'Show 5 more' }));
     await waitFor(() => expect(nested.getByText('Work 8')).toBeInTheDocument());
-    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 13);
+    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 13, 'updated_at');
     expect(nested.queryByRole('button', { name: /more/ })).toBeNull();
   });
 
@@ -171,7 +176,7 @@ describe('BotsSection', () => {
     const group = screen.getByRole('group', { name: 'Scout' });
     const row = await within(group).findByText('Work 7');
     expect(row.closest('.nav-panel-row')).toHaveClass('nav-panel-row-active');
-    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 13);
+    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 13, 'updated_at');
   });
 
   it('pages in nothing for an archived thread of its, which its list never holds', async () => {
@@ -183,7 +188,7 @@ describe('BotsSection', () => {
     const group = screen.getByRole('group', { name: 'Scout' });
     await within(group).findByText('Work 3');
     expect(mockListBotThreads).toHaveBeenCalledTimes(1);
-    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 3);
+    expect(mockListBotThreads).toHaveBeenLastCalledWith('b1', 3, 'updated_at');
   });
 
   it('offers Show in workspace on its threads, which opens and asks for that workspace', async () => {
@@ -454,6 +459,7 @@ describe('BotsSection', () => {
   describe("folding a bot's threads", () => {
     const fold = () => screen.getByTestId('bot-fold');
     // Once the tree's interactive kit has loaded, rows leave when their close ends.
+    const savedFolds = () => JSON.parse(localStorage.getItem('nav.botFolds') ?? 'null');
     const gone = (text: string) => waitFor(() => expect(screen.queryByText(text)).toBeNull());
     const section = (client: QueryClient, currentThreadId: string | null = null) => (
       <QueryClientProvider client={client}>
@@ -482,7 +488,7 @@ describe('BotsSection', () => {
       expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/t-bot');
     });
 
-    it("folds from the name on the bot's open chat, and opens folded threads with its chat", async () => {
+    it("folds from the name on the bot's open chat, and keeps the fold when the name opens the chat", async () => {
       const client = botsClient({ bots: [makeBot()] });
       const view = renderSection(client, 't-bot', '/chat/t/t-bot');
       await screen.findByText('Work 1');
@@ -495,7 +501,7 @@ describe('BotsSection', () => {
       await userEvent.click(screen.getByTestId('bot-row'));
       expect(await screen.findByText('Work 1')).toBeInTheDocument();
 
-      // From elsewhere, the name opens the chat and the threads it folded.
+      // From elsewhere, the name opens the chat and the threads stay folded.
       await userEvent.click(fold());
       await gone('Work 1');
       view.unmount();
@@ -504,7 +510,9 @@ describe('BotsSection', () => {
       expect(screen.getByTestId('bot-row')).not.toHaveAttribute('aria-expanded');
       await userEvent.click(screen.getByTestId('bot-row'));
       expect(screen.getByTestId('where')).toHaveTextContent('/chat/t/t-bot');
-      expect(await screen.findByText('Work 1')).toBeInTheDocument();
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByText('Work 1')).toBeNull();
+      expect(savedFolds()).toEqual({ b1: true });
     });
 
     it('toggles from the keyboard', async () => {
@@ -523,7 +531,7 @@ describe('BotsSection', () => {
       await screen.findByText('Work 1');
       await userEvent.click(fold());
       first.unmount();
-      expect(JSON.parse(localStorage.getItem('nav.foldedBots') ?? '[]')).toEqual(['b1']);
+      expect(savedFolds()).toEqual({ b1: true });
 
       vi.clearAllMocks();
       renderSection(botsClient({ bots: [makeBot()] }));
@@ -531,7 +539,7 @@ describe('BotsSection', () => {
       expect(screen.queryByTestId('bot-threads')).toBeNull();
       // Folded, only its first three are read, ready for it to open.
       await waitFor(() => expect(mockListBotThreads).toHaveBeenCalledTimes(1));
-      expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3);
+      expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3, 'updated_at');
       // Opening it keeps the chevron, and the focus on it.
       const chevron = fold();
       chevron.focus();
@@ -539,6 +547,83 @@ describe('BotsSection', () => {
       expect(await screen.findByText('Work 1')).toBeInTheDocument();
       expect(fold()).toBe(chevron);
       expect(chevron).toHaveFocus();
+    });
+
+    it.each([true, false])('keeps a bot folded or opened by hand when how bots start changes (open first: %s)', async (startOpen) => {
+      setNavPrefs({ botThreadsOpen: startOpen });
+      renderSection(botsClient({ bots: [makeBot()] }));
+      await waitFor(() => expect(fold()).toHaveAttribute('aria-expanded', String(startOpen)));
+      await userEvent.click(fold());
+      act(() => setNavPrefs({ botThreadsOpen: !startOpen }));
+      expect(fold()).toHaveAttribute('aria-expanded', String(!startOpen));
+      await userEvent.click(fold());
+      act(() => setNavPrefs({ botThreadsOpen: startOpen }));
+      expect(fold()).toHaveAttribute('aria-expanded', String(startOpen));
+      act(() => setNavPrefs({ botThreadsOpen: !startOpen }));
+      expect(fold()).toHaveAttribute('aria-expanded', String(startOpen));
+    });
+
+    it('stays folded when the thread it mounted on is read only on a second try', async () => {
+      setBotFolded('b1', true);
+      const client = botsClient({ bots: [makeBot()] });
+      const view = render(section(client, 'w-2'));
+      await waitFor(() => expect(client.getQueryState(queryKeys.threads.detail('w-2'))?.status).toBe('error'));
+      act(() => { client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]); });
+      await waitFor(() => expect(mockListBotThreads).toHaveBeenCalled());
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      view.rerender(section(client));
+      view.rerender(section(client, 'w-2'));
+      await waitFor(() => expect(fold()).toHaveAttribute('aria-expanded', 'true'));
+    });
+
+    it("shows them when another of the bot's threads opens after the one it mounted on", async () => {
+      setBotFolded('b1', true);
+      const client = botsClient({ bots: [makeBot()] });
+      client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
+      const view = render(section(client, 'w-2'));
+      await waitFor(() => expect(mockListBotThreads).toHaveBeenCalled());
+      // One still being read may be anyone's, so it shows nothing yet.
+      let read = (_thread: unknown) => {};
+      vi.mocked(getThread).mockReturnValueOnce(new Promise((done) => { read = done; }) as never);
+      view.rerender(section(client, 'w-3'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      await act(async () => read(work(3)[2]));
+      await waitFor(() => expect(fold()).toHaveAttribute('aria-expanded', 'true'));
+    });
+
+    it('stays folded through its other threads once folded by hand on the one it mounted on', async () => {
+      const client = botsClient({ bots: [makeBot()] });
+      client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
+      client.setQueryData(queryKeys.threads.detail('w-3'), work(3)[2]);
+      const view = render(section(client, 'w-2'));
+      await screen.findByText('Work 2');
+      await userEvent.click(fold());
+      view.rerender(section(client, 'w-3'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it.each([
+      ['a blank chat', '__default__'],
+      ['a thread that cannot be read', 'w-gone'],
+    ])('puts the fold back on %s', async (_name, elsewhere) => {
+      setBotFolded('b1', true);
+      const client = botsClient({ bots: [makeBot()] });
+      client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
+      const view = render(section(client));
+      view.rerender(section(client, 'w-2'));
+      await screen.findByText('Work 2');
+      expect(fold()).toHaveAttribute('aria-expanded', 'true');
+      view.rerender(section(client, elsewhere));
+      await waitFor(() => expect(fold()).toHaveAttribute('aria-expanded', 'false'));
+      view.rerender(section(client, 'w-2'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'true');
+    });
+
+    it('orders the threads as the display options say', async () => {
+      renderSection(botsClient({ bots: [makeBot()] }));
+      await waitFor(() => expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3, 'updated_at'));
+      act(() => setNavPrefs({ botThreadsOrder: 'created' }));
+      await waitFor(() => expect(mockListBotThreads).toHaveBeenCalledWith('b1', 3, 'created_at'));
     });
 
     it('offers no chevron to a bot with nothing to fold', async () => {
@@ -560,7 +645,7 @@ describe('BotsSection', () => {
     });
 
     it("unfolds when one of its threads opens, and stays folded when folded while it is open", async () => {
-      toggleBotFold('b1');
+      setBotFolded('b1', true);
       const client = botsClient({ bots: [makeBot()] });
       client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
       client.setQueryData(queryKeys.threads.detail('w-3'), work(3)[2]);
@@ -576,10 +661,51 @@ describe('BotsSection', () => {
       expect(fold()).toHaveAttribute('aria-expanded', 'false');
     });
 
+    it('stays folded when the section mounts on one of its threads, as after a reload', async () => {
+      setBotFolded('b1', true);
+      const client = botsClient({ bots: [makeBot()] });
+      client.setQueryData(queryKeys.threads.detail('t-bot'), { ...work(1)[0], thread_id: 't-bot', bot_role: 'chat' });
+      client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
+      const view = render(section(client, 'w-2'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+
+      // Leaving it for the bot's chat and opening it again is an opening, and
+      // leaving that puts the bot back as the person had it.
+      view.rerender(section(client, 't-bot'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      view.rerender(section(client, 'w-2'));
+      expect(await screen.findByText('Work 2')).toBeInTheDocument();
+      expect(savedFolds()).toEqual({ b1: true });
+      view.rerender(section(client, 't-bot'));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    it('starts folded where the display options say so, and remembers one opened by hand', async () => {
+      setNavPrefs({ botThreadsOpen: false });
+      const client = botsClient({ bots: [makeBot()] });
+      client.setQueryData(queryKeys.threads.detail('w-2'), work(2)[1]);
+      const view = render(section(client));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+
+      // A thread opened shows its bot's while it is open, and is no choice.
+      view.rerender(section(client, 'w-2'));
+      expect(await screen.findByText('Work 2')).toBeInTheDocument();
+      view.rerender(section(client));
+      expect(fold()).toHaveAttribute('aria-expanded', 'false');
+      expect(savedFolds()).toBeNull();
+
+      await userEvent.click(fold());
+      expect(await screen.findByText('Work 1')).toBeInTheDocument();
+      expect(savedFolds()).toEqual({ b1: false });
+      await userEvent.click(fold());
+      await gone('Work 1');
+      expect(savedFolds()).toEqual({ b1: true });
+    });
+
     it("forgets a bot that is gone", async () => {
-      toggleBotFold('gone');
+      setBotFolded('gone', true);
       renderSection(botsClient({ bots: [makeBot()] }));
-      await waitFor(() => expect(localStorage.getItem('nav.foldedBots')).toBeNull());
+      await waitFor(() => expect(savedFolds()).toBeNull());
     });
   });
 });

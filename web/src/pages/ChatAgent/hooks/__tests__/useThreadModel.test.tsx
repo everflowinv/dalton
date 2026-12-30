@@ -13,7 +13,7 @@ import { act, waitFor } from '@testing-library/react';
 import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import { userSessionStorage } from '@/lib/userStorage';
-import type { Thread } from '@/types/api';
+import type { Speed, Thread } from '@/types/api';
 import { useThreadFieldSave } from '../useThreadFieldSave';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
 // DALTON-HOOK(antigravity-series): buildSeriesCatalog & catalog types for Antigravity series tests
@@ -2384,7 +2384,7 @@ describe('useThreadModel', () => {
       expect(result.current.tuning.tuning.reasoningEffort).toBeNull();
 
       // 4) Thread id arrives mid-turn (null -> THREAD); server created the row with model-a & reasoning_effort: 'high'.
-      const createdRow = { ...row('model-a'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const createdRow = { ...row('model-a'), reasoning_effort: 'high', speed: null } as Thread;
       mocks.getThread.mockResolvedValue(createdRow);
       rerender({
         threadId: THREAD,
@@ -2467,7 +2467,7 @@ describe('useThreadModel', () => {
       expect(result.current.tuning.tuning.reasoningEffort).toBeNull();
 
       // Thread id arrives; initial detail fetch succeeds with reasoning_effort='high' (or stays pending for reloading test).
-      const initialRow = { ...row('model-a'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const initialRow = { ...row('model-a'), reasoning_effort: 'high', speed: null } as Thread;
       mocks.getThread.mockResolvedValueOnce(initialRow);
       rerender({ threadId: THREAD, isLoading: true, activeTurnModel: { model: 'model-a', admitted: true } });
       await waitFor(() => expect(queryClient.getQueryData<Thread>(queryKeys.threads.detail(THREAD))).toEqual(initialRow));
@@ -2627,7 +2627,7 @@ describe('useThreadModel', () => {
       mocks.sharedEntry = null;
 
       const OTHER_THREAD = 'thread-other-99';
-      const otherRow = { ...row('model-a'), thread_id: OTHER_THREAD, reasoning_effort: 'low', fast_mode: null } as Thread;
+      const otherRow = { ...row('model-a'), thread_id: OTHER_THREAD, reasoning_effort: 'low', speed: null } as Thread;
 
       // Subcase A: null -> unrelated existing OTHER_THREAD (createdThreadId: null) must invalidate handle and never PATCH OTHER_THREAD.
       const qcA = createTestQueryClient();
@@ -2680,7 +2680,7 @@ describe('useThreadModel', () => {
       // Subcase B: null -> THREAD (createdThreadId: THREAD) binds handle to THREAD, then switching THREAD -> OTHER_THREAD invalidates it.
       const qcB = createTestQueryClient();
       qcB.setQueryData(queryKeys.threads.detail(OTHER_THREAD), otherRow);
-      const createdRow = { ...row('model-a'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const createdRow = { ...row('model-a'), reasoning_effort: 'high', speed: null } as Thread;
       const viewB = renderHookWithProviders(
         (p: P = initA) => ({
           model: useThreadModel({
@@ -2734,7 +2734,7 @@ describe('useThreadModel', () => {
       mocks.sharedEntry = undefined;
 
       const queryClient = createTestQueryClient();
-      const existingRow = { ...row('model-a'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const existingRow = { ...row('model-a'), reasoning_effort: 'high', speed: null } as Thread;
       queryClient.setQueryData(queryKeys.threads.detail(THREAD), existingRow);
       mocks.getThread.mockResolvedValue(existingRow);
 
@@ -3000,7 +3000,7 @@ describe('useThreadModel', () => {
 
       // Case 1: 503 on first-turn repatch -> carries expected_llm_model & expected_reasoning_effort, preserves unsent Neon Low & sendModel.
       const qc503 = createTestQueryClient();
-      const firstRow = { ...row('model-a'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const firstRow = { ...row('model-a'), reasoning_effort: 'high', speed: null } as Thread;
       const view503 = setup(
         { threadId: '__default__', isLoading: false, initialModel: 'model-a', workspaceId: 'ws-personal' },
         null,
@@ -3032,7 +3032,7 @@ describe('useThreadModel', () => {
       mocks.updateThread.mockClear();
       mocks.toast.mockClear();
       const qcMoved = createTestQueryClient();
-      const tabBRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const tabBRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', speed: null } as Thread;
       const viewMoved = setup(
         { threadId: '__default__', isLoading: false, initialModel: 'model-a', workspaceId: 'ws-personal' },
         null,
@@ -3142,7 +3142,7 @@ describe('useThreadModel', () => {
 
       // 1) First-turn pre-id repatch to Antigravity when fresh.reasoning_effort is null.
       const qcFirst = createTestQueryClient();
-      const firstRowNullEffort = { ...row('gpt-6.2-sol'), reasoning_effort: null, fast_mode: null } as Thread;
+      const firstRowNullEffort = { ...row('gpt-6.2-sol'), reasoning_effort: null, speed: null } as Thread;
       const viewFirst = setup(
         { threadId: '__default__', isLoading: false, initialModel: 'gpt-6.2-sol', workspaceId: 'ws-personal' },
         null,
@@ -3391,7 +3391,7 @@ describe('useThreadModel', () => {
       mocks.sharedEntry = undefined;
 
       const queryClient = createTestQueryClient();
-      const existingRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const existingRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', speed: null } as Thread;
       queryClient.setQueryData(queryKeys.threads.detail(THREAD), existingRow);
       mocks.getThread.mockResolvedValue(existingRow);
 
@@ -3570,13 +3570,13 @@ describe('useThreadModel', () => {
       // Case 1 (First-turn pre-id): Tab A created thread with reasoning_effort: null, picks Neon Low before ID arrives.
       // Tab B sets reasoning_effort='high' before Tab A's reread. Tab A MUST NOT echo 'high' as expected_reasoning_effort; it abandons repatch and follows server (gpt-6.2-sol + high).
       const qcFirstDrift = createTestQueryClient();
-      const tabBHighRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', fast_mode: null } as Thread;
+      const tabBHighRow = { ...row('gpt-6.2-sol'), reasoning_effort: 'high', speed: null } as Thread;
       type FirstProps = {
         threadId: string;
         isLoading: boolean;
         initialModel: string | null;
         activeTurnModel?: { model: string | null; admitted?: boolean } | null;
-        createdTuning?: { threadId: string; reasoningEffort: string | null; fastMode: boolean | null } | null;
+        createdTuning?: { threadId: string; reasoningEffort: string | null; speed: Speed | null } | null;
       };
       const initFirst: FirstProps = {
         threadId: '__default__',
@@ -3620,7 +3620,7 @@ describe('useThreadModel', () => {
 
       // Thread ID arrives with creation baseline reasoningEffort: null, but Tab B already saved 'high' before Tab A reads detail.
       mocks.getThread.mockResolvedValue(tabBHighRow);
-      const createdNull = { threadId: THREAD, reasoningEffort: null, fastMode: null };
+      const createdNull = { threadId: THREAD, reasoningEffort: null, speed: null };
       viewFirstDrift.rerender({
         threadId: THREAD,
         isLoading: true,
@@ -3647,7 +3647,7 @@ describe('useThreadModel', () => {
       // an earlier queued turn ran gpt-6.2-sol, and Tab B changed reasoning_effort to 'high' before Tab A's turn-end reread -> abandons repatch & follows Tab B.
       mocks.updateThread.mockClear();
       const qcExistingDrift = createTestQueryClient();
-      const initialNullRow = { ...row('gpt-6.2-sol'), reasoning_effort: null, fast_mode: null } as Thread;
+      const initialNullRow = { ...row('gpt-6.2-sol'), reasoning_effort: null, speed: null } as Thread;
       qcExistingDrift.setQueryData(queryKeys.threads.detail(THREAD), initialNullRow);
       mocks.getThread.mockResolvedValue(initialNullRow);
 
@@ -3663,7 +3663,7 @@ describe('useThreadModel', () => {
       );
 
       // User A picks Neon Low (saved on server when row had reasoning_effort: null), then an earlier queued turn on gpt-6.2-sol runs.
-      const savedNeonLow = { ...row('gemini-4-neon-low-oauth'), reasoning_effort: null, fast_mode: null } as Thread;
+      const savedNeonLow = { ...row('gemini-4-neon-low-oauth'), reasoning_effort: null, speed: null } as Thread;
       mocks.updateThread.mockResolvedValueOnce(savedNeonLow);
       mocks.getThread.mockResolvedValue(savedNeonLow);
       await act(async () => {

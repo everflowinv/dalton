@@ -135,6 +135,7 @@ class RunScope:
         *,
         status: str = "cancelled",
         metadata: Optional[Dict[str, Any]] = None,
+        sent_beside: Optional[Dict[str, Any]] = None,
     ) -> Optional["FinalizeResult"]:
         """Death-path teardown: release the lease and settle the open run.
 
@@ -154,7 +155,12 @@ class RunScope:
 
         # DALTON-HOOK(budget): RunScope only owns runs between START and executor handoff; no LLM call ran.
         return await RunCoordinator.get_instance().fail_open_run(
-            run_handle, reason, status=status, metadata=metadata, no_model_calls=True
+            run_handle,
+            reason,
+            status=status,
+            metadata=metadata,
+            sent_beside=sent_beside,
+            no_model_calls=True,
         )
 
 
@@ -294,6 +300,19 @@ async def send_steer_now(thread_id: str, request_key: str, user_id: str) -> bool
 
     return await steers_db.send_steer_now(
         ordering_key=steers_db.steer_ordering_key(thread_id),
+        idempotency_key=steer_idempotency_key(request_key),
+        user_id=user_id,
+    )
+
+
+async def take_back_steer(
+    thread_id: str, request_key: str, user_id: str
+) -> Optional[Dict[str, Any]]:
+    """Give the user back their own message while no turn has read it."""
+    from src.server.database.runs import steers as steers_db
+
+    return await steers_db.take_back_steer(
+        thread_id,
         idempotency_key=steer_idempotency_key(request_key),
         user_id=user_id,
     )

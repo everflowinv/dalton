@@ -613,4 +613,66 @@ describe('MessageList long-history streaming cache', () => {
     expect(settledWith({ isInProgress: true, isComplete: false })).toBe(false);
     expect(settledWith({ isInProgress: false, isComplete: true, toolCallResult: { content: 'ok' } })).toBe(true);
   });
+
+  it('applies holding and awaitsComputer only to the last chunk so settled history messages never dim', () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const history = makeHistory(6);
+    const waitingUser: MessageRecord = {
+      id: 'u-6',
+      role: 'user',
+      content: 'Waiting on computer',
+      turnIndex: 6,
+      timestamp: T0 + 6 * 60_000,
+    };
+    const waitingReply: MessageRecord = {
+      id: 'a-6',
+      role: 'assistant',
+      content: '',
+      turnIndex: 6,
+      timestamp: T0 + 6 * 60_000 + 1_000,
+      isStreaming: false,
+      stopped: 'computer_lost',
+    };
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <MessageList messages={[...history, waitingUser, waitingReply]} isLoading={false} holding awaitsComputer />
+      </QueryClientProvider>,
+    );
+
+    // Every earlier turn stays crisp (no resting opacity-60 class from awaitsComputer + holding).
+    for (let t = 0; t < 6; t++) {
+      const el = view.container.querySelector(`[data-message-id="u-${t}"]`);
+      expect(el).not.toBeNull();
+      expect(el?.querySelector('.opacity-60')).toBeNull();
+    }
+    // The final chunk still receives holding + awaitsComputer, so its waiting user message rests faint.
+    const lastUser = view.container.querySelector('[data-message-id="u-6"]');
+    expect(lastUser?.querySelector('.opacity-60')).not.toBeNull();
+    view.unmount();
+  });
+
+  it('treats stopped: not_sent at the end of a settled chunk as having a later reply so its resend state clears', () => {
+    const base: MessageRecord[] = [
+      ...makeHistory(2),
+      { id: 'u-2', role: 'user', content: 'Never sent', turnIndex: 2, timestamp: T0 + 2 * 60_000 },
+      { id: 'a-2', role: 'assistant', content: '', turnIndex: 2, timestamp: T0 + 2 * 60_000 + 1_000, isStreaming: false, stopped: 'not_sent', postedNothing: false },
+    ];
+    const later: MessageRecord[] = [
+      ...base,
+      { id: 'u-3', role: 'user', content: 'Later turn', turnIndex: 3, timestamp: T0 + 3 * 60_000 },
+      { id: 'a-3', role: 'assistant', content: 'Later answer', contentSegments: [{ type: 'text', content: 'Later answer', order: 0 }], turnIndex: 3, timestamp: T0 + 3 * 60_000 + 1_000, completedAt: T0 + 3 * 60_000 + 5_000, isStreaming: false },
+    ];
+    const typing = new ProseTyping();
+    const { result, rerender } = renderHook(
+      ({ messages }) => useMessageListChunks({
+        messages, enabled: true, isLoading: false, forkDivider: null, sharedView: null, typing,
+      }),
+      { initialProps: { messages: base } },
+    );
+    expect(result.current.chunks.at(-1)?.slice.hasTailNonNotification).toBe(false);
+    rerender({ messages: later });
+    const chunkEndingNotSent = result.current.chunks.find((c) => c.messages.some((m) => m.id === 'a-2'));
+    expect(result.current.chunks.length).toBeGreaterThan(1);
+    expect(chunkEndingNotSent?.slice.hasTailNonNotification).toBe(true);
+  });
 });

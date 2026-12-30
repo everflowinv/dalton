@@ -3216,6 +3216,7 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         cfg.disabled_skills = set()
         cfg.withheld_skills = set()
         cfg.turn_cli_available = False
+        cfg.run_speed = None
         cfg.user_skills = []
         cfg.user_skill_dir = None
         cfg.skill_command_overrides = {}
@@ -3285,6 +3286,21 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
         carry,
         "carried_delivery",
         create_autospec(carry.carried_delivery, return_value=None),
+    )
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        ptc_run,
+        "waited_already",
+        AsyncMock(return_value=timedelta(0)),
+    )
+    from src.server.database.runs import resume_input as _ri_db
+
+    monkeypatch.setattr(
+        _ri_db,
+        "read",
+        AsyncMock(return_value=None),
     )
     monkeypatch.setattr(
         ptc_run,

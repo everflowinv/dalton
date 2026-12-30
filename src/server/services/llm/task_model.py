@@ -30,6 +30,7 @@ from .availability import model_resolves, plan_covers, policy_refuses  # DALTON-
 from .capabilities import PlanTier
 from .claude_code import PLACEMENT_UNREAD, cli_admission
 from .clients import is_own_key_turn, resolve_model_client, subscription_route
+from .speed import helper_speed
 from .subagents import card_model
 from src.server.services.policy import MODELS_ALLOWED, Policy, _by  # DALTON-HOOK(antigravity-series)
 
@@ -345,6 +346,7 @@ class TaskModelGate:
             resolved = await resolve_model_client(
                 user_id, name, is_byok=self._is_byok, cache_key=self._thread_id,
                 allow_platform_fallback=platform_ok,
+                speed=helper_speed(self._config.run_speed),
                 reasoning_effort=effective_effort,
                 _pref_cache=model_pref, _byok_cache=self._byok_cache,
                 **({"policy": self._policy} if self._policy is not None else {}),

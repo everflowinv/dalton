@@ -431,4 +431,27 @@ describe('WorkspaceSharingModal (single switch)', () => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
   });
+
+  it('disables the sharing switch and shows the own-computer reason when disabled_reason is own_computer', async () => {
+    h.fetchWorkspaceSharing.mockResolvedValue({
+      ...STABLE_OWN_SHARING,
+      shared: false,
+      can_edit: false,
+      can_edit_team_memory: false,
+      disabled_reason: 'own_computer',
+    });
+    h.fetchWorkspaceSettings.mockResolvedValue({
+      ...STABLE_OWN_SETTINGS,
+      can_edit: false,
+      can_edit_team_memory: false,
+    });
+    renderWithProviders(<WorkspaceSharingModal workspaceId={WS_OWN} open onOpenChange={vi.fn()} />, {
+      queryClient: createTestQueryClient(),
+    });
+
+    const toggle = await screen.findByTestId('workspace-sharing-switch');
+    expect(toggle).toBeDisabled();
+    expect(screen.getByTestId('sharing-save-btn')).toBeDisabled();
+    expect(screen.getByTestId('workspace-sharing-disabled-reason')).toBeVisible();
+  });
 });

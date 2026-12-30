@@ -63,6 +63,7 @@ from src.server.services.persistence.transfer import (
     DEFERRED_RESTORE_DIRS,
     SYNC_MARKER_NAME,
     transfer_mode,
+    _provider,  # DALTON-HOOK(own-computers)
     INPROCESS_MAX_INFLIGHT_BYTES,
     PACK_MAX_BYTES,
     ByteBudget,
@@ -373,7 +374,11 @@ async def _transfer_rows(
 
     if direct:
         items, unsigned = await _signed_pull_items(
-            user_id, direct, packs, transfer_timeout_s(total_bytes) + 60
+            user_id,
+            direct,
+            packs,
+            transfer_timeout_s(total_bytes) + 60,
+            sandbox_provider=_provider(sandbox),  # DALTON-HOOK(own-computers)
         )
         relay += unsigned
         direct_paths: set[str] = set()
@@ -563,6 +568,8 @@ async def _signed_pull_items(
     direct: list[dict[str, Any]],
     packs: dict[str, list[dict[str, Any]]],
     expires: int,
+    *,
+    sandbox_provider: str | None = None,  # DALTON-HOOK(own-computers)
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Presign one URL per object and per chunk, largest item first.
 
@@ -570,6 +577,8 @@ async def _signed_pull_items(
     sign, which the caller relays alongside anything the sandbox then fails
     to reach.
     """
+    from src.dalton.own_computers import must_relay_for_own_computer  # DALTON-HOOK(own-computers)
+
     items: list[dict[str, Any]] = []
     unsigned: list[dict[str, Any]] = []
     for row in direct:
@@ -578,7 +587,7 @@ async def _signed_pull_items(
         url = await asyncio.to_thread(
             get_signed_url, blob_key(user_id, row["blob_sha256"]), expires
         )
-        if url is None:
+        if url is None or must_relay_for_own_computer(sandbox_provider, url):
             unsigned.append(row)
             continue
         items.append(_pull_item(row, url=url))
@@ -587,7 +596,7 @@ async def _signed_pull_items(
         url = await asyncio.to_thread(
             get_signed_url, blob_key(user_id, pack_sha256), expires
         )
-        if url is None:
+        if url is None or must_relay_for_own_computer(sandbox_provider, url):
             unsigned.extend(members)
             continue
         items.append(

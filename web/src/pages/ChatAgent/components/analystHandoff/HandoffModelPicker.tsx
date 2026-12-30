@@ -56,7 +56,7 @@ export function HandoffModelPicker({
     : t(continuing ? 'chatView:chat.analystCard.threadEffort' : 'chatView:chat.analystCard.defaultEffort');
   const inheritLabel = t(continuing ? 'chatView:chat.analystCard.threadModel' : 'chatView:chat.analystCard.defaultModel');
   const standardTuning = {
-    fastMode: null,
+    speed: null,
     reasoningEffort: level ?? (effort || null),
     defaultEffort: inheritedEffort,
     inheritLabel: t(continuing ? 'chatView:chat.analystCard.threadEffort' : 'chatView:chat.modelSelector.defaultBadge'),

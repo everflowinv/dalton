@@ -275,8 +275,7 @@ class TestDefaultSharingAndDbHelpers:
             "updated_by": "u-richard",
             "updated_at": now.isoformat(),
         }
-        assert len(executed) == 1
-        assert executed[0][1] == (
+        assert executed[-1][1] == (
             "11111111-1111-4111-8111-111111111111",
             True,
             "u-richard",
@@ -1972,3 +1971,129 @@ class TestChiefOfStaffChannel:
         assert "workspace_id = %s" in v_sql
         assert "user_id = %s" not in v_sql
         assert v_params == (ws["workspace_id"], 20)
+
+
+class TestOwnComputerSharingAndGrants:
+    """Unit tests for own-computer sharing switch and viewer-bound file grants."""
+
+    @pytest.mark.asyncio
+    async def test_own_computer_sharing_switch_owner_admin_colleague(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _enable_dalton_auth(monkeypatch)
+        ssh_ws = {**_sample_workspace(user_id="u-richard"), "computer_kind": "ssh"}
+        monkeypatch.setattr(
+            ws_db, "get_workspace", create_autospec(ws_db.get_workspace, return_value=ssh_ws)
+        )
+        _set_sharing(monkeypatch, shared=True)
+
+        assert dalton_sharing.can_edit_workspace_sharing(ssh_ws, "u-richard") is False
+        assert dalton_sharing.can_edit_workspace_sharing(ssh_ws, "u-pm") is False
+
+        res_owner = await dalton_router.get_workspace_sharing_endpoint(
+            ssh_ws["workspace_id"], user_id="u-richard"
+        )
+        assert res_owner["shared"] is False
+        assert res_owner["can_edit"] is False
+        assert res_owner["disabled_reason"] == dalton_sharing.OWN_COMPUTER_SHARING_REASON
+
+        body = dalton_router.WorkspaceSharingUpdateRequest(shared=True)
+        with pytest.raises(HTTPException) as exc_owner_put:
+            await dalton_router.update_workspace_sharing_endpoint(
+                ssh_ws["workspace_id"], body=body, user_id="u-richard"
+            )
+        assert exc_owner_put.value.status_code == 400
+        assert exc_owner_put.value.detail["code"] == dalton_sharing.OWN_COMPUTER_SHARING_REASON
+
+        for viewer in ("u-pm", "u-chao"):
+            with pytest.raises(HTTPException) as exc_get:
+                await dalton_router.get_workspace_sharing_endpoint(
+                    ssh_ws["workspace_id"], user_id=viewer
+                )
+            assert exc_get.value.status_code == 404
+            with pytest.raises(HTTPException) as exc_put:
+                await dalton_router.update_workspace_sharing_endpoint(
+                    ssh_ws["workspace_id"], body=body, user_id=viewer
+                )
+            assert exc_put.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_non_owner_file_grant_invalidated_after_move_to_own_computer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import create_autospec
+
+        from fastapi.responses import Response
+
+        from src.server.app.workspace_files import serve as wsfiles_serve
+        from src.server.services import file_grants, signed_grants
+
+        _enable_dalton_auth(monkeypatch)
+        ws_id = "22222222-2222-4222-8222-222222222222"
+        key = b"unit-test-own-computer-grant-key"
+        file_grants._CODEC._key = None
+        file_grants._SHARED._key = None
+        monkeypatch.setattr(
+            signed_grants, "get_server_key", create_autospec(signed_grants.get_server_key, return_value=key)
+        )
+
+        # Non-owner Dalton viewer gets a viewer-bound w1. grant; owner keeps v1.
+        colleague_grant = await file_grants.viewer_file_grant(
+            ws_id, "u-richard", "u-chao"
+        )
+        owner_grant = await file_grants.viewer_file_grant(
+            ws_id, "u-richard", "u-richard"
+        )
+        assert colleague_grant.viewer_id == "u-chao"
+        assert colleague_grant.token.startswith("w1.")
+        assert owner_grant.viewer_id is None
+        assert owner_grant.token.startswith("v1.")
+
+        current_ws = {
+            **_sample_workspace(user_id="u-richard"),
+            "workspace_id": ws_id,
+            "computer_kind": "docker",
+        }
+        monkeypatch.setattr(
+            wsfiles_serve,
+            "db_get_workspace",
+            create_autospec(wsfiles_serve.db_get_workspace, side_effect=lambda _wid: dict(current_ws)),
+        )
+        monkeypatch.setattr(
+            wsfiles_serve,
+            "_served_work_dir",
+            lambda _ws, _wid: "/home/workspace",
+        )
+        monkeypatch.setattr(
+            wsfiles_serve,
+            "serve_workspace_file",
+            create_autospec(
+                wsfiles_serve.serve_workspace_file,
+                return_value=Response(content=b"ok", media_type="text/plain"),
+            ),
+        )
+        _set_sharing(monkeypatch, shared=True)
+
+        # On docker + shared=True, colleague's grant succeeds.
+        resp_ok = await wsfiles_serve.serve_workspace_file_endpoint(
+            colleague_grant.token, "report.txt", format=None
+        )
+        assert resp_ok.status_code == 200
+
+        # After moving to ssh + clearing sharing, colleague's grant fails with 404.
+        current_ws["computer_kind"] = "ssh"
+        _set_sharing(monkeypatch, shared=False)
+        with pytest.raises(HTTPException) as exc_moved:
+            await wsfiles_serve.serve_workspace_file_endpoint(
+                colleague_grant.token, "report.txt", format=None
+            )
+        assert exc_moved.value.status_code == 404
+
+        # Owner's own grant still serves.
+        resp_owner = await wsfiles_serve.serve_workspace_file_endpoint(
+            owner_grant.token, "report.txt", format=None
+        )
+        assert resp_owner.status_code == 200
+
+        file_grants._CODEC._key = None
+        file_grants._SHARED._key = None

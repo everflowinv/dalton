@@ -1511,6 +1511,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
     "output_config": {
      "effort": "high"
@@ -1682,6 +1685,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/deepseek-v4p1-flash-1214",
     "output_config": {
      "effort": "high"
@@ -3277,6 +3283,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/glm-5p4",
     "output_config": {
      "effort": "high"
@@ -3448,6 +3457,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/glm-5p4",
     "output_config": {
      "effort": "high"
@@ -6102,6 +6114,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/kimi-k3p1-pro",
     "output_config": {
      "effort": "high"
@@ -6614,6 +6629,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/kimi-k3p1-pro",
     "output_config": {
      "effort": "high"
@@ -7121,6 +7139,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/minimax-m4",
     "output_config": {
      "effort": "high"
@@ -7292,6 +7313,9 @@
       "role": "user"
      }
     ],
+    "metadata": {
+     "user_id": "session"
+    },
     "model": "accounts/fireworks/models/minimax-m4",
     "output_config": {
      "effort": "high"

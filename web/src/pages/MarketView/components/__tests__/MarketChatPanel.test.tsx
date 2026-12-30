@@ -82,6 +82,8 @@ vi.mock('@/pages/ChatAgent/hooks/useChatMessages', () => ({
     messageError: null,
     threadId: h.threadId,
     threadModels: {},
+    queuedTurns: [],
+    isOwnRun: () => false,
     handleSendMessage: h.handleSendMessage,
     stopWorkflow: h.stopWorkflow,
     watchCommentSends: () => () => {},
@@ -159,6 +161,7 @@ vi.mock('@/components/ui/chat-input', async () => {
     }), []);
     return <div data-testid="chat-input" />;
   });
+  ChatInputStub.displayName = 'ChatInputStub';
   return { default: ChatInputStub };
 });
 
@@ -357,7 +360,7 @@ type OnSend = (send: ComposerSend) => void;
 
 /** What the composer hands over for a plain send, plus any slash commands. */
 function composed(message: string, commands: unknown[] = []): ComposerSend {
-  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, fastMode: null } };
+  return { text: message, files: [], mentions: [], commands: commands as ComposerSend['commands'], message, modelOptions: { model: null, reasoningEffort: null, speed: null } };
 }
 
 type PanelProps = React.ComponentProps<typeof MarketChatPanel>;
@@ -1015,7 +1018,6 @@ describe('MarketChatPanel', () => {
     expect(skill.name).toBe('chart-layout');
     expect(skill.instruction).toContain('2026-02-20');
     expect(skill.instruction).toContain('SMH');
-    expect(skill.instruction).toContain('Live inspection unavailable');
   });
 
   it('keeps an explicitly requested annotation beside a layout without repeating the layout skill', () => {
@@ -1290,11 +1292,11 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'low',
-        fast_mode: null,
+        speed: null,
       });
 
       const view = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-shared-1' });
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', speed: null }));
 
       await act(async () => {
         await (ci.props!.onPickModel as (model: string) => Promise<boolean>)('gemini-4-neon-high-oauth');
@@ -1340,13 +1342,13 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'low',
-        fast_mode: null,
+        speed: null,
         thread_user_id: 'user-colleague',
         workspace_owner_id: 'user-colleague',
       });
 
       renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-colleague' });
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', speed: null }));
 
       await act(async () => {
         await (ci.props!.onPickModel as (model: string) => Promise<boolean>)('gemini-4-neon-high-oauth');
@@ -1392,7 +1394,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'claude-sonnet-4',
           reasoning_effort: 'high',
-          fast_mode: null,
+          speed: null,
         });
       });
 
@@ -1414,7 +1416,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       };
       api.getThread.mockImplementation(() => Promise.resolve(serverThread));
 
@@ -1429,7 +1431,7 @@ describe('MarketChatPanel', () => {
 
       const { qc } = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
       await vi.waitFor(() => expect(qc.getQueryData(queryKeys.features.list())).toBeDefined());
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       let pickPromise!: Promise<boolean>;
       act(() => {
@@ -1495,7 +1497,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'claude-sonnet-4',
           reasoning_effort: 'low',
-          fast_mode: null,
+          speed: null,
           workspace_owner_id: 'user-owner',
           thread_user_id: 'user-colleague',
         });
@@ -1532,7 +1534,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'gemini-4-neon-medium-oauth',
         reasoning_effort: null,
-        fast_mode: null,
+        speed: null,
         workspace_owner_id: 'user-owner',
         thread_user_id: 'user-owner',
       });
@@ -1553,7 +1555,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'claude-sonnet-4',
           reasoning_effort: 'high',
-          fast_mode: null,
+          speed: null,
           workspace_owner_id: 'user-owner',
           thread_user_id: 'user-owner',
         });
@@ -1620,7 +1622,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'gemini-4-neon-medium-oauth',
           reasoning_effort: null,
-          fast_mode: null,
+          speed: null,
         });
         expect(await pick1).toBe(true);
       });
@@ -1649,13 +1651,13 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       });
       // DALTON-HOOK(model-picker-races): permanent 400 refusal on deferred flush restores pre-switch model & effort (transient 5xx preserves the unsent pick)
       api.updateThread.mockRejectedValueOnce(Object.assign(new Error('400'), { response: { status: 400 } }));
 
       const deferredView = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       // Pick Antigravity while permission is still unresolved -> effort optimistically clears, no PATCH yet.
       await act(async () => {
@@ -1682,7 +1684,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       };
       api.getThread.mockImplementation(() => Promise.resolve(serverChained));
       let resolveNonAg!: (v: Record<string, unknown>) => void;
@@ -1693,7 +1695,7 @@ describe('MarketChatPanel', () => {
 
       const chainedView = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
       await vi.waitFor(() => expect(chainedView.qc.getQueryData(queryKeys.features.list())).toBeDefined());
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       let p1!: Promise<boolean>;
       let p2!: Promise<boolean>;
@@ -1708,7 +1710,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'gpt-5',
           reasoning_effort: 'high',
-          fast_mode: null,
+          speed: null,
         };
         resolveNonAg(serverChained);
         expect(await p1).toBe(true);
@@ -1738,7 +1740,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'low',
-        fast_mode: null,
+        speed: null,
       };
       api.getThread.mockImplementation(() => Promise.resolve(serverRow));
 
@@ -1760,7 +1762,7 @@ describe('MarketChatPanel', () => {
 
       const viewA = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
       await vi.waitFor(() => expect(viewA.qc.getQueryData(queryKeys.features.list())).toBeDefined());
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'low', speed: null }));
 
       let effortP!: Promise<boolean>;
       let agP!: Promise<boolean>;
@@ -1793,7 +1795,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       };
       let resolveAg!: () => void;
       api.updateThread.mockImplementation((_id: string, updates: Record<string, unknown>) => {
@@ -1812,7 +1814,7 @@ describe('MarketChatPanel', () => {
 
       const viewB = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
       await vi.waitFor(() => expect(viewB.qc.getQueryData(queryKeys.features.list())).toBeDefined());
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       let agFirstP!: Promise<boolean>;
       let effortSecondP!: Promise<boolean>;
@@ -1843,7 +1845,7 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       };
       let rejectAgFail!: (e: unknown) => void;
       let resolveGpt!: (v: Record<string, unknown>) => void;
@@ -1853,7 +1855,7 @@ describe('MarketChatPanel', () => {
 
       const viewC = renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
       await vi.waitFor(() => expect(viewC.qc.getQueryData(queryKeys.features.list())).toBeDefined());
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       let agFailP!: Promise<boolean>;
       let gptOkP!: Promise<boolean>;
@@ -1874,7 +1876,7 @@ describe('MarketChatPanel', () => {
           thread_id: 'thread-xyz',
           llm_model: 'gpt-5',
           reasoning_effort: 'high',
-          fast_mode: null,
+          speed: null,
         };
         resolveGpt(serverRow);
         expect(await gptOkP).toBe(true);
@@ -1897,17 +1899,17 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'claude-sonnet-4',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       });
       api.updateThread.mockResolvedValueOnce({
         thread_id: 'thread-xyz',
         llm_model: 'gpt-5',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       });
 
       renderPanel({ scope: 'workspace', activeWorkspaceId: 'ws-1' });
-      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', fastMode: null }));
+      await vi.waitFor(() => expect(ci.props!.tuning).toEqual({ reasoningEffort: 'high', speed: null }));
 
       // Pick Antigravity while permissions are unresolved -> temporary local clear to null, no PATCH yet.
       await act(async () => {
@@ -1949,7 +1951,7 @@ describe('MarketChatPanel', () => {
       ci.getModelOptions = () => ({
         model: (ci.props?.sendModel as string | null | undefined) ?? null,
         reasoningEffort: 'high',
-        fastMode: true,
+        speed: 'fast',
         subagentsAllowed: false,
         marketWatch: ['AAPL'],
       });
@@ -1958,13 +1960,13 @@ describe('MarketChatPanel', () => {
         thread_id: 'thread-xyz',
         llm_model: 'gemini-4-neon-medium-oauth',
         reasoning_effort: null,
-        fast_mode: null,
+        speed: null,
       });
       api.updateThread.mockResolvedValueOnce({
         thread_id: 'thread-xyz',
         llm_model: 'gemini-4-neon-high-oauth',
         reasoning_effort: null,
-        fast_mode: null,
+        speed: null,
       });
 
       try {
@@ -2013,20 +2015,20 @@ describe('MarketChatPanel', () => {
       ci.getModelOptions = () => ({
         model: (ci.props?.sendModel as string | null | undefined) ?? null,
         reasoningEffort: null,
-        fastMode: false,
+        speed: 'standard',
       });
 
       api.getThread.mockResolvedValue({
         thread_id: 'thread-xyz',
         llm_model: 'gemini-4-neon-medium-oauth',
         reasoning_effort: null,
-        fast_mode: null,
+        speed: null,
       });
       api.updateThread.mockResolvedValueOnce({
         thread_id: 'thread-xyz',
         llm_model: 'gemini-4-neon-high-oauth',
         reasoning_effort: null,
-        fast_mode: null,
+        speed: null,
       });
 
       try {

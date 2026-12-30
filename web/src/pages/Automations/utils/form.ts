@@ -12,6 +12,7 @@ import type { TriggerBody } from '@/packs/slots/automationForms';
 import type { PackAutomationFormFields } from '@/packs/wire';
 // DALTON-HOOK(report-delivery): extract and compare metadata.report_profile
 import { extractReportProfile, reportProfilesEqual, serializeReportProfileForPayload } from '@/lib/dalton/reportProfileUtils';
+import type { Speed } from '@/types/api';
 import { deviceTimezone } from '@/lib/deviceTimezone';
 import { DEFAULT_CRON } from './cron';
 import { rezone } from './moments';
@@ -44,6 +45,8 @@ interface BaseFormState {
   reasoning_effort: string | null;
   instruction: string;
   thread_strategy: Automation['thread_strategy'];
+  /** Null follows the account's setting for automations. */
+  speed: Speed | null;
   max_failures: number;
   /** Every channel the automation delivers to. The form offers one of Slack
    *  or Discord, but the agent can set others, and an edit keeps them. */
@@ -79,6 +82,7 @@ export const INITIAL_FORM: FormState = {
   reasoning_effort: null,
   instruction: '',
   thread_strategy: 'continue',
+  speed: null,
   max_failures: 3,
   delivery_methods: [],
   ...packDefaults(),
@@ -109,6 +113,7 @@ export function automationToFormState(automation: Automation, timezone = deviceT
     reasoning_effort: automation.reasoning_effort ?? null,
     instruction: automation.instruction,
     thread_strategy: automation.thread_strategy,
+    speed: automation.speed ?? null,
     max_failures: automation.max_failures,
     delivery_methods: automation.delivery_config?.methods ?? [],
     ...Object.assign({}, ...packFields),
@@ -200,7 +205,7 @@ export function validateForm(
 
 type Settings = Pick<
   AutomationPayload,
-  'name' | 'workspace_id' | 'instruction' | 'thread_strategy' | 'max_failures' | 'delivery_config'
+  'name' | 'workspace_id' | 'instruction' | 'thread_strategy' | 'speed' | 'max_failures' | 'delivery_config'
 >;
 
 /** What every save states, whatever starts the automation. `workspaceId` is
@@ -211,6 +216,7 @@ function settingsPayload(form: FormState, workspaceId: string): Settings {
     workspace_id: workspaceId,
     instruction: filledInstruction(form),
     thread_strategy: form.thread_strategy,
+    speed: form.speed,
     max_failures: form.max_failures,
     delivery_config: { methods: form.delivery_methods },
   };

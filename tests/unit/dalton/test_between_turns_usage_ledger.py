@@ -81,7 +81,7 @@ def thread_row():
         "workspace_id": "ws-1",
         "llm_model": None,
         "reasoning_effort": None,
-        "fast_mode": None,
+        "speed": None,
         "msg_type": "ptc",
     }
     workspace = {"workspace_id": "ws-1", "user_id": "user-1", "status": "running"}

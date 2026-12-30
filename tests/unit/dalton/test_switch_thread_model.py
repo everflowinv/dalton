@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
-from unittest.mock import create_autospec, patch
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 from fastapi import HTTPException
@@ -2111,6 +2111,7 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
         patch("src.server.services.thread_agent.AgentInputs.read", side_effect=_fake_inputs_read),
         patch("src.packs.finance.pack.order_ledger_for_turn", return_value=None),
         patch("src.server.services.wakeups.cancel_notice.ThreadCancelNotices"),
+        patch.object(ptc_run, "waited_already", new=AsyncMock(return_value=__import__("datetime").timedelta(0))),
         patch.object(ptc_run, "acquire_session", acq_mock),
     )
 

@@ -346,7 +346,7 @@ describe('ChatInput Antigravity series collapsing & effort pill', () => {
       ref: inputRef,
       model: 'gemini-4-neon-low-oauth',
       sendModel: 'gemini-4-neon-low-oauth',
-      tuning: { reasoningEffort: null, fastMode: null },
+      tuning: { reasoningEffort: null, speed: null },
       onSend,
     });
 
@@ -383,7 +383,7 @@ describe('ChatInput Antigravity series collapsing & effort pill', () => {
       ref: inputRef,
       model: 'gpt-6.2-sol',
       sendModel: null,
-      tuning: { reasoningEffort: 'high', fastMode: false },
+      tuning: { reasoningEffort: 'high', speed: 'standard' },
     });
 
     expect(inputRef.current?.getModelOptions()).toMatchObject({
@@ -391,7 +391,7 @@ describe('ChatInput Antigravity series collapsing & effort pill', () => {
       displayModel: 'gpt-6.2-sol',
       antigravitySeriesId: null,
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
     });
   });
 

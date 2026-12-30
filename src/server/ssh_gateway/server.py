@@ -25,7 +25,7 @@ from src.server.contracts import tunnel_health
 from src.server.ssh_gateway import admission, algorithms, websocket
 from src.server.ssh_gateway.admission import Admission
 from src.server.ssh_gateway.control import Controls, ControlSession
-from src.server.ssh_gateway.endings import Ending, tunnel_event
+from src.server.ssh_gateway.endings import LOST, Ending, tunnel_event
 from src.server.ssh_gateway.login import LOGIN_TIMEOUT_S, Forward, Login
 from src.server.ssh_gateway.relay import AbandonedOpens, open_relay
 from src.server.ssh_gateway.tally import Tally
@@ -85,7 +85,7 @@ class Gateway:
         self._forwards: dict[str, list[Forward]] = {}
         self._logins: dict[str, list[Login]] = {}
         self._connections: set[asyncssh.SSHServerConnection] = set()
-        self._abandoned = AbandonedOpens()
+        self._abandoned = AbandonedOpens(self._answered_late)
         # Connections on the machines' address not logged in yet.
         self._admission = Admission()
         self._refused_logins = Tally(logger, logging.INFO, "Refused %d logins")
@@ -255,12 +255,23 @@ class Gateway:
             return False
         fwd.ready = True
         self._last_dialed.pop(tunnel_id, None)
+        # Only now that dials reach the machine, so a turn it starts finds it.
+        self._spawn(self._release_waiting(tunnel_id))
         # Dials go to this login now, and its row is its own word, none yet.
         self.controls.sync(tunnel_id)
         logger.info(
             "Tunnel %s up (%d connected)", tunnel_id, len(self._forwards[tunnel_id])
         )
         return True
+
+    @staticmethod
+    async def _release_waiting(tunnel_id: str) -> None:
+        """Start the turns that wait for this machine."""
+        try:
+            if released := await tunnels_db.release_waiting_turns(tunnel_id):
+                logger.info("Tunnel %s is back: %d turn(s) due", tunnel_id, released)
+        except Exception as e:  # noqa: BLE001 - the drainer's sweep finds them
+            logger.warning("Could not release the turns of tunnel %s: %s", tunnel_id, e)
 
     def forward_closed(self, fwd: Forward) -> None:
         """Forget a forward; when it was its tunnel's last, mark the tunnel down.
@@ -311,7 +322,7 @@ class Gateway:
                 return  # no forward of it was written connected
             self._marked_up.discard(tunnel_id)
             try:
-                await tunnels_db.mark_disconnected(tunnel_id)
+                await tunnels_db.mark_disconnected(tunnel_id, dropped=cause in LOST)
                 tunnel_event("disconnected", tunnel_id, cause=cause, error=error)
             except Exception as e:
                 # The row stops being refreshed, so it lapses on its own.
@@ -369,6 +380,24 @@ class Gateway:
         if fwd is None:
             return self._unanswered(tunnel_id)
         return open_relay(fwd, dialer_conn, orig_host, orig_port, self._abandoned)
+
+    def _answered_late(self, fwd: Forward) -> None:
+        self._spawn(self._write_slow(fwd))
+
+    async def _write_slow(self, fwd: Forward) -> None:
+        """Mark the tunnel's machine slow, unless dials go to a newer
+        connection of it by now, which a late answer on this one says
+        nothing of."""
+        tunnel_id = fwd.tunnel_id
+        async with self._lock(tunnel_id):
+            if self._ready_forward(tunnel_id) is not fwd:
+                return
+            try:
+                # A newer connection's own write waits for this one.
+                async with asyncio.timeout(LOGIN_TIMEOUT_S):
+                    await tunnels_db.mark_slow(tunnel_id)
+            except Exception as e:
+                logger.warning("Could not record tunnel %s as slow: %s", tunnel_id, e)
 
     async def _unanswered(self, tunnel_id: str) -> NoReturn:
         """Fail a dial to a tunnel with no connection open, saying why as

@@ -296,7 +296,8 @@ def _compute_builtin_remote_config_hash(sandbox: "Sandbox") -> str:
                             json.dumps(_shipped, sort_keys=True).encode("utf-8")
                         ).hexdigest()
                     }
-                    if getattr(server, "auth", None) != "data_token"
+                    if not getattr(server, "relay_bound", False)  # DALTON-HOOK(own-computers)
+                    and getattr(server, "auth", None) != "data_token"
                     and (
                         _shipped := {
                             **_sandbox_research_host_headers(getattr(server, "headers", None)),

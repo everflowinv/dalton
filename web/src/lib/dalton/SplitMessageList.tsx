@@ -25,6 +25,8 @@ export interface SplitMessageListBaseProps {
   isLoadingHistory?: boolean;
   isSubagentView?: boolean;
   plans?: ReadonlyMap<string, ShownPlan>;
+  holding?: boolean;
+  awaitsComputer?: boolean;
   forkDivider?: ForkDividerEvent | null;
   openWork?: { turn: number } | null;
 }
@@ -33,6 +35,8 @@ interface HeldTranscript {
   messages: MessageRecord[];
   plans?: ReadonlyMap<string, ShownPlan>;
   forkDivider?: ForkDividerEvent | null;
+  holding?: boolean;
+  awaitsComputer: boolean;
 }
 
 /**
@@ -52,18 +56,22 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
       isLoadingHistory,
       isSubagentView,
       plans: latestPlans,
+      holding: latestHolding,
+      awaitsComputer: latestAwaits = false,
       forkDivider: latestForkDivider = null,
       openWork = null,
     } = props;
 
     // Preserve upstream history-load hold semantics so a mid-load replay never
     // flashes partial turns before loadConversationHistory's final commit.
-    const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [] } : null));
-    if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider });
+    const [held, setHeld] = React.useState<HeldTranscript | null>(() => (isLoadingHistory ? { messages: [], awaitsComputer: false } : null));
+    if (isLoadingHistory && held === null) setHeld({ messages: latest, plans: latestPlans, forkDivider: latestForkDivider, holding: latestHolding, awaitsComputer: latestAwaits });
     if (!isLoadingHistory && held !== null) setHeld(null);
     const messages = isLoadingHistory ? held?.messages ?? latest : latest;
     const plans = isLoadingHistory && held ? held.plans : latestPlans;
     const forkDivider = isLoadingHistory && held ? held.forkDivider ?? null : latestForkDivider;
+    const holding = isLoadingHistory && held ? held.holding : latestHolding;
+    const awaitsComputer = isLoadingHistory && held ? held.awaitsComputer : latestAwaits;
 
     const folders = useWorkspaceFolders();
     const { bot } = useBotChatMode();
@@ -85,7 +93,7 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
     });
 
     if (!enabled || chunks.length === 0) {
-      return <Core {...props} messages={messages} plans={plans} forkDivider={forkDivider} />;
+      return <Core {...props} messages={messages} plans={plans} holding={holding} awaitsComputer={awaitsComputer} forkDivider={forkDivider} />;
     }
 
     return (
@@ -94,7 +102,8 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
           <ProseTypingContext value={typing}>
             <CollapseClockContext value={collapseClock}>
               <CardColumn className="font-content md:sibling-space-y-6 sibling-space-y-4">
-                {chunks.map((chunk) => {
+                {chunks.map((chunk, index) => {
+                  const isLast = index === chunks.length - 1;
                   const firstId = chunk.messages[0]?.id;
                   const chunkKey = typeof firstId === 'string' && firstId ? firstId : chunk.start;
                   return (
@@ -104,6 +113,8 @@ export function createSplitMessageList<P extends SplitMessageListBaseProps>(
                         {...(chunk.settled ? PREFIX_STATIC_PROPS : {})}
                         messages={chunk.messages}
                         plans={chunk.settled ? chunk.plans : plans}
+                        holding={isLast ? holding : false}
+                        awaitsComputer={isLast ? awaitsComputer : false}
                         forkDivider={forkDivider}
                         _slice={chunk.slice}
                       />

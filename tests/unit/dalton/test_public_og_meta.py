@@ -23,6 +23,7 @@ from src.server.database.conversation import get_thread_by_share_token
 from src.server.database.share_links import KIND_APP, KIND_FILE, ShareLink
 from src.server.services.account import serves_public_links
 from src.server.services.share_audience import LINK_NOT_FOUND, ORGANIZATION, MEMBERS_ONLY
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -140,6 +141,7 @@ class TestPublicOgMetaEndpoint:
             get_thread_by_share_token,
             return_value={
                 "conversation_thread_id": "t-1",
+                "workspace_id": "ws-1",
                 "title": "英伟达 Q3 财报深度分析",
                 "workspace_name": "NVDA",
                 "owner_id": "owner-1",
@@ -173,6 +175,7 @@ class TestPublicOgMetaEndpoint:
         # Empty thread title with allow_files=True falls back to workspace_name
         mock_get_thread.return_value = {
             "conversation_thread_id": "t-1b",
+            "workspace_id": "ws-1b",
             "title": "   ",
             "workspace_name": "NVDA 研究空间",
             "owner_id": "owner-1",
@@ -223,6 +226,7 @@ class TestPublicOgMetaEndpoint:
             get_thread_by_share_token,
             return_value={
                 "conversation_thread_id": "t-3",
+                "workspace_id": "ws-3",
                 "title": "非管理员历史分享标题",
                 "workspace_name": "LegacyWS",
                 "owner_id": "owner-non-admin",
@@ -591,6 +595,7 @@ class TestPublicOgMetaEndpoint:
             get_thread_by_share_token,
             return_value={
                 "conversation_thread_id": "t-xss",
+                "workspace_id": "ws-xss",
                 "title": evil_title,
                 "workspace_name": "WS",
                 "owner_id": "owner-1",

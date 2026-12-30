@@ -30,6 +30,7 @@ interface ProviderUi {
 
 const PROVIDER_UI: Partial<Record<string, ProviderUi>> = {
   daytona: { label: 'Daytona', descKey: 'computer.provider.daytonaDesc' },
+  daytona_v2: { label: 'Daytona', descKey: 'computer.provider.daytonaV2Desc' },
   e2b: { label: 'E2B', descKey: 'computer.provider.e2bDesc' },
   docker: { label: 'Docker', descKey: 'computer.provider.dockerDesc' },
   ssh: {
@@ -192,10 +193,10 @@ export function providerOptions(t: Translate, providers: readonly ComputerProvid
   });
 }
 
-/** The This PC card's value: this PC is added by its own command, as an `ssh` computer. */
+/** The card of this PC in a browser, where it is added by its own command, as an `ssh` computer. The desktop app on it adds it as this Mac's card does. */
 export const THIS_PC_OPTION = 'this-pc';
 
-/** The This Mac card's value. Not a provider kind: this Mac is added by remote control as an `ssh` computer. */
+/** The card of the Mac or PC the desktop app runs on. Not a provider kind: it is added by remote control as an `ssh` computer. */
 export const THIS_MAC_OPTION = 'this-mac';
 
 /**
@@ -204,12 +205,13 @@ export const THIS_MAC_OPTION = 'this-mac';
  */
 export type ThisMacCard = 'offered' | 'added' | 'needsApp';
 
-/** This Mac's card, after the hosted providers: offered in the desktop app on a Mac, held elsewhere. */
+/** This Mac's or PC's card, after the hosted providers: offered in the desktop app, held in a browser on a Mac. */
 export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGate): RadioCardOption<string> {
+  const title = t('computer.remoteControl.thisMacBadge', 'This Mac');
   if (gate.ownMachinesRule !== null) {
     return {
       value: THIS_MAC_OPTION,
-      title: t('computer.remoteControl.cardTitle', 'This Mac'),
+      title,
       description: gate.ownMachinesRule,
       note: t('organization.machines.notAllowed'),
       disabled: true,
@@ -217,7 +219,7 @@ export function thisMacOption(t: Translate, state: ThisMacCard, gate: ProviderGa
   }
   return {
     value: THIS_MAC_OPTION,
-    title: t('computer.remoteControl.cardTitle', 'This Mac'),
+    title,
     description: state === 'needsApp'
       ? t('computer.remoteControl.needsApp', 'Needs the desktop app')
       : t('computer.remoteControl.cardDesc', 'Works even with {{brand}} closed'),

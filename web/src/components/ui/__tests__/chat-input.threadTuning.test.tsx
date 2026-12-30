@@ -1,5 +1,5 @@
 /**
- * A composer's reasoning effort and fast mode are its thread's own, over what
+ * A composer's reasoning effort and speed are its thread's own, over what
  * Settings gives the model. A thread host owns them (the hook behind `tuning`
  * is pinned in useThreadTuning's tests); a composer with no thread holds them
  * and hands them to the thread its send starts. These pin what each shows and
@@ -21,6 +21,7 @@ import type { ModelTuning } from '../chat-input.modelTuning';
 import { ChatInputRegistry, ContextBus } from '@/lib/contextBus';
 // DALTON-HOOK(automation-effort): Antigravity series catalog fixture for retry effort-variant tests
 import { buildSelectableAntigravitySeries, buildSeriesCatalog } from '@/lib/antigravitySeries';
+import type { Speed } from '@/types/api';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Thread } from '@/types/api';
 import { useThreadTuning } from '@/pages/ChatAgent/hooks/useThreadTuning';
@@ -82,7 +83,7 @@ const AG_MODELS = {
 };
 // DALTON-HOOK(automation-effort): metadata for Antigravity series variants alongside default test model
 const AG_RAW_METADATA = {
-  'model-default': { sdk: 'codex', reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium' },
+  'model-default': { sdk: 'codex', fast: { cost: 2 }, reasoning_efforts: ['low', 'medium', 'high'], reasoning_effort_default: 'medium' },
   'gemini-4-neon-low-oauth': { provider: 'antigravity-oauth', reasoning_efforts: ['low'] },
   'gemini-4-neon-medium-oauth': { provider: 'antigravity-oauth', reasoning_efforts: ['medium'] },
   'gemini-4-neon-high-oauth': { provider: 'antigravity-oauth', reasoning_efforts: ['high'] },
@@ -137,14 +138,14 @@ vi.mock('../chat-input.modelMenu', () => ({
     <>
       <span>{`effort:${tuning.reasoningEffort}`}</span>
       <span>{`default:${tuning.defaultEffort}`}</span>
-      <span>{`fast:${tuning.fastMode}`}</span>
+      <span>{`speed:${tuning.speed}`}</span>
       <button type="button" onClick={() => onSelectModel?.('gemini-4-carbon-medium-oauth')}>
         pick-model-carbon
       </button>
       <button type="button" onClick={() => tuning.onReasoningEffortChange('high')}>pick-high</button>
       <button type="button" onClick={() => tuning.onReasoningEffortChange(null)}>pick-default</button>
-      <button type="button" onClick={() => tuning.onFastModeChange?.(true)}>pick-fast</button>
-      <button type="button" onClick={() => tuning.onFastModeChange?.(false)}>pick-standard</button>
+      <button type="button" onClick={() => tuning.onSpeedChange?.('fast')}>pick-fast</button>
+      <button type="button" onClick={() => tuning.onSpeedChange?.('standard')}>pick-standard</button>
     </>
   ),
   ModelTriggerMeasure: () => null,
@@ -156,7 +157,7 @@ interface TreeProps {
   onSend?: (...args: unknown[]) => void;
   tuning?: ThreadTuning;
   onPickReasoningEffort?: (effort: string | null) => void;
-  onPickFastMode?: (fast: boolean | null) => void;
+  onPickSpeed?: (speed: Speed | null) => void;
   inputRef?: React.Ref<ChatInputHandle>;
   // DALTON-HOOK(automation-effort): pass active retry target id and host model props into ChatInput
   retryTargetId?: string | null;
@@ -169,7 +170,7 @@ function tree({
   onSend = vi.fn(),
   tuning,
   onPickReasoningEffort,
-  onPickFastMode,
+  onPickSpeed,
   inputRef,
   retryTargetId,
   model = 'model-default',
@@ -189,7 +190,7 @@ function tree({
           onPickModel={onPickModel}
           tuning={tuning}
           onPickReasoningEffort={onPickReasoningEffort}
-          onPickFastMode={onPickFastMode}
+          onPickSpeed={onPickSpeed}
           retryTargetId={retryTargetId}
         />
       </MemoryRouter>
@@ -207,7 +208,7 @@ function sentOptions(onSend: ReturnType<typeof vi.fn>) {
   return onSend.mock.calls.at(-1)?.[0].modelOptions as Record<string, unknown>;
 }
 
-describe('ChatInput: the thread owns its effort and fast mode', () => {
+describe('ChatInput: the thread owns its effort and speed', () => {
   beforeEach(() => {
     ContextBus.__resetForTests();
     ChatInputRegistry.__resetForTests();
@@ -215,7 +216,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     // Settings: the model's profile says low, the account says fast.
     mocks.preferences = {
-      model_preference: { fast_mode: true, profiles: { 'model-default': { reasoning_effort: 'low' } } },
+      model_preference: { speed: 'fast', profiles: { 'model-default': { reasoning_effort: 'low' } } },
     };
     mocks.mutate.mockReset();
     mocks.mutateAsync.mockReset();
@@ -224,58 +225,75 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
 
   it('shows and sends what Settings gives a thread with none of its own', () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: null, fastMode: null } }));
+    render(tree({ onSend, tuning: { reasoningEffort: null, speed: null } }));
     expect(screen.getByText('effort:low')).toBeInTheDocument();
     expect(screen.getByText('default:low')).toBeInTheDocument();
-    expect(screen.getByText('fast:true')).toBeInTheDocument();
+    expect(screen.getByText('speed:fast')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'low', fastMode: true });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'low', speed: 'fast' });
   });
 
   it("shows the thread's own clamped onto the model's ladder, and sends it as held", () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: 'max', fastMode: false } }));
+    render(tree({ onSend, tuning: { reasoningEffort: 'max', speed: 'standard' } }));
     expect(screen.getByText('effort:high')).toBeInTheDocument();
     expect(screen.getByText('default:low')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'max', fastMode: false });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: 'max', speed: 'standard' });
     expect(sentOptions(onSend)).not.toHaveProperty('reasoningEffortOverride');
   });
 
   it('claims and sends no level while the thread is unread, so the server runs its own', () => {
     const onSend = vi.fn();
-    render(tree({ onSend, tuning: { reasoningEffort: undefined, fastMode: undefined } }));
+    render(tree({ onSend, tuning: { reasoningEffort: undefined, speed: undefined } }));
     expect(screen.getByText('effort:null')).toBeInTheDocument();
 
     send('hi');
-    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: null, fastMode: null });
+    expect(sentOptions(onSend)).toMatchObject({ reasoningEffort: null, speed: null });
   });
 
   it('hands a pick to the host and never writes Settings', () => {
     const onPickReasoningEffort = vi.fn();
-    const onPickFastMode = vi.fn();
-    render(tree({ tuning: { reasoningEffort: null, fastMode: null }, onPickReasoningEffort, onPickFastMode }));
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: null, speed: null }, onPickReasoningEffort, onPickSpeed }));
 
     fireEvent.click(screen.getByText('pick-high'));
     expect(onPickReasoningEffort).toHaveBeenCalledWith('high');
-    // Speed on the side Settings is on follows Settings; the other side is the thread's own.
+    // The speed Settings gives follows Settings; any other is the thread's own.
     fireEvent.click(screen.getByText('pick-standard'));
-    expect(onPickFastMode).toHaveBeenCalledWith(false);
+    expect(onPickSpeed).toHaveBeenCalledWith('standard');
     expect(mocks.mutate).not.toHaveBeenCalled();
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
   });
 
-  it("returns the thread to Settings with a pick of the side Settings is on", () => {
+  it('shows Standard for a speed the model lacks, and still sends the speed as chosen', () => {
+    const onSend = vi.fn();
+    render(tree({ onSend, tuning: { reasoningEffort: null, speed: 'flex' } }));
+    expect(screen.getByText('speed:standard')).toBeInTheDocument();
+
+    send('hi');
+    expect(sentOptions(onSend)).toMatchObject({ speed: 'flex' });
+  });
+
+  it('takes Standard as following Settings where the model lacks the speed set there', () => {
+    mocks.preferences = { model_preference: { speed: 'flex' } };
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: null, speed: 'fast' }, onPickSpeed }));
+    fireEvent.click(screen.getByText('pick-standard'));
+    expect(onPickSpeed).toHaveBeenCalledWith(null);
+  });
+
+  it("returns the thread to Settings with a pick of the speed Settings gives", () => {
     const onPickReasoningEffort = vi.fn();
-    const onPickFastMode = vi.fn();
-    render(tree({ tuning: { reasoningEffort: 'high', fastMode: false }, onPickReasoningEffort, onPickFastMode }));
+    const onPickSpeed = vi.fn();
+    render(tree({ tuning: { reasoningEffort: 'high', speed: 'standard' }, onPickReasoningEffort, onPickSpeed }));
 
     fireEvent.click(screen.getByText('pick-default'));
     expect(onPickReasoningEffort).toHaveBeenCalledWith(null);
     fireEvent.click(screen.getByText('pick-fast'));
-    expect(onPickFastMode).toHaveBeenCalledWith(null);
+    expect(onPickSpeed).toHaveBeenCalledWith(null);
   });
 
   it('with no host, holds its picks and hands them to the thread its send starts', () => {
@@ -284,25 +302,25 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     render(tree({ onSend, inputRef }));
     send('first');
     expect(sentOptions(onSend)).not.toHaveProperty('reasoningEffortOverride');
-    expect(sentOptions(onSend)).not.toHaveProperty('fastModeOverride');
+    expect(sentOptions(onSend)).not.toHaveProperty('speedOverride');
 
     fireEvent.click(screen.getByText('pick-high'));
     fireEvent.click(screen.getByText('pick-standard'));
     expect(screen.getByText('effort:high')).toBeInTheDocument();
-    expect(screen.getByText('fast:false')).toBeInTheDocument();
+    expect(screen.getByText('speed:standard')).toBeInTheDocument();
 
     send('second');
     expect(sentOptions(onSend)).toMatchObject({
       reasoningEffort: 'high',
-      fastMode: false,
+      speed: 'standard',
       reasoningEffortOverride: 'high',
-      fastModeOverride: false,
+      speedOverride: 'standard',
     });
     // A start with nothing typed reads the options rather than sending, and
     // hands on the same picks.
     expect(inputRef.current?.getModelOptions()).toMatchObject({
       reasoningEffortOverride: 'high',
-      fastModeOverride: false,
+      speedOverride: 'standard',
     });
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
@@ -315,7 +333,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     render(tree({
       onSend,
       inputRef,
-      tuning: { reasoningEffort: 'low', fastMode: false },
+      tuning: { reasoningEffort: 'low', speed: 'standard' },
       onPickReasoningEffort,
     }));
 
@@ -344,7 +362,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     const { rerender } = render(tree({
       onSend,
       inputRef,
-      tuning: { reasoningEffort: 'low', fastMode: false },
+      tuning: { reasoningEffort: 'low', speed: 'standard' },
       onPickReasoningEffort,
       retryTargetId: null,
     }));
@@ -354,7 +372,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     rerender(tree({
       onSend,
       inputRef,
-      tuning: { reasoningEffort: 'high', fastMode: false },
+      tuning: { reasoningEffort: 'high', speed: 'standard' },
       onPickReasoningEffort,
       retryTargetId: 'err-run-1',
     }));
@@ -366,7 +384,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     rerender(tree({
       onSend,
       inputRef,
-      tuning: { reasoningEffort: 'high', fastMode: false },
+      tuning: { reasoningEffort: 'high', speed: 'standard' },
       onPickReasoningEffort,
       retryTargetId: 'err-run-2',
     }));
@@ -401,7 +419,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
       model: hostModel,
       sendModel: hostSendModel,
       onPickModel,
-      tuning: { reasoningEffort: null, fastMode: false },
+      tuning: { reasoningEffort: null, speed: 'standard' },
       retryTargetId,
     });
 
@@ -445,7 +463,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     const { unmount } = render(tree({
       onSend,
       inputRef,
-      tuning: { reasoningEffort: 'low', fastMode: false },
+      tuning: { reasoningEffort: 'low', speed: 'standard' },
       onPickReasoningEffort,
       retryTargetId: 'err-run-draft-1',
     }));
@@ -469,7 +487,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
       model: hostModel,
       sendModel: hostSendModel,
       onPickModel,
-      tuning: { reasoningEffort: null, fastMode: false },
+      tuning: { reasoningEffort: null, speed: 'standard' },
       retryTargetId: 'err-ag-draft-1',
     }));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'draft typed first' } });
@@ -480,7 +498,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
       model: hostModel,
       sendModel: hostSendModel,
       onPickModel,
-      tuning: { reasoningEffort: null, fastMode: false },
+      tuning: { reasoningEffort: null, speed: 'standard' },
       retryTargetId: 'err-ag-draft-1',
     }));
     expect(agRef.current?.getRetryModelOptions?.().model).toBeNull();
@@ -510,7 +528,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
               model={hostModel}
               sendModel={hostSendModel}
               onPickModel={onPickModel}
-              tuning={{ reasoningEffort: null, fastMode: false }}
+              tuning={{ reasoningEffort: null, speed: 'standard' }}
               retryTargetId={retryTargetId}
             />
           </MemoryRouter>
@@ -549,7 +567,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
               model="gemini-4-neon-high-oauth"
               sendModel="gemini-4-neon-high-oauth"
               sendModelSeq={17}
-              tuning={{ reasoningEffort: null, fastMode: false }}
+              tuning={{ reasoningEffort: null, speed: 'standard' }}
             />
           </MemoryRouter>
         </QueryClientProvider>,
@@ -564,32 +582,32 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     }
   });
 
-  // DALTON-HOOK(model-picker-races): R4 Codex #3 — real ChatInput + real useThreadTuning preserves reasoningEffort & fastMode on the actual next send after a delayed 503/network failure of post-create repatch
-  it('R4 Codex #3: real ChatInput + useThreadTuning sends preserved reasoningEffort and fastMode after delayed 503/network failure', async () => {
+  // DALTON-HOOK(model-picker-races): R4 Codex #3 — real ChatInput + real useThreadTuning preserves reasoningEffort & speed on the actual next send after a delayed 503/network failure of post-create repatch
+  it('R4 Codex #3: real ChatInput + useThreadTuning sends preserved reasoningEffort and speed after delayed 503/network failure', async () => {
     apiMocks.getThread.mockReset();
     apiMocks.updateThread.mockReset();
 
     let rejectEffort!: (err: unknown) => void;
-    let rejectFast!: (err: unknown) => void;
+    let rejectSpeed!: (err: unknown) => void;
     apiMocks.updateThread
       .mockReturnValueOnce(new Promise<Thread>((_res, rej) => { rejectEffort = rej; }))
-      .mockReturnValueOnce(new Promise<Thread>((_res, rej) => { rejectFast = rej; }));
-    const serverRow = { thread_id: 't-delayed', reasoning_effort: null, fast_mode: null } as unknown as Thread;
+      .mockReturnValueOnce(new Promise<Thread>((_res, rej) => { rejectSpeed = rej; }));
+    const serverRow = { thread_id: 't-delayed', reasoning_effort: null, speed: null } as unknown as Thread;
     apiMocks.getThread.mockResolvedValue(serverRow);
 
     const onSend = vi.fn();
     const inputRef = createRef<ChatInputHandle>();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     mocks.preferences = {
-      agent_preference: { reasoning_effort: 'medium', fast_mode: false },
+      agent_preference: { reasoning_effort: 'medium', speed: 'standard' },
     };
     queryClient.setQueryData(queryKeys.user.preferences(), mocks.preferences);
 
     function Harness({ threadId, createdTuning }: {
       threadId: string;
-      createdTuning?: { threadId: string; reasoningEffort: string | null; fastMode: boolean | null } | null;
+      createdTuning?: { threadId: string; reasoningEffort: string | null; speed: Speed | null } | null;
     }) {
-      const { tuning, setReasoningEffort, setFastMode } = useThreadTuning({ threadId, createdTuning });
+      const { tuning, setReasoningEffort, setSpeed } = useThreadTuning({ threadId, createdTuning });
       return (
         <ChatInput
           ref={inputRef}
@@ -597,7 +615,7 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
           model="model-default"
           tuning={tuning}
           onPickReasoningEffort={setReasoningEffort}
-          onPickFastMode={setFastMode}
+          onPickSpeed={setSpeed}
         />
       );
     }
@@ -610,14 +628,14 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
       </QueryClientProvider>,
     );
 
-    // User picks effort='high' and fastMode=true while thread is still being created.
+    // User picks effort='high' and speed='fast' while thread is still being created.
     fireEvent.click(screen.getByText('pick-high'));
     fireEvent.click(screen.getByText('pick-fast'));
     expect(screen.getByText('effort:high')).toBeInTheDocument();
-    expect(screen.getByText('fast:true')).toBeInTheDocument();
+    expect(screen.getByText('speed:fast')).toBeInTheDocument();
 
     // Thread ID arrives with creation baseline null/null -> post-create repatch fires and writes optimistic values to cache.
-    const baseline = { threadId: 't-delayed', reasoningEffort: null, fastMode: null };
+    const baseline = { threadId: 't-delayed', reasoningEffort: null, speed: null };
     rerender(
       <QueryClientProvider client={queryClient}>
         <MemoryRouter>
@@ -629,28 +647,28 @@ describe('ChatInput: the thread owns its effort and fast mode', () => {
     await waitFor(() => {
       const cached = queryClient.getQueryData<Thread>(queryKeys.threads.detail('t-delayed'));
       expect(cached?.reasoning_effort).toBe('high');
-      expect(cached?.fast_mode).toBe(true);
+      expect(cached?.speed).toBe('fast');
     });
 
     // Reject both delayed PATCHes with 503 + network error -> cache rolls back to null/null.
     await act(async () => {
       rejectEffort(Object.assign(new Error('503'), { response: { status: 503 } }));
-      rejectFast(new TypeError('Failed to fetch'));
+      rejectSpeed(new TypeError('Failed to fetch'));
       await Promise.resolve();
     });
     await waitFor(() => {
       const cached = queryClient.getQueryData<Thread>(queryKeys.threads.detail('t-delayed'));
       expect(cached?.reasoning_effort).toBeNull();
-      expect(cached?.fast_mode).toBeNull();
+      expect(cached?.speed).toBeNull();
     });
 
-    // UI and the ACTUAL sent message must still carry reasoningEffort='high' and fastMode=true!
+    // UI and the ACTUAL sent message must still carry reasoningEffort='high' and speed='fast'!
     expect(screen.getByText('effort:high')).toBeInTheDocument();
-    expect(screen.getByText('fast:true')).toBeInTheDocument();
+    expect(screen.getByText('speed:fast')).toBeInTheDocument();
     send('after delayed 503');
     expect(sentOptions(onSend)).toMatchObject({
       reasoningEffort: 'high',
-      fastMode: true,
+      speed: 'fast',
     });
   });
 });

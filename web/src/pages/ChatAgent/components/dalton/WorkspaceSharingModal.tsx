@@ -212,6 +212,7 @@ export function WorkspaceSharingModal({
     !ownerExternal;
 
   const showSharingSection = sharingReady && !ownerExternal && data.is_home !== true;
+  const isOwnComputer = sharingReady && data.disabled_reason === 'own_computer';
   const showSharingError = sharingCapable && sharingQuery.isError && !sharingNotFound;
   const showSharingLoading = open && sharingCapable && sharingQuery.isPending;
   const showTeamMemorySection =
@@ -527,8 +528,11 @@ export function WorkspaceSharingModal({
                     <span
                       className="text-xs"
                       style={{ color: 'var(--color-text-tertiary)' }}
+                      data-testid={isOwnComputer ? 'workspace-sharing-disabled-reason' : undefined}
                     >
-                      {t('dalton:sharing.shareWithColleaguesDesc')}
+                      {isOwnComputer
+                        ? t('dalton:sharing.disabledOwnComputer')
+                        : t('dalton:sharing.shareWithColleaguesDesc')}
                     </span>
                   </div>
                   <ToggleSwitch

@@ -84,7 +84,7 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
   const typed = query.trim().toLowerCase();
   // Beside files, threads and bots wait for a handle.
   const listing = open && (!listsFiles || typed !== '');
-  const byBot = useBotThreads(ownBotId ?? '', NEWEST, listing && !!ownBotId);
+  const byBot = useBotThreads(ownBotId ?? '', NEWEST, 'created_at', listing && !!ownBotId);
   const byWorkspace = useQuery({ ...workspaceThreadsQuery(hereWorkspaceId ?? '', NEWEST), enabled: listing && !!hereWorkspaceId });
   const recent = useQuery({ ...recentThreadsQuery(NEWEST), enabled: listing && !confinedTo });
 
@@ -105,6 +105,7 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
       botId: bot.bot_id, name: bot.name, handle: bot.handle, avatar: bot.settings.avatar, lastAt: bot.last_message?.at ?? '',
     }))), [allBots, confinedTo, ownBotId]);
 
+  const rows = (ownBotId ? botThreads : byWorkspace.data)?.threads ?? NO_THREADS;
   const groups = useMemo(() => {
     if (!open) return [];
     const listedOf = (threads: readonly Thread[]) => threads.filter((t) => !!confinedTo || !t.shared).map(listed).filter((t) => t !== null)
@@ -125,7 +126,6 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
       }));
     const offered = (threads: readonly MentionThread[]) => threads.filter((t) => t.threadId !== threadId && (!!confinedTo || !sharedIds?.has(t.workspaceId)));
 
-    const rows = (ownBotId ? botThreads : byWorkspace.data)?.threads ?? NO_THREADS;
     // A thread its starter keeps private would be named to every member.
     const place = listedOf(rows.filter((t) => t.shared?.shared_with_workspace !== false));
     return mentionGroups({
@@ -135,7 +135,7 @@ export function useMentionMenu({ threadId, workspaceId }: MentionPlace, open: bo
       bots,
       files,
     });
-  }, [open, query, typed, settled, files, threadId, ownBotId, hereWorkspaceId, confinedTo, sharedIds, bots, botThreads, byWorkspace.data, recent.data, spelled.data, byWords.data]);
+  }, [open, query, typed, settled, files, threadId, ownBotId, hereWorkspaceId, confinedTo, sharedIds, bots, rows, recent.data, spelled.data, byWords.data]);
 
   const botsAwaited = botsOn && botsPending;
   const pending = (open && files === null) || (listing && (

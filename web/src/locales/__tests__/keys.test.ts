@@ -5,7 +5,7 @@ import { join, relative, resolve } from 'node:path';
 import { packFolders, REPO_PACK_ROOTS } from '../../../scripts/vite-plugins/packRoots';
 import enUSMain from '../en-US.json';
 import i18n from '@/i18n';
-import { enUS, lookup, lookupKey, resources } from '@/test/catalogs'; // DALTON-HOOK(i18n)
+import { enUS, zhCN, lookup, lookupKey, resources } from '@/test/catalogs'; // DALTON-HOOK(i18n)
 
 const REPO_ROOT = resolve(__dirname, '..', '..', '..');
 // Sweep the whole source tree: any statically-written locale key anywhere in
@@ -118,7 +118,8 @@ const VAR = /\{\{\s*-?\s*([A-Za-z_$][\w$]*)/g;
 const FILLED = new Set(Object.keys(i18n.options.interpolation?.defaultVariables ?? {}));
 
 function stringVariants(lng: 'en-US' | 'zh-CN', key: string): string[] { // DALTON-HOOK(i18n)
-  return PLURAL_SUFFIXES.map((suffix) => lookupKey(lng, key + suffix)).filter((v): v is string => typeof v === 'string'); // DALTON-HOOK(i18n)
+  // `_pc` is the same call's text in the Windows app (`lib/hereT.ts`).
+  return [...PLURAL_SUFFIXES, '_pc'].map((suffix) => lookupKey(lng, key + suffix)).filter((v): v is string => typeof v === 'string'); // DALTON-HOOK(i18n)
 }
 
 /** The source from `start` (an opening bracket) to its match, skipping
@@ -337,6 +338,18 @@ describe('zh-CN covers the whole en-US catalog', () => {
     if (missing.length > 0) {
       throw new Error(`en-US keys zh-CN cannot resolve (${missing.length}):\n${missing.map((k) => '  - ' + k).join('\n')}`);
     }
+  });
+});
+
+// A key's `_pc` text is what the Windows app reads in its place (`lib/hereT.ts`).
+describe('the words for a PC', () => {
+  const MACS = /\bMac\b|macOS|System Settings|Login Items|系统设置|登录项/;
+
+  it.each([['en-US', enUS], ['zh-CN', zhCN]] as const)('stand beside a Mac text and never name a Mac (%s)', (_name, catalog) => {
+    const pc = leaves(catalog).filter((key) => key.endsWith('_pc'));
+    expect(pc.length).toBeGreaterThan(20);
+    expect(pc.filter((key) => typeof lookup(catalog, key.slice(0, -'_pc'.length)) !== 'string')).toEqual([]);
+    expect(pc.filter((key) => MACS.test(String(lookup(catalog, key))))).toEqual([]);
   });
 });
 

@@ -1099,3 +1099,18 @@ async def test_a_watch_claims_its_order_from_when_it_began(thread):
         thread.user_id, "robinhood", "acct_a"
     )
     assert claimed["2002"] == row["created_at"]
+
+
+# DALTON-HOOK(colleague-dispatch): both INSERT branches keep the level's unit
+@pytest.mark.parametrize("run_id", [None, str(uuid.uuid4())])
+async def test_a_price_wakeup_keeps_its_unit(thread, run_id):
+    from src.server.database.wakeups.arm import WakeupSpec, arm_wakeups
+
+    spec = WakeupSpec(
+        kind="price", symbol="ZCUSX", market="stock",
+        price_kind="above", price_value=4.6, price_unit="USD", armed_price=4.45,
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+        warn_at=datetime.now(timezone.utc) + timedelta(hours=20),
+    )
+    [row] = await arm_wakeups(thread.id, thread.user_id, [spec], created_by_run_id=run_id)
+    assert (row["price_unit"], float(row["price_value"]), float(row["armed_price"])) == ("USD", 4.6, 4.45)

@@ -144,7 +144,7 @@ function threadRow(threadId: string, overrides: Partial<Thread> = {}): Thread {
     updated_at: '2026-11-26T00:00:00Z',
     llm_model: 'model-a',
     reasoning_effort: 'high',
-    fast_mode: null,
+    speed: null,
     ...overrides,
   } as Thread;
 }
@@ -182,7 +182,7 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
       threadRow(threadId, {
         ...(patch.llm_model !== undefined ? { llm_model: patch.llm_model } : {}),
         ...(patch.reasoning_effort !== undefined ? { reasoning_effort: patch.reasoning_effort } : {}),
-        ...(patch.fast_mode !== undefined ? { fast_mode: patch.fast_mode } : {}),
+        ...(patch.speed !== undefined ? { speed: patch.speed } : {}),
       }),
     );
   });
@@ -217,16 +217,16 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
       sendPromise = result.current.chat.handleSendMessage('Analyze NVDA', null, null, {
         model: 'model-a',
         reasoningEffort: 'high',
-        fastMode: false,
+        speed: 'standard',
       });
     });
     await waitFor(() => expect(mocks.createThreadWithTitle).toHaveBeenCalledTimes(1));
 
-    // While pre-create is in flight, change effort, fastMode, and pick a new Antigravity model with a null-origin clearLocal handle.
+    // While pre-create is in flight, change effort, speed, and pick a new Antigravity model with a null-origin clearLocal handle.
     let clearHandle!: ReturnType<typeof result.current.tuning.clearLocalEffort>;
     await act(async () => {
       await result.current.tuning.setReasoningEffort('low');
-      await result.current.tuning.setFastMode(true);
+      await result.current.tuning.setSpeed('fast');
       clearHandle = result.current.tuning.clearLocalEffort();
       await result.current.model.pickModel('gemini-4-neon-medium-oauth', {
         onSettled: (saved) => {
@@ -237,7 +237,7 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
     });
 
     expect(result.current.model.model).toBe('gemini-4-neon-medium-oauth');
-    expect(result.current.tuning.tuning.fastMode).toBe(true);
+    expect(result.current.tuning.tuning.speed).toBe('fast');
     expect(result.current.tuning.tuning.reasoningEffort).toBeNull();
 
     // Resolve createThreadWithTitle — ensureThreadId writes threadIdRef.current BEFORE calling setThreadIdFromSend.
@@ -249,14 +249,14 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
         title: 'Analyze NVDA',
         msg_type: 'user',
         reasoning_effort: 'high',
-        fast_mode: null,
+        speed: null,
       });
     });
 
     await waitFor(() => expect(result.current.chat.threadId).toBe(NEW_ID));
     expect(result.current.chat.createdThreadId).toBe(NEW_ID);
     expect(result.current.model.model).toBe('gemini-4-neon-medium-oauth');
-    expect(result.current.tuning.tuning.fastMode).toBe(true);
+    expect(result.current.tuning.tuning.speed).toBe('fast');
     expect(result.current.tuning.tuning.reasoningEffort).toBeNull();
 
     // Calling restore() on the pre-id clearHandle must still target NEW_ID (bound, not invalidated as a switch)
@@ -308,18 +308,18 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
       sendPromise = result.current.chat.handleSendMessage('Legacy first send', null, null, {
         model: 'model-a',
         reasoningEffort: 'high',
-        fastMode: false,
+        speed: 'standard',
       });
     });
 
     await waitFor(() => expect(mocks.sendChatMessageStream).toHaveBeenCalledTimes(1));
     expect(mocks.sendChatMessageStream.mock.calls[0][2]).toBe('__default__');
 
-    // While waiting for the first SSE frame on '__default__', change effort, fastMode, and pick a new model with clearLocal.
+    // While waiting for the first SSE frame on '__default__', change effort, speed, and pick a new model with clearLocal.
     let clearHandle!: ReturnType<typeof result.current.tuning.clearLocalEffort>;
     await act(async () => {
       await result.current.tuning.setReasoningEffort('low');
-      await result.current.tuning.setFastMode(true);
+      await result.current.tuning.setSpeed('fast');
       clearHandle = result.current.tuning.clearLocalEffort();
       await result.current.model.pickModel('gemini-4-neon-medium-oauth', {
         onSettled: (saved) => {
@@ -342,7 +342,7 @@ describe('createdThreadId transition across real useChatMessages + useThreadMode
     await waitFor(() => expect(result.current.chat.threadId).toBe(LEGACY_ID));
     expect(result.current.chat.createdThreadId).toBe(LEGACY_ID);
     expect(result.current.model.model).toBe('gemini-4-neon-medium-oauth');
-    expect(result.current.tuning.tuning.fastMode).toBe(true);
+    expect(result.current.tuning.tuning.speed).toBe('fast');
     expect(result.current.tuning.tuning.reasoningEffort).toBeNull();
 
     // Null-origin clearHandle bound to LEGACY_ID: restore() brings back the in-flight 'low' effort.

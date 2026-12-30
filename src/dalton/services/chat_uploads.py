@@ -20,7 +20,6 @@ import hmac
 import json
 import logging
 import math
-import os
 import posixpath
 import re
 import shlex
@@ -292,10 +291,11 @@ def build_sandbox_object_relay_request(
     than in the URL path or query string so access logs never capture it.
     """
     provider = _sandbox_provider_name(sandbox)
-    base_url = (
-        (os.getenv("SERVER_SANDBOX_URL") or "").strip().rstrip("/")
-        or effective_relay_base_url(provider).rstrip("/")
-    )
+    from src.dalton.own_computers import is_own_computer_kind
+
+    if is_own_computer_kind(provider):
+        return None
+    base_url = effective_relay_base_url(provider).rstrip("/")
     if not base_url:
         return None
     try:
@@ -1554,17 +1554,63 @@ def extract_chat_upload_contexts(
     return extracted
 
 
+_ATTACHMENT_CONTEXT_TYPES = frozenset({"image", "pdf", "file", "chat_upload"})
+
+
+def _context_item_type(item: Any) -> Any:
+    return item.get("type") if isinstance(item, dict) else getattr(item, "type", None)
+
+
 def has_any_attachment_contexts(additional_context: Sequence[Any] | None) -> bool:
     """True when ``additional_context`` carries any inline or ``chat_upload`` attachment."""
     if not additional_context:
         return False
-    for item in additional_context:
-        item_type = (
-            item.get("type") if isinstance(item, dict) else getattr(item, "type", None)
-        )
-        if item_type in ("image", "pdf", "file", "chat_upload"):
-            return True
-    return False
+    return any(_context_item_type(item) in _ATTACHMENT_CONTEXT_TYPES for item in additional_context)
+
+
+def strip_attachment_contexts(additional_context: Sequence[Any] | None) -> list[Any]:
+    """Return ``additional_context`` items excluding inline or ``chat_upload`` attachments."""
+    if not additional_context:
+        return []
+    return [
+        item
+        for item in additional_context
+        if _context_item_type(item) not in _ATTACHMENT_CONTEXT_TYPES
+    ]
+
+
+def strip_own_turn_attachments(own_turn: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Drop attachment items from ``own_turn['additional_context']`` before persisting to ``hook_outbox``.
+
+    Queued messages store staged ``chat_upload`` descriptors in ``payload['chat_uploads']``
+    instead of duplicating raw inline payloads inside ``payload['own_turn']``.
+    """
+    if own_turn is None:
+        return None
+    cleaned = dict(own_turn)
+    if "additional_context" in cleaned:
+        kept = strip_attachment_contexts(cleaned.get("additional_context"))
+        if kept:
+            cleaned["additional_context"] = kept
+        else:
+            cleaned.pop("additional_context", None)
+    return cleaned
+
+
+def merge_steered_additional_context(payload: Mapping[str, Any]) -> list[Any] | None:
+    """Rebuild ``additional_context`` for a promoted steer turn without duplicating attachments.
+
+    Combines staged ``payload['chat_uploads']`` descriptors with non-attachment entries from
+    ``payload['own_turn']['additional_context']`` (or ``payload['widget_contexts']`` when
+    ``own_turn`` has no ``additional_context``).
+    """
+    own_turn = payload.get("own_turn")
+    if isinstance(own_turn, Mapping) and "additional_context" in own_turn:
+        rest = strip_attachment_contexts(own_turn.get("additional_context"))
+    else:
+        rest = list(payload.get("widget_contexts") or ())
+    merged = [*(payload.get("chat_uploads") or ()), *rest]
+    return merged or None
 
 
 def _decode_inline_data_url(data_url: str, *, fallback_type: str) -> tuple[bytes, str]:
@@ -2649,6 +2695,55 @@ async def stage_request_attachments_for_steer(
     return ordered_descriptors, staged_inline_ids
 
 
+async def stage_sent_beside_context(
+    beside: dict[str, Any],
+    *,
+    user_id: str,
+    workspace_id: str,
+    run_id: str,
+    request_key: str | None = None,
+    is_existing_colleague_thread: bool = False,
+) -> tuple[dict[str, Any], list[str], str | None]:
+    """Replace inline attachments in ``sent_beside`` with staged ``chat_upload`` refs.
+
+    On any staging failure, logs a warning and returns ``beside`` unchanged.
+    """
+    contexts = beside.get("additional_context")
+    if not contexts or not user_id or not workspace_id:
+        return beside, [], None
+    has_inline = any(
+        _context_item_type(item) in ("image", "pdf", "file")
+        and bool(_context_field(item, "data") or _context_field(item, "attachment_id"))
+        for item in contexts
+    )
+    if not has_inline:
+        return beside, [], None
+    from src.server.contracts.status import COMPUTER_WAIT_TTL
+
+    claim_key = chat_upload_claim_key(request_key=request_key, run_id=run_id)
+    try:
+        staged_descriptors, staged_inline_ids = await stage_request_attachments_for_steer(
+            contexts,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            is_existing_colleague_thread=is_existing_colleague_thread,
+            claim_key=claim_key,
+            ttl=COMPUTER_WAIT_TTL + timedelta(minutes=30),
+        )
+    except Exception:
+        logger.warning(
+            "Staging inline attachments for waiting turn failed; keeping inline payload",
+            exc_info=True,
+        )
+        return beside, [], None
+    rest = strip_attachment_contexts(contexts)
+    return (
+        {**beside, "additional_context": [*staged_descriptors, *rest]},
+        staged_inline_ids,
+        claim_key,
+    )
+
+
 async def validate_and_claim_request_attachments(
     additional_context: Sequence[Any] | None,
     *,
@@ -2687,6 +2782,34 @@ async def validate_and_claim_request_attachments(
             detail="Attachment has expired or was removed",
         )
     return [claimed_by_id[uid] for uid in upload_ids]
+
+
+async def confirm_steer_uploads(
+    conn: Any,
+    admitted: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    claim_key: str | None = None,
+) -> None:
+    """Keep an accepted steer's staged attachments, in the transaction that accepts it."""
+    if admitted.get("state") != "accepted" or not payload.get("chat_uploads"):
+        return
+    upload_ids = [
+        str(item.get("upload_id") or "").strip().lower()
+        for item in payload["chat_uploads"]
+        if isinstance(item, dict) and item.get("upload_id")
+    ]
+    req_key = str(payload.get("request_key") or "").strip()
+    confirmed = await db.confirm_provisional_claims(
+        upload_ids,
+        user_id=str(payload.get("user_id") or ""),
+        workspace_id=str(payload.get("workspace_id") or ""),
+        claim_key=str(claim_key).strip() if claim_key else (f"req:{req_key}" if req_key else None),
+        conn=conn,
+    )
+    if confirmed is None:
+        raise HTTPException(
+            status_code=410, detail="Attachment has expired or was removed"
+        )
 
 
 async def confirm_request_chat_uploads(
@@ -3487,6 +3610,7 @@ async def _place_row_in_sandbox(
                 storage.sign_download_url,
                 object_key,
                 expires_in=ttl_s,
+                sandbox_provider=_sandbox_provider_name(sandbox),
             )
         if signed_url:
             grant_path = ""

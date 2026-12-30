@@ -524,6 +524,7 @@ async def apply_share_update_request(
     x_user_id: str | None,
     require_admin_fn: Any,
     enforce_public_no_files: bool = False,
+    workspace_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, int] | None]:
     """Full AU1 orchestrator for ``POST /threads/{id}/share`` (thin-hook target for ``sharing.py``).
 
@@ -540,6 +541,15 @@ async def apply_share_update_request(
         effective_req_permissions,
         enforce_public_no_files=enforce_public_no_files,
     )
+    if effective_perms.get("allow_files") or effective_perms.get("allow_download"):
+        from src.dalton.own_computers import is_own_computer_kind
+        from src.dalton.sharing import get_workspace_computer_kind
+
+        # Stored rights would open the files once the workspace moves back to a provided computer.
+        if is_own_computer_kind(await get_workspace_computer_kind(str(workspace_id or ""))):
+            closed = {"allow_files": False, "allow_download": False}
+            effective_perms = {**effective_perms, **closed}
+            perms_patch = {**(perms_patch or {}), **closed}
     if is_shared and (
         effective_perms.get("allow_files") or effective_perms.get("allow_download")
     ):
@@ -767,6 +777,20 @@ async def resolve_effective_share_permissions(
         perms = _parse_perms(thread.get("share_permissions"))
         raw_allow_files = bool(perms.get("allow_files", False))
         if not raw_allow_files:
+            return EffectiveSharePermissions(allow_files=False, allow_download=False)
+
+        workspace_id = str(
+            thread.get("workspace_id")
+            or (workspace.get("workspace_id") if isinstance(workspace, Mapping) else "")
+            or ""
+        ).strip()
+        from src.dalton.own_computers import is_own_computer_kind
+        from src.dalton.sharing import (
+            get_workspace_computer_kind,
+        )
+
+        # Read live by workspace_id: the row passed in may predate a move.
+        if is_own_computer_kind(await get_workspace_computer_kind(workspace_id)):
             return EffectiveSharePermissions(allow_files=False, allow_download=False)
 
         from src.server.app.share_access import shared_thread_allows_files

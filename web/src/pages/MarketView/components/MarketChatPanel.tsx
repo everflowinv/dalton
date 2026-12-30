@@ -30,12 +30,15 @@ import { compactNumber } from '@/lib/format';
 import { readReplyScroll } from '@/lib/replyScroll';
 import { ThreadCommandsContext } from '../../ChatAgent/components/commands/threadCommandsContext';
 import { LiveMessageList } from '../../ChatAgent/components/MessageList';
+import { useComputerHold } from '../../ChatAgent/components/chatView/useComputerHold';
 import { MessageActionsProvider } from '../../ChatAgent/components/messageList/MessageActionsContext';
 import { useMessageActionBundles } from '../../ChatAgent/components/chatView/useMessageActionBundles';
 import { useWidgetPromptActions } from '../../ChatAgent/components/chatView/useWidgetPromptActions';
 import { newThreadCarry } from '../../ChatAgent/components/chatView/newThreadCarry';
 import { ThreadMessageContext, useThreadMessageAction } from '../../ChatAgent/contexts/ThreadMessageContext';
 import { usePublishFile } from '../../ChatAgent/components/chatView/usePublishFile';
+import { QueuedTray } from '../../ChatAgent/components/chatView/QueuedTray';
+import { useForeignRunCatchUp } from '../../ChatAgent/hooks/useForeignRunCatchUp';
 import { useComposerGiveBack } from '../../ChatAgent/components/chatView/useComposerGiveBack';
 import { SubagentTelemetryContext, useHistoryTelemetry } from '../../ChatAgent/components/SubagentTelemetryContext';
 import { CliQueueLine } from '../../ChatAgent/components/CliQueueNotice';
@@ -447,6 +450,15 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
   const colleagueWs = useColleagueWorkspace(activeWorkspaceId, activeWorkspace);
   const canMarkSeen = !isDaltonAuth || Boolean(activeWorkspaceId && activeWorkspace && !colleagueWs.isUnavailable);
   useActiveThreadPublisher(hidden ? null : threadId, { canMarkSeen });
+  // A queued message opens its turn on the server, and this shows it.
+  useForeignRunCatchUp({
+    threadId,
+    isActive: !hidden,
+    busy: isLoading || isLoadingHistory,
+    awaitingReportBack: chat.awaitingReportBack,
+    isOwnRun: chat.isOwnRun,
+    catchUp: chat.reconnectIfStaleRun,
+  });
   // The thread once the server has named it; undefined for a new chat.
   const realThreadId = threadId && threadId !== '__default__' ? threadId : undefined;
 
@@ -775,6 +787,9 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
     activeWorkspaceId, messages, isLoading, pendingInterrupt, chat.activeTurnHold, threadId, // DALTON-HOOK(multi-sender)
   );
   const othersComposer = othersTurnComposerFlags(othersTurn, pendingInterrupt); // DALTON-HOOK(multi-sender)
+  const computerHold = useComputerHold({
+    threadId: realThreadId, workspaceId: activeWorkspaceId, chat, shared: sharedThreadView, othersTurn: !!othersTurn,
+  });
   const threadMessage = useThreadMessageAction({
     workspaceId: othersComposer.blocksSend || colleagueWs.isUnavailable || !publishAllowed ? null : activeWorkspaceId, // DALTON-HOOK(team-sharing)/(multi-sender)
     chat,
@@ -955,6 +970,8 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                           isLoadingHistory={isLoadingHistory}
                           feedbackByTurn={feedbackByTurn}
                           dispatcherContext={dispatcherContext}
+                          holding={computerHold.holding}
+                          awaitsComputer={computerHold.awaitsComputer}
                         />
                       </SharedThreadContext>
                     </DispatchStatusProvider>
@@ -964,6 +981,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
                   </ThreadMessageContext>
                 </SubagentTelemetryContext>
               </ChartSurfaceContext>
+              {computerHold.notice && <div className="pt-3">{computerHold.notice}</div>}
               {messageError && (
                 <div style={{ margin: '8px 0' }}>
                   <ErrorBanner error={messageError} reportThreadId={realThreadId} />
@@ -1041,6 +1059,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
       {captureStatus}
       {/* DALTON-HOOK(multi-sender): show waiting hint and hold send while another member's turn runs */}
       {othersTurn && <RuleRow icon={Users} title={othersTurnNoticeWords(t, othersTurn)} />}
+      <QueuedTray chat={chat} composer={chatInputRef} />
       <ChatInput
         threadTurnModels={threadTurnModels}
         sendHeld={!!captureStatus || othersComposer.blocksSend} // DALTON-HOOK(multi-sender)
@@ -1066,7 +1085,7 @@ function ChatBody(props: ChatBodyProps): React.ReactElement {
         onToggleSubagents={threadSubagents.readOnly ? null : threadSubagents.setAllowed} // DALTON-HOOK(colleague-sharing)
         tuning={threadTuning.tuning}
         onPickReasoningEffort={threadTuning.setReasoningEffort}
-        onPickFastMode={threadTuning.setFastMode}
+        onPickSpeed={threadTuning.setSpeed}
         emptyWorkspacesHint={emptyWorkspacesHint}
         workspaces={workspaces}
         selectedWorkspaceId={selectedWorkspaceId}

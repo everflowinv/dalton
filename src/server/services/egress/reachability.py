@@ -41,6 +41,11 @@ def effective_relay_base_url(provider: str) -> str:
     OSS default stack works with zero relay configuration. A computer on this
     very machine dials loopback as it is.
     """
+    # DALTON-HOOK(own-computers): member-brought computers dial the public app URL, never internal SERVER_SANDBOX_URL
+    from src.dalton.own_computers import own_computer_relay_url
+
+    if (_own_base := own_computer_relay_url(provider)) is not None:
+        return _own_base
     if env.SERVER_SANDBOX_URL:
         return env.SERVER_SANDBOX_URL
     if (

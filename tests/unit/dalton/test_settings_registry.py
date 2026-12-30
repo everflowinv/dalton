@@ -144,7 +144,7 @@ _DALTON_ROUTE_PROTOCOL_FIELDS: dict[tuple[str, str], frozenset[str]] = {
 # Compare-and-set tokens on ThreadUpdateRequest: the client sends the value it last
 # saw so a background autosave cannot overwrite a newer pick; they are not settings.
 _THREAD_NON_SETTING_FIELDS: frozenset[str] = frozenset(
-    {"expected_llm_model", "expected_reasoning_effort", "expected_fast_mode"}
+    {"expected_llm_model", "expected_reasoning_effort", "expected_speed"}
 )
 
 # Virtual JSON/Markdown file prefixes editable by Chief of Staff through file tools.
@@ -162,6 +162,7 @@ _KNOWN_FRONTEND_PREF_ZOD_FILES: dict[str, str] = {
     "lib/modelPreferences.ts": "model_preference_schemas",
     "packs/finance/welcome/profile.ts": "profile_fields",
     "pages/Onboarding/onboardingPrefsSchema.ts": "other_preference_subschema:onboarding",
+    "pages/Onboarding/mirror.ts": "local_storage_only:mirrorSchema",
     "lib/dashboards/saved.ts": "other_preference_subschema:custom_dashboards",
     "lib/appBridge/useAppScopes.ts": "other_preference_subschema:app_scopes",
     "hooks/useClaudeCodePlan.ts": "local_storage_only:hiddenNearingsSchema",

@@ -1272,6 +1272,7 @@ _BASE_SERVER_ONLY_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "PARALLEL_API_KEY",
         "FIRECRAWL_API_KEY",
         "DAYTONA_API_KEY",
+        "DAYTONA_V2_API_KEY",
         "E2B_API_KEY",
         "DALTON_DISCORD_BOT_TOKEN",
         "GOOGLE_API_KEY",

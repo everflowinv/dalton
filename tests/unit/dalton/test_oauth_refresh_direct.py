@@ -156,11 +156,11 @@ async def test_rebuild_keeps_the_speed_the_refused_client_ran_at(
 ) -> None:
     from langchain_openai import ChatOpenAI
 
-    from src.llms.client_copy import at_standard_speed, mark_fast
+    from src.llms.client_copy import at_standard_speed, mark_speed
 
     fast = ChatOpenAI(model="m", api_key="k", service_tier="priority")
-    mark_fast(fast, {"service_tier": None})
-    spec = OAuthRebuildSpec(user_id="u1", model_name="m", provider="codex-oauth", fast=True)
+    mark_speed(fast, "fast", {"service_tier": None})
+    spec = OAuthRebuildSpec(user_id="u1", model_name="m", provider="codex-oauth", speed="fast")
     client = tag_oauth_client(fast, spec)
     if slowed:
         client = at_standard_speed(client)
@@ -170,4 +170,4 @@ async def test_rebuild_keeps_the_speed_the_refused_client_ran_at(
 
     await oauth_refresh.rebuild_oauth_client(client)
 
-    assert resolve.await_args.args[0].fast is not slowed
+    assert resolve.await_args.args[0].speed == ("standard" if slowed else "fast")

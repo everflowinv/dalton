@@ -30,6 +30,7 @@ from src.server.app.workspace_files import file_refs
 from src.server.services import member_grants
 from src.server.services.history.replay import lines as replay_lines
 from src.server.utils import api as auth_api
+from tests.unit.dalton.own_computer_fixtures import workspaces_are_on_provided_computers  # noqa: F401
 
 WS_ID = "11111111-1111-4111-8111-111111111111"
 OTHER_WS_ID = "99999999-9999-4999-8999-999999999999"
@@ -1482,7 +1483,7 @@ async def test_load_thread_message_texts_reuses_single_pool_connection_for_borro
                     "workspace_id": WS_ID,
                     "llm_model": None,
                     "reasoning_effort": None,
-                    "fast_mode": None,
+                    "speed": None,
                     "title": "Source",
                     "created_at": None,
                     "has_personal_integration_data": False,

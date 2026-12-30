@@ -571,6 +571,9 @@ class TestPlaceRowProfileRoutingAndTransferHeaders:
         _clear_signing_env(monkeypatch)
         monkeypatch.setenv("APP_ENV", "core")
         monkeypatch.delenv("DALTON_PROFILE", raising=False)
+        from src.config import env as env_mod
+
+        monkeypatch.setattr(env_mod, "SERVER_SANDBOX_URL", "http://backend:8000")
         monkeypatch.setenv("SERVER_SANDBOX_URL", "http://backend:8000")
         monkeypatch.setenv(
             "DALTON_CHAT_UPLOAD_SIGNING_SECRET", "core-relay-secret-0123456789abcdef"

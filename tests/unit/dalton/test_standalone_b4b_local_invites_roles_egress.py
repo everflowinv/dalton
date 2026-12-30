@@ -933,9 +933,15 @@ async def test_coverage_units_action_flags_match_write_permission_in_local_mode(
     assert coverage_units.is_coverage_multiuser_auth_enabled() is True
     assert units_view._is_multiuser_auth_enabled() is True
 
-    # 1. PM viewing bound unit owned by an internal member:
+    # 1. PM viewing bound unit owned by an internal member on a cloud computer:
     #    flags say can_unbind/can_archive == True AND write is allowed.
-    ws_row = {"workspace_id": "ws-1", "user_id": "analyst-1", "status": "active", "is_home": False}
+    ws_row = {
+        "workspace_id": "ws-1",
+        "user_id": "analyst-1",
+        "status": "active",
+        "is_home": False,
+        "computer_kind": "docker",
+    }
     classify_mock = create_autospec(access_tiers.classify_owner_tier, return_value="internal")
     monkeypatch.setattr(access_tiers, "classify_owner_tier", classify_mock)
 
@@ -951,9 +957,31 @@ async def test_coverage_units_action_flags_match_write_permission_in_local_mode(
         web_level="ro",
         is_pm=True,
         workspace_owner_tier="internal",
+        workspace_computer_kind="docker",
     )
     assert flags_internal == {"can_bind": False, "can_unbind": True, "can_archive": True}
     await coverage_units._require_ws_write(ws_row, "admin-1", is_pm=True)
+
+    # 1b. Same internal member workspace moved to ssh: PM loses write & UI flags immediately.
+    ssh_ws_row = {**ws_row, "computer_kind": "ssh"}
+    assert await coverage_units.can_write_bound_unit_workspace(ssh_ws_row, "admin-1", is_pm=True) is False
+    flags_ssh = units_view._compute_unit_action_flags(
+        user_id="admin-1",
+        lead_uid="analyst-1",
+        created_by_uid="analyst-1",
+        ws_id="ws-1",
+        ws_active=True,
+        ws_owner="analyst-1",
+        readable=True,
+        web_level="ro",
+        is_pm=True,
+        workspace_owner_tier="internal",
+        workspace_computer_kind="ssh",
+    )
+    assert flags_ssh == {"can_bind": False, "can_unbind": False, "can_archive": False}
+    with pytest.raises(coverage_units._WorkspaceAccessError) as exc_ssh:
+        await coverage_units._require_ws_write(ssh_ws_row, "admin-1", is_pm=True)
+    assert exc_ssh.value.unit_error_code == "workspace_hidden"
 
     # 2. Member is demoted to external: BOTH action flags become False AND write is refused!
     classify_mock.return_value = "external"
@@ -969,6 +997,7 @@ async def test_coverage_units_action_flags_match_write_permission_in_local_mode(
         web_level="rw",
         is_pm=True,
         workspace_owner_tier="external",
+        workspace_computer_kind="docker",
     )
     assert flags_demoted == {"can_bind": False, "can_unbind": False, "can_archive": False}
     with pytest.raises(coverage_units._WorkspaceAccessError) as exc_ext:
@@ -1342,6 +1371,7 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             "workspace_owner_id": "owner-a",
             "workspace_status": "active",
             "workspace_config": {},
+            "workspace_computer_kind": "docker",
         },
         {
             "unit_id": "u-private-2",
@@ -1356,6 +1386,7 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             "workspace_owner_id": "owner-a",
             "workspace_status": "active",
             "workspace_config": {},
+            "workspace_computer_kind": "docker",
         },
         {
             "unit_id": "u-rw-3",
@@ -1370,6 +1401,7 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             "workspace_owner_id": "owner-b",
             "workspace_status": "active",
             "workspace_config": {},
+            "workspace_computer_kind": "docker",
         },
         {
             "unit_id": "u-ext-4",
@@ -1384,6 +1416,7 @@ async def test_build_units_view_batches_non_admin_write_checks_by_owner(monkeypa
             "workspace_owner_id": "owner-ext",
             "workspace_status": "active",
             "workspace_config": {},
+            "workspace_computer_kind": "docker",
         },
     ]
 

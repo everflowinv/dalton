@@ -837,7 +837,12 @@ def test_image_rebuilt_for_python_and_chart_render_inputs_with_candidate_tag_and
             "docker:compose_up:compose -p dalton-langalpha -f docker-compose.yml -f docker-compose.dalton.yml up -d --no-deps --no-build --force-recreate backend crawler"
         )
 
-        assert idx_tag_rb < idx_build < idx_run < idx_promote < idx_fe_start < idx_recreate, (
+        # The tunnel gateway runs the same image, so a new one reaches it too, after the backend.
+        idx_gateway = events.index(
+            "docker:compose_up:compose -p dalton-langalpha -f docker-compose.yml -f docker-compose.dalton.yml --profile ssh-gateway up -d --no-deps --no-build --force-recreate ssh-gateway"
+        )
+
+        assert idx_tag_rb < idx_build < idx_run < idx_promote < idx_fe_start < idx_recreate < idx_gateway, (
             f"Unexpected order for case {idx}: {events}"
         )
         assert not any(e.startswith("docker:restart:") for e in events)
