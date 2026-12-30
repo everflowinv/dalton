@@ -119,6 +119,7 @@ def get_capabilities_payload() -> dict[str, Any]:
     """Build the read-only ``GET /api/v1/dalton/capabilities`` response payload."""
     from src.config.env import LANGALPHA_DATA_ENABLED
     from src.config.features import system_flag
+    from src.dalton.bot_profiles import finance_components
     from src.dalton.plugin_loader import load_declared_bot_presets
     from src.dalton.settings import (
         get_brand_name,
@@ -148,5 +149,7 @@ def get_capabilities_payload() -> dict[str, Any]:
         "market_watch_skill": active_feature_skill("market_watch"),
         # Plugin-declared bot creation presets (empty when bots feature is off).
         "bot_presets": load_declared_bot_presets() if system_flag("bots").enabled else [],
+        # What Workspace settings switches off, or on, as the finance connectors and skills.
+        "finance_components": finance_components(),
     }
 

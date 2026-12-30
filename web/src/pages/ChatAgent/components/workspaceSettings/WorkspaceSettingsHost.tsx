@@ -6,7 +6,7 @@ import { OverlayPortal } from '@/components/ui/overlay-portal';
 const WorkspaceSettings = lazy(
   withCopy(
     async () => ({ default: (await import('./WorkspaceSettings')).WorkspaceSettings }),
-    ['mcp', 'plugins', 'vault'],
+    ['dalton', 'mcp', 'plugins', 'vault'], // DALTON-HOOK(finance-toggle)
   ),
 );
 

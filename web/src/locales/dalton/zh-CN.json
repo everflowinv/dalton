@@ -700,5 +700,10 @@
     "unbindSuccess": "已代 {{member}} 解除微信连接，并记入操作记录。",
     "unbinding": "正在处理…",
     "updatedMeta": "更新：{{time}}"
+  },
+  "workspaceSettings": {
+    "financeOff": "关闭金融类",
+    "financeOn": "开启金融类",
+    "financeHint": "只开关系统自带的金融类，你和团队自己添加的不变。开启时会全部打开。"
   }
 }

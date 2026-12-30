@@ -120,6 +120,8 @@ export interface CapabilitiesApiResponse {
   market_watch_skill?: string | null;
   // DALTON-HOOK(bot-presets): plugin-declared bot creation presets (`[]` when bots feature is off or none declared)
   bot_presets?: BotPreset[];
+  /** The finance connectors and skills that ship with the app. */
+  finance_components?: { connectors: string[]; skills: string[] };
 }
 
 /** The deployment switches saved beside the capability list. */
@@ -257,6 +259,8 @@ export interface UseCapabilitiesResult {
   marketWatchSkill?: string | null;
   // DALTON-HOOK(bot-presets): plugin-declared bot creation presets (`[]` unless capabilities response is ready)
   botPresets?: readonly BotPreset[];
+  /** This session's answer only; undefined until it is in. */
+  financeComponents?: CapabilitiesApiResponse['finance_components'];
   /**
    * True while the first request is in flight with nothing saved to show
    * (`status === 'loading'`), so views can hold a placeholder rather than
@@ -380,6 +384,7 @@ export function useCapabilities(options: { enabled?: boolean } = {}): UseCapabil
     marketWatchSkill,
     // DALTON-HOOK(bot-presets): expose live preset list
     botPresets,
+    financeComponents: query.data?.finance_components,
     isLoading,
     isLoaded,
     isCoreBuild: isCoreProfileBuild,

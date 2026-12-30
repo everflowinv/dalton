@@ -701,5 +701,10 @@
     "unbindSuccess": "Disconnected {{member}}'s personal WeChat and logged the audit entry.",
     "unbinding": "Processing…",
     "updatedMeta": "Updated: {{time}}"
+  },
+  "workspaceSettings": {
+    "financeOff": "Turn finance off",
+    "financeOn": "Turn finance on",
+    "financeHint": "Switches only the finance items that come with the app. Items you or your team added stay as they are. Turning finance on switches on every one of them."
   }
 }
