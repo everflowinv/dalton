@@ -64,9 +64,9 @@ Dalton supports Feishu (`feishu`), Discord (`discord`), and personal WeChat
 
 | Field | Meaning |
 |-------|---------|
-| `default` | The workspace a chat runs in when it has no entry in its app's `chats`: `workspace_id` null is the Chief of Staff, who answers from Home; an id is that workspace, where its Analyst answers. |
+| `default` | The workspace the user's direct messages run in on an app whose `chats` has no `<app>:@me` entry: `workspace_id` null is the Chief of Staff, who answers from Home; an id is that workspace, where its Analyst answers. |
 | `<app>` | One key per connected app (`feishu`, `discord`, `weixin`). Connecting or removing an app happens in the app, not here: keep every key. |
-| `<app>.chats` | Per chat address: `workspace_id`, null for the Chief of Staff. Applies to new threads started in that chat; a thread already running keeps its workspace. A chat with no entry follows `default`. |
+| `<app>.chats` | Per chat address: `workspace_id`, null for the Chief of Staff. `<app>:@me` is the user's direct messages: they start in that workspace and return to it after six quiet hours, unless the user is talking to a Bot. Until then a conversation already going stays where it is; to switch at once, the user sends `/workspace <name>` there. Group chats start with the Chief of Staff. |
 | `<app>.preferred` | Where to send on this app when the user names only the app. `null` means the user's direct messages. A preferred chat counts as allowed. |
 | `<app>.automation_output` | Per workspace id: the chat that automation results from that workspace go to on this app. |
 | `<app>.agent_messages` | `enabled`: whether you may message the user on this app at all. `allowed`: the shared chats you may send to, besides the conversation you are in and the user's direct messages. |
@@ -89,7 +89,7 @@ messages only).
   preferred chat on your own initiative.
 - Take addresses from `available.json` or `la message targets`; never
   make one up.
-- Removing a chat's entry makes it follow `default`; removing an address
+- Removing the `<app>:@me` entry makes direct messages follow `default`; removing an address
   from `allowed` takes away your reach there.
 - The messaging service checks every save. A refused save is an error listing
   each problem, and nothing is saved: fix them all and save again.

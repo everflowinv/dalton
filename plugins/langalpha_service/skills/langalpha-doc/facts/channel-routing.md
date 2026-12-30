@@ -12,7 +12,7 @@
 - Send `/stop` by itself to stop the active reply in that conversation.
 - Send slash commands as a single line.
 - While a reply is running, a follow-up message in the same conversation joins that thread.
-- When a workspace is selected, after 6 hours of inactivity the next message returns to Home in a new thread; a thread in Home continues.
+<!-- DALTON-HOOK(dm-default-workspace): a DM returns to its default workspace -->- After 6 hours of inactivity the next message returns to the default place in a new thread; a thread already there continues. The default is Home, or in a DM the workspace set for it in `.agents/user/channels/channels.json`. A selected Bot stays selected.
 - A result handed off to an Analyst returns to the conversation where the request started.
 - To start chatting, link your chat account first: <!-- DALTON_CAP:channel_feishu|channel_discord -->generate a bind code in Settings → Messaging & Channels and send `/bind <CODE>` in a DM on <!-- DALTON_CAP:channel_feishu -->Feishu<!-- /DALTON_CAP --><!-- DALTON_CAP:channel_feishu,channel_discord --> or <!-- /DALTON_CAP --><!-- DALTON_CAP:channel_discord -->Discord<!-- /DALTON_CAP --> (send `/unbind` to disconnect)<!-- /DALTON_CAP --><!-- DALTON_CAP:channel_feishu,channel_weixin|channel_discord,channel_weixin -->; <!-- /DALTON_CAP --><!-- DALTON_CAP:channel_weixin -->scan the QR code in Settings → Messaging & Channels to link personal WeChat (send `/unbind` to disconnect)<!-- /DALTON_CAP -->.
 <!-- DALTON_CAP:channel_feishu|channel_discord -->- In a group chat, each linked internal member has their own conversation.

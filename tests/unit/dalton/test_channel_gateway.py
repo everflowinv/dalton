@@ -964,7 +964,9 @@ class InMemoryChannelStore:
                         "override_workspace_id": None,
                         "pending_interrupt": None,
                         "selection_initialized_at": now if has_init else None,
-                        "last_conversation_activity_at": now if has_init else None,
+                        "last_conversation_activity_at": (
+                            now if "last_conversation_activity_at" in norm else None
+                        ),
                         "updated_at": now,
                     }
                     return [{"platform": plat}] if "RETURNING" in norm else []

@@ -1945,7 +1945,7 @@ async def _seed_real_http_discord_fixture(
     await cg_db.update_user_channel_settings(
         user_id=user_a,
         settings={
-            "default": {"workspace_id": ws_a1},
+            "default": {"workspace_id": None},
             "discord": {
                 "preferred": "discord:@me",
                 "automation_output": {ws_a1: parent_addr},
