@@ -9,11 +9,11 @@ Pins the contract that callers depend on so the FMP stable-API migration
   4. Fundamentals MCP tools
   5. Macro MCP tools
   6. Price-data MCP tools (FMP fallback paths)
-  7. LangChain fetcher functions in src/tools/market_data/implementations.py
+  7. LangChain fetcher functions in src/tools/market_data/
   8. SEC earnings-call fetcher
 
 Each test asserts on the consumer-facing shape — the field names that
-downstream code in implementations.py / fundamentals_mcp_server.py /
+downstream code in tools/market_data/ / fundamentals_mcp_server.py /
 server REST handlers actually destructure. A successful run before and
 after migration proves no caller has regressed.
 
@@ -52,10 +52,7 @@ async def _reset_fmp_state():
     """
     import src.data_client.registry as registry
     import src.data_client.fmp as src_fmp
-    try:
-        import data_client.fmp as bare_fmp  # may not exist on all paths
-    except ImportError:
-        bare_fmp = None
+    import data_client.fmp as bare_fmp
 
     registry._financial_data_provider = None
     yield
@@ -65,7 +62,7 @@ async def _reset_fmp_state():
     if src_fmp._fmp_client is not None:
         await src_fmp._fmp_client.close()
         src_fmp._fmp_client = None
-    if bare_fmp is not None and bare_fmp._fmp_client is not None:
+    if bare_fmp._fmp_client is not None:
         await bare_fmp._fmp_client.close()
         bare_fmp._fmp_client = None
     registry._financial_data_provider = None
@@ -174,7 +171,6 @@ class TestFinancialDataSourceContract:
         assert isinstance(data, list) and len(data) > 0
         row = data[0]
         assert row.get("symbol") == SYMBOL
-        # Consumer (implementations.py L1148-1152, L2227-2231) reads
         # Stable returns date + epsActual/epsEstimated; fiscalDateEnding is dropped.
         assert "date" in row
         assert "epsActual" in row

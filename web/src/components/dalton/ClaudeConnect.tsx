@@ -11,7 +11,7 @@ import { initiateClaudeOAuth, submitClaudeCallback } from '@/lib/dalton/claudeOA
 import { useCredentialScope } from '@/lib/dalton/credentialRoutes';
 import { SubscriptionBefore } from '@/components/modelAccess/SubscriptionBefore';
 import { FlowFailure, OpenProviderLink, StepRow } from '@/components/modelAccess/parts';
-import { countdown } from '@/components/modelAccess/countdown';
+import { formatCountdown } from '@/lib/elapsed';
 import { checkClaudePaste, type PasteShape } from './claudePaste';
 
 /** Refusals worded here; any other code reads as `unknown`. */
@@ -219,7 +219,7 @@ export function ClaudeConnect({
           {t(phase.opened ? 'dalton:claudeOAuth.openAgain' : 'dalton:claudeOAuth.open')}
         </OpenProviderLink>
         <span className="text-xs" style={{ color: 'var(--color-text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>
-          {t('dalton:claudeOAuth.expiresIn', { time: countdown(phase.deadline - now) })}
+          {t('dalton:claudeOAuth.expiresIn', { time: formatCountdown(phase.deadline - now) })}
         </span>
       </div>
 

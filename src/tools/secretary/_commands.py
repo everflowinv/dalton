@@ -16,18 +16,12 @@ from langgraph.types import Command, interrupt
 
 from harness.agent.wire import USER_REPLIED, read_decision
 
-try:
-    from langchain.tools import InjectedToolCallId
-except ImportError:
-    from langchain_core.tools import InjectedToolCallId
-
 logger = logging.getLogger(__name__)
 
 # DALTON-HOOK(computer-cli-tokens-off): retain server-side CoS command helpers.
 __all__ = [
     "HANDOFF_INTERRUPT_TYPE",
     "HANDOFF_TOOL_NAME",
-    "InjectedToolCallId",
     "decline_command",
     "decline_handoff_command",
     "decline_routing_command",

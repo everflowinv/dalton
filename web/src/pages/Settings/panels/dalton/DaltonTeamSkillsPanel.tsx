@@ -255,7 +255,6 @@ export default function DaltonTeamSkillsPanel() {
                     key={skill.name}
                     mark={<BrandMark name={skill.name} kind="skill" size="md" />}
                     name={skill.name}
-                    label={t('settings:dalton.teamSkills.viewAria', { name: skill.name })}
                     meta={command ? <CommandChip command={command} /> : null}
                     line={skill.description || null}
                     onOpen={() => openPreview(skill)}
@@ -321,7 +320,6 @@ export default function DaltonTeamSkillsPanel() {
                     key={skill.name}
                     mark={<BrandMark name={skill.name} kind="skill" size="md" />}
                     name={skill.name}
-                    label={t('settings:dalton.teamSkills.viewAria', { name: skill.name })}
                     meta={command ? <CommandChip command={command} /> : null}
                     line={skill.description || null}
                     trailing={

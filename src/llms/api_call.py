@@ -672,32 +672,21 @@ async def make_api_call(
                 response_with_raw = await client.ainvoke(messages)
 
             token_info = {}
-
-            # Extract the parsed response and raw response
-            # Check if response_with_raw is not None before checking if it's a dict
-            if response_with_raw is not None and isinstance(response_with_raw, dict) and 'raw' in response_with_raw:
-                raw_response = response_with_raw['raw']
-                if raw_response is not None:
-                    token_info = extract_token_usage(raw_response)
-                    # DALTON-HOOK(complete-parse-failure-billing): record native raw call usage even if parsed is None.
-                    _record_collected_usage(token_info, capture=native_capture)
-                    if token_info:
-                        raw_token_info = {
-                            k: v
-                            for k, v in token_info.items()
-                            if isinstance(v, (int, float)) and not isinstance(v, bool)
-                        }
-                response = response_with_raw.get('parsed')
-                if response is None:
-                    # Parsing failed, fall back to manual parsing outside exception handler
-                    native_failed = True
-            else:
-                # Fallback to direct response if include_raw didn't work
-                # DALTON-HOOK(complete-parse-failure-billing): track direct structured-output upstream call.
-                client = llm.with_structured_output(response_schema, **structured_output_kwargs(llm))  # DALTON-HOOK(structured-output-method)
-                with _track_upstream_call(**_call_identity_kwargs) as direct_capture:
-                    native_captures.append(direct_capture)
-                    response = await client.ainvoke(messages)
+            raw_response = response_with_raw['raw']
+            if raw_response is not None:
+                token_info = extract_token_usage(raw_response)
+                # DALTON-HOOK(complete-parse-failure-billing): record native raw call usage even if parsed is None.
+                _record_collected_usage(token_info, capture=native_capture)
+                if token_info:
+                    raw_token_info = {
+                        k: v
+                        for k, v in token_info.items()
+                        if isinstance(v, (int, float)) and not isinstance(v, bool)
+                    }
+            response = response_with_raw['parsed']
+            if response is None:
+                # Parsing failed, fall back to manual parsing outside exception handler
+                native_failed = True
 
             if not native_failed:
                 if return_token_usage:
@@ -805,27 +794,12 @@ async def make_api_call(
 
                 # Try to extract and parse JSON
                 if isinstance(content, str):
-                    # Look for JSON structure in the content
-                    # Try multiple extraction strategies
-                    json_str = None
-
-                    # Strategy 1: Find complete JSON object
+                    # The outermost braces, whatever prose or code fence surrounds them
                     start_idx = content.find('{')
                     end_idx = content.rfind('}') + 1
                     if start_idx != -1 and end_idx > start_idx:
-                        json_str = content[start_idx:end_idx]
-
-                    # Strategy 2: Look for code blocks with JSON
-                    if not json_str:
-                        json_pattern = r'```(?:json)?\s*(\{.*?\})\s*```'
-                        import re
-                        match = re.search(json_pattern, content, re.DOTALL)
-                        if match:
-                            json_str = match.group(1)
-
-                    if json_str:
                         # Parse JSON and validate with schema
-                        data = json.loads(json_str)
+                        data = json.loads(content[start_idx:end_idx])
                         parsed = response_schema(**data)
 
                         # Add retry metadata to token info
@@ -870,51 +844,9 @@ async def make_api_call(
         # DALTON-HOOK(complete-parse-failure-billing): raise StructuredOutputParseError (ValueError
         # subclass) carrying `token_usage` so journal billing records all completed upstream calls.
         if return_token_usage:
-            raise StructuredOutputParseError(
-                error_msg + f" | Token usage: {total_token_info}",
-                token_usage=total_token_info,
-                retry_attempts=retry_count,
-            )
-        else:
-            raise StructuredOutputParseError(
-                error_msg,
-                token_usage=total_token_info,
-                retry_attempts=retry_count,
-            )
-    
-
-async def parse_structured_output(llm: object, text: str, schema_class: Optional[Type[BaseModel]] = None) -> Union[BaseModel, Dict[str, Any]]:
-    """
-    Asynchronously parse unstructured text into a structured format using an LLM.
-    
-    Args:
-        llm: The LLM instance to use for parsing
-        text: The text to parse
-        schema_class: The Pydantic schema class to parse into
-        
-    Returns:
-        Parsed structured output as a Pydantic model instance
-    """
-    if schema_class is None:
-        raise ValueError("schema_class parameter is required for parse_structured_output")
-    
-    system_prompt = f"You are a helpful assistant that understands and translates text to JSON format according to the following schema. {schema_class.model_json_schema()}"
-    user_prompt = f"{text}"
-    messages = create_messages(system_prompt, user_prompt)
-
-    try:
-        client = llm.with_structured_output(schema_class, **structured_output_kwargs(llm))  # DALTON-HOOK(structured-output-method)
-        response = await client.ainvoke(messages)
-        return response
-    except Exception as e:
-        # If structured output fails, try to parse manually
-        response = await llm.ainvoke(messages)
-        content = get_message_content(response)
-        # Try to parse JSON manually
-        import json
-        try:
-            data = json.loads(content)
-            return schema_class(**data)
-        except Exception:
-            raise e
-    
+            error_msg += f" | Token usage: {total_token_info}"
+        raise StructuredOutputParseError(
+            error_msg,
+            token_usage=total_token_info,
+            retry_attempts=retry_count,
+        )

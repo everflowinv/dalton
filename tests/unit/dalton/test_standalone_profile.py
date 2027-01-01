@@ -14,7 +14,7 @@ import pytest
 
 from harness.config.file_utils import load_yaml_config
 from harness.config.loaders import load_from_dict
-from src.config.core import clear_config_cache, load_infrastructure_config
+from src.config.core import clear_config_cache, get_infrastructure_config
 from src.dalton.llm.role_policy import (
     DaltonStartupConfigError,
     _load_default_agent_config,
@@ -208,7 +208,7 @@ class TestCoreAndEverflowOverlayParity:
         snapshots: list[dict[str, Any]] = []
         for app_env, dalton_profile in (("core", None), ("", "core")):
             _set_profile_env(monkeypatch, app_env=app_env, dalton_profile=dalton_profile)
-            infra = load_infrastructure_config(str(REPO_ROOT / "config.yaml"))
+            infra = get_infrastructure_config()
             agent_raw = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
             agent_cfg = load_from_dict(agent_raw)
             dalton_cfg = get_dalton_config()
@@ -352,7 +352,7 @@ class TestCoreAndEverflowOverlayParity:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         _set_profile_env(monkeypatch, app_env="dalton", dalton_profile=None)
-        infra_dalton = load_infrastructure_config(str(REPO_ROOT / "config.yaml"))
+        infra_dalton = get_infrastructure_config()
         agent_dalton = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
         dalton_cfg_dalton = get_dalton_config()
         role_cfg_dalton = _load_default_agent_config()
@@ -372,7 +372,7 @@ class TestCoreAndEverflowOverlayParity:
         assert role_cfg_dalton["llm"]["name"] == "gemini-4-neon-high-oauth"
 
         _set_profile_env(monkeypatch, app_env="", dalton_profile=None)
-        infra_empty = load_infrastructure_config(str(REPO_ROOT / "config.yaml"))
+        infra_empty = get_infrastructure_config()
         agent_empty = load_yaml_config(str(REPO_ROOT / "agent_config.yaml"), use_cache=False)
         dalton_cfg_empty = get_dalton_config()
         role_cfg_empty = _load_default_agent_config()

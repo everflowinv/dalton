@@ -9,6 +9,7 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tests.conftest import create_test_app
+from tests.unit.server.guard_lines import guard_lines
 
 pytestmark = pytest.mark.asyncio
 
@@ -127,13 +128,6 @@ async def test_search_query_is_bounded(client):
     search.assert_not_awaited()
 
 
-def _guard_lines(caplog, guard: str) -> list[str]:
-    return [
-        r.getMessage() for r in caplog.records
-        if r.getMessage().startswith(f"[guard:{guard}]")
-    ]
-
-
 @pytest.mark.parametrize(
     ("path", "route"),
     [
@@ -150,7 +144,7 @@ async def test_a_symbol_past_the_length_cap_is_logged_with_its_route(
     resp = await client.get(path)
 
     assert resp.status_code == 422
-    (line,) = _guard_lines(caplog, "market_data.symbol_length")
+    (line,) = guard_lines(caplog, "market_data.symbol_length")
     assert route in line and "A" * 40 not in line
 
 
@@ -163,7 +157,7 @@ async def test_too_many_exchange_filters_are_logged(client, caplog, monkeypatch)
         )
 
     assert resp.status_code == 422
-    (line,) = _guard_lines(caplog, "market_data.search_exchange_cap")
+    (line,) = guard_lines(caplog, "market_data.search_exchange_cap")
     assert "/api/v1/market-data/search/stocks" in line
 
 

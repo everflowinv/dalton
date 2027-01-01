@@ -685,7 +685,6 @@
       "builtinGroupTitle": "Built-in skills",
       "builtinReadonlyBadge": "Read-only",
       "builtinRowNote": "Built-in skill that ships with the system and is available in every workspace.",
-      "viewAria": "View contents of skill {{name}}",
       "deleteButton": "Remove",
       "deleteConfirmTitle": "Remove \"{{name}}\"?",
       "deleteConfirmDesc": "After removal, every member's computer will remove this skill on the next sync or boot. Any modified copy on a computer is kept as a disabled personal skill for that owner.",

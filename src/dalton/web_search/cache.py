@@ -7,17 +7,18 @@ not stored. A Redis miss or outage is a cache miss: the search still runs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from typing import Any, Mapping
+from urllib.parse import urlencode
 
-from src.utils.cache.cache_keys import CacheKeyBuilder
 from src.utils.cache.redis_cache import get_cache_client
 
 logger = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 15 * 60
-_KEYS = CacheKeyBuilder("dalton:search")
+_CACHE_NAMESPACE = "dalton:search"
 
 
 def _json_param(value: Any) -> str:
@@ -38,7 +39,11 @@ def search_cache_key(provider: str, params: Mapping[str, Any]) -> str:
         for key, value in params.items()
         if value is not None
     }
-    return _KEYS.build(provider, normalized, use_hash=True)
+    if not normalized:
+        return f"{_CACHE_NAMESPACE}:{provider}"
+    params_str = urlencode(sorted(normalized.items()))
+    digest = hashlib.md5(params_str.encode()).hexdigest()[:16]
+    return f"{_CACHE_NAMESPACE}:{provider}:{digest}"
 
 
 async def get_cached_search(key: str) -> tuple[Any, dict[str, Any]] | None:

@@ -287,6 +287,19 @@ export function PerModelMatrix({
             </thead>
             <tbody>
               {rows.map((model) => {
+                const resetButton = (
+                  <button
+                    type="button"
+                    onClick={() => drop(model)}
+                    aria-label={`${t('settings:modelTuning.resetModel')} ${model}`}
+                    title={t('settings:modelTuning.resetModel')}
+                    // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on row reset icon
+                    className="tap-target hover:opacity-70"
+                    style={{ color: 'var(--color-text-tertiary)' }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                );
                 if (unreachable.has(model)) {
                   return (
                     <tr key={model} className="max-md:[&>td]:border-t max-md:[&>td]:border-(--color-border-muted)" style={{ borderTop: '1px solid var(--color-border-muted)' }}>
@@ -299,17 +312,7 @@ export function PerModelMatrix({
                         <NotSupported label={t('settings:modelTuning.modelUnavailable')} />
                       </td>
                       <td className="py-2 px-px align-middle">
-                        <button
-                          type="button"
-                          onClick={() => drop(model)}
-                          aria-label={`${t('settings:modelTuning.resetModel')} ${model}`}
-                          title={t('settings:modelTuning.resetModel')}
-                          // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on row reset icon
-                          className="tap-target hover:opacity-70"
-                          style={{ color: 'var(--color-text-tertiary)' }}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
+                        {resetButton}
                       </td>
                     </tr>
                   );
@@ -423,17 +426,7 @@ export function PerModelMatrix({
                       </td>
                     )}
                     <td className="py-2 px-px align-middle">
-                      <button
-                        type="button"
-                        onClick={() => drop(model)}
-                        aria-label={`${t('settings:modelTuning.resetModel')} ${model}`}
-                        title={t('settings:modelTuning.resetModel')}
-                        // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on row reset icon
-                        className="tap-target hover:opacity-70"
-                        style={{ color: 'var(--color-text-tertiary)' }}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
+                      {resetButton}
                     </td>
                   </tr>
                 );

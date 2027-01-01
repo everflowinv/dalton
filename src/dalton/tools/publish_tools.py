@@ -17,7 +17,7 @@ from src.dalton.tools.knowledge_tools import (
     _extract_run_identity,
     _resolve_thread_origin,
 )
-from src.tools.secretary._commands import InjectedToolCallId
+from langchain_core.tools import InjectedToolCallId
 
 PublishKindLiteral = Literal[
     "initial_coverage",

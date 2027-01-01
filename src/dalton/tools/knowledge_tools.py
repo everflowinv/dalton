@@ -27,7 +27,7 @@ from src.dalton.knowledge.scenario_math import evaluate_underwriting, format_hur
 from src.dalton.knowledge.service import append_verdict, apply_update
 from src.server.database.pool import get_db_connection
 from src.server.utils.pg_sanitize import normalize_uuid
-from src.tools.secretary._commands import InjectedToolCallId
+from langchain_core.tools import InjectedToolCallId
 
 logger = logging.getLogger(__name__)
 

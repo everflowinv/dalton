@@ -1268,9 +1268,8 @@ async def test_resolve_phantom_resolves_pending_spares_origin_and_receipts():
     receipt_key = keys.rb_resolved_key("ptc-1")
     assert "g-PHANTOM" in cache.client.sets[receipt_key]
     assert cache.client.ttls[receipt_key] == phantoms.RESOLVED_RECEIPT_TTL
-    from src.server.contracts.handoff_keys import rb_done_key
 
-    assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
+    assert cache.client.lists[keys.rb_done_key("cos-1")] == ["rb-9"]
 
 
 @pytest.mark.asyncio
@@ -1279,7 +1278,6 @@ async def test_resolve_is_idempotent():
     no duplicate drained record, receipt/memberships already settled."""
     cache = _FakeCache()
     _seed_phantom(cache, ptr={"run_id": "rb-9"})
-    from src.server.contracts.handoff_keys import rb_done_key
 
     first = await phantoms.resolve_orphaned_watch(
         cache, "ptc-1", "cos-1", "u-1", fencer_gen="g-PHANTOM"
@@ -1290,7 +1288,7 @@ async def test_resolve_is_idempotent():
 
     assert first == (True, "rb-9")
     assert second == (True, None)
-    assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
+    assert cache.client.lists[keys.rb_done_key("cos-1")] == ["rb-9"]
     assert cache.kv[keys.origin_key("ptc-1")] is not None
 
 
@@ -1417,9 +1415,8 @@ async def test_resolve_records_drained_run_inside_the_script():
 
     assert (resolved, drained) == (True, "rb-9")
     rec.assert_not_awaited()
-    from src.server.contracts.handoff_keys import rb_done_key
 
-    assert cache.client.lists[rb_done_key("cos-1")] == ["rb-9"]
+    assert cache.client.lists[keys.rb_done_key("cos-1")] == ["rb-9"]
 
 
 @pytest.mark.asyncio
@@ -1502,9 +1499,8 @@ async def test_resolve_surrogate_clears_the_displaced_lineages_state():
     assert "ptc-1" not in cache.client.sets.get(
         keys.user_pending_key("u-1"), set()
     )
-    from src.server.contracts.handoff_keys import rb_done_key
 
-    assert cache.client.lists[rb_done_key("cos-1")] == ["rb-1"]
+    assert cache.client.lists[keys.rb_done_key("cos-1")] == ["rb-1"]
 
 
 @pytest.mark.asyncio
@@ -1536,9 +1532,8 @@ async def test_resolve_surrogate_drains_even_a_third_generations_pointer():
     assert "ptc-1" not in cache.client.sets.get(
         keys.user_pending_key("u-1"), set()
     )
-    from src.server.contracts.handoff_keys import rb_done_key
 
-    assert cache.client.lists[rb_done_key("cos-1")] == ["rb-0"]
+    assert cache.client.lists[keys.rb_done_key("cos-1")] == ["rb-0"]
 
 
 @pytest.mark.asyncio

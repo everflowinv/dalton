@@ -117,7 +117,7 @@ vi.mock('@/pages/ChatAgent/components/PublishDialog', () => ({
 
 import { OnboardingProvider, useOnboarding } from '@/pages/Onboarding/OnboardingProvider';
 import { GettingStartedLauncher } from '@/pages/Onboarding/engine/GettingStarted';
-import { DEPLOYED_TASKS } from '@/pages/Onboarding/registry';
+import { deployedTasksFor } from '@/pages/Onboarding/registry';
 import { useFileComments } from '@/pages/ChatAgent/components/filePanel/useFileComments';
 
 function Probe() {
@@ -192,7 +192,7 @@ describe('Dalton onboarding market task helpers', () => {
   });
 
   it('keeps visitRoute matching /market with or without symbol query', () => {
-    const market = DEPLOYED_TASKS.find((t) => t.id === 'market');
+    const market = deployedTasksFor().find((t) => t.id === 'market');
     expect(market?.visitRoute?.('/market', '')).toBe(true);
     expect(market?.visitRoute?.('/market', '?symbol=MSFT')).toBe(true);
     expect(market?.visitRoute?.('/dashboard', '')).toBe(false);

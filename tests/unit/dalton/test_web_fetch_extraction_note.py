@@ -64,7 +64,7 @@ async def test_web_fetch_returns_page_when_extraction_times_out_silently(
     )
 
     content, artifact = await web_fetch(
-        url="https://example.com/report", prompt="提取营收", use_cache=False, include_sitemap=False
+        url="https://example.com/report", prompt="提取营收", include_sitemap=False
     )
     assert content.startswith("未能抽取（TimeoutError）")
     assert page_markdown in content  # the page itself survives
@@ -116,7 +116,7 @@ async def test_web_fetch_returns_page_when_overall_deadline_expires_during_extra
     )
 
     content, artifact = await web_fetch(
-        url="https://example.com/report", prompt="提取营收", use_cache=False, include_sitemap=False
+        url="https://example.com/report", prompt="提取营收", include_sitemap=False
     )
     assert content.startswith("未能抽取（TimeoutError）")
     assert page_markdown in content
@@ -162,7 +162,6 @@ async def test_pdf_parse_timeout_wording_survives_the_empty_page_gate(
     content, artifact = await web_fetch(
         url="https://example.com/huge.pdf",
         prompt="提取营收",
-        use_cache=False,
         include_sitemap=False,
     )
     assert content == _PDF_PARSE_TIMEOUT_MESSAGE  # verbatim, not "empty page"

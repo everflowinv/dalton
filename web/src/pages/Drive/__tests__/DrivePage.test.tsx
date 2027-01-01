@@ -137,7 +137,6 @@ describe('Drive page: back from an open file, on a phone', () => {
   });
 
   it('drops a comparison with a version no longer kept from the address', async () => {
-    vi.mocked(getEntry).mockResolvedValue({ ...file, version: 3 } as never);
     setup('/drive?file=research%2Faapl.md&tab=changes&v=2&vs=9');
     vi.mocked(getEntry).mockResolvedValue({ ...file, version: 3 } as never);
     await vi.waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?file=research%2Faapl\.md&tab=changes&v=2$/));
@@ -210,7 +209,6 @@ describe('Drive page: back from an open file, on a phone', () => {
   // DALTON-HOOK(drive-long-history): plain files keep their version deep link and query versions.
   it('drops memo-only tabs from a plain file address while keeping its version deep link and querying versions', async () => {
     vi.mocked(listVersions).mockClear();
-    vi.mocked(getEntry).mockResolvedValue({ ...file, memo: null } as never);
     setup('/drive?file=research%2Faapl.md&tab=changes&v=3&vs=1');
     vi.mocked(getEntry).mockResolvedValue({ ...file, memo: null } as never);
     await vi.waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/drive\?file=research%2Faapl\.md&v=3$/));

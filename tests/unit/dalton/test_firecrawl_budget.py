@@ -179,7 +179,6 @@ class TestFirecrawl402MessagesAndBreakerNotice:
             url=url,
             prompt="summarize",
             model="test-model",
-            use_cache=False,
             include_sitemap=False,
         )
 

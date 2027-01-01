@@ -9,7 +9,7 @@
 import type { OnboardingProgress, OnboardingSetupOn as SetupOn } from '@/api/onboarding';
 // DALTON-HOOK(dalton-setup): Dalton builds never redirect to Mac pairing/handoff routes
 import { isDaltonBuild } from '@/config/brand';
-import { nextSetupPath, setupFinished, type SetupStep } from './setupSteps';
+import { SETUP_STEP_PATHS, setupFinished, type SetupStep } from './setupSteps';
 
 export interface OnboardingRouteInput {
   platform: boolean;
@@ -54,7 +54,7 @@ export function onboardingRoute(input: OnboardingRouteInput): OnboardingRoute {
     if (input.setupCompleted || input.next === 'done') return { kind: 'done' };
     // DALTON-HOOK(dalton-setup): treat legacy mac_pending and app ownership as browser in Dalton builds
     const owner = isDaltonBuild && (input.setupOn === 'mac_pending' || input.setupOn === 'app') ? 'browser' : input.setupOn;
-    return { kind: 'answers', next: input.next, nextPath: nextSetupPath(input.next), owner, unpaired: input.unpaired };
+    return { kind: 'answers', next: input.next, nextPath: SETUP_STEP_PATHS[input.next], owner, unpaired: input.unpaired };
   }
   if (!input.platform && !input.onboarded) return { kind: 'questions', unpaired: input.unpaired };
   return input.needsProvider ? { kind: 'provider' } : { kind: 'done' };

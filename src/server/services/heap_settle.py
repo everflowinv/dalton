@@ -11,14 +11,16 @@ Only while no run's task, computer wait or subagent writer is still going on
 this worker: a frozen object is never examined again, so a live turn's
 reference cycles frozen with the rest would outlive it. A turn still being
 set up before its run registers can be caught; it then counts as a turn run
-since, so the next settle frees what it left. Idle, the collect before the
-freeze frees the last turns' garbage. Some of what is alive then still dies
-later, a finished run's record a day on, and a frozen object that dies inside
-a reference cycle is never freed; so each freeze thaws the last one first,
-and the collect frees what died since. In between, settles skip unfreezing
-and only thaw once every ``_FULL_INTERVAL_S`` so each routine settle avoids
-rescanning the whole frozen heap. Rarer code paths keep loading for
-hours, so it freezes again after more turns, at most once per interval.
+since, so the next thaw frees what it left. Idle, the collect before the
+freeze frees the last turns' garbage. Rarer code paths keep loading for hours,
+so it freezes again after more turns, at most once per interval, walking only
+what is new since the last freeze.
+
+Some of what is frozen still dies later, such as the session of a computer
+that was restarted, and what dies inside a reference cycle is not freed while
+frozen, nor are the connections it holds. So every few hours a freeze thaws
+everything first. That collect walks the whole heap, about a second in which
+the worker serves nothing, which is why the others do not.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+import random
 import time
 
 from src.dalton.observability.loop_lag_window import heap_settle_window  # DALTON-HOOK(heap-settle-window)
@@ -36,41 +39,42 @@ logger = logging.getLogger(__name__)
 
 _CHECK_S = 60.0
 _INTERVAL_S = 1800.0
-_FULL_INTERVAL_S = 21600.0  # DALTON-HOOK(heap-settle-window): unfreeze + full rescan every 6h; incremental settle in between
+_THAW_S = 6 * 3600.0
 
 
 async def run() -> None:
     """Freeze at the first idle check after turns ran, then at most once per
-    ``_INTERVAL_S`` after more did."""
+    ``_INTERVAL_S`` after more did; thaw first once per ``_THAW_S``, turns or not."""
     executor = LocalRunExecutor.get_instance()
     tasks = BackgroundRegistryStore.get_instance()
     frozen_at_runs = executor.runs_started
-    frozen_at: float | None = None
-    full_settle_at: float | None = None  # DALTON-HOOK(heap-settle-window)
+    frozen_at = float("-inf")
+    thawed_at = time.monotonic()  # startup has just collected the whole heap
+    # Workers start together, and their thaws must not stop them all at once.
+    await asyncio.sleep(random.uniform(0, _CHECK_S))
     while True:
         await asyncio.sleep(_CHECK_S)
-        if executor.runs_started == frozen_at_runs:
-            continue
-        now = time.monotonic()  # DALTON-HOOK(heap-settle-window)
-        if frozen_at is not None and now - frozen_at < _INTERVAL_S:
+        now = time.monotonic()
+        thaw = now - thawed_at >= _THAW_S
+        if not thaw and (
+            executor.runs_started == frozen_at_runs or now - frozen_at < _INTERVAL_S
+        ):
             continue
         # The check and the freeze run with no await between them, so no
         # turn can start in between.
         if executor.has_live_runs() or tasks.has_live_tasks():
             continue
-        full_settle = full_settle_at is None or now - full_settle_at >= _FULL_INTERVAL_S  # DALTON-HOOK(heap-settle-window)
-        before = gc.get_freeze_count()
         started = time.perf_counter()
         with heap_settle_window():  # DALTON-HOOK(heap-settle-window)
-            if full_settle:  # DALTON-HOOK(heap-settle-window)
+            if thaw:
                 gc.unfreeze()
-            gc.collect()
+                thawed_at = now
+            found = gc.collect()
             gc.freeze()
-        frozen_at_runs, frozen_at = executor.runs_started, time.monotonic()
-        if full_settle:  # DALTON-HOOK(heap-settle-window)
-            full_settle_at = frozen_at
+        frozen_at_runs, frozen_at = executor.runs_started, now
+        # No count of what is frozen: taking it walks it all again.
         logger.info(
-            f"Froze {gc.get_freeze_count()} objects out of the GC, {before} before, "
-            f"after {frozen_at_runs} turns, in {(time.perf_counter() - started) * 1000:.0f} ms "
-            f"({'full' if full_settle else 'incremental'})"  # DALTON-HOOK(heap-settle-window)
+            f"Froze the idle heap out of the GC{' after a full thaw' if thaw else ''}: "
+            f"collected {found} dead objects "
+            f"in {(time.perf_counter() - started) * 1000:.0f} ms, after {frozen_at_runs} turns"
         )

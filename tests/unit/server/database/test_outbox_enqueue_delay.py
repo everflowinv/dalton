@@ -4,7 +4,7 @@ its payload's ``due_at``, which that build never reads, so across a deploy
 its drainer never claims one and nacks it dead."""
 
 import re
-from unittest.mock import AsyncMock, create_autospec  # DALTON-HOOK(backend-drain)
+from unittest.mock import create_autospec  # DALTON-HOOK(backend-drain)
 
 import pytest
 
@@ -32,7 +32,6 @@ def _statements(mock_cursor) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_the_delay_rides_into_next_retry_at(mock_connection, mock_cursor):
-    mock_cursor.execute = AsyncMock()
     await enqueue_hooks(
         mock_connection,
         run_id="run-1",

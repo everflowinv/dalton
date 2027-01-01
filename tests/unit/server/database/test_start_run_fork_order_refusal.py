@@ -39,28 +39,7 @@ FORK = ForkSpec(from_turn=2, checkpoint_id="ckpt-1", branch_tip="ckpt-tip")
 #: The orders a fork refuses are finance's; with no finance nothing is refused.
 finance = pytest.mark.pack("finance")
 
-
-@pytest.fixture(autouse=True)
-def _no_steers_to_keep():
-    """The fork's steer lift and the move fence read the cursor; these tests
-    script it for the guards alone."""
-    with (
-        patch(
-            "src.server.database.workspace.workspace_is_moving",
-            new=AsyncMock(return_value=False),
-        ),
-        # DALTON-HOOK(personal-integrations): the purge fence reads the cursor too
-        patch(
-            "src.dalton.services.purge_fence.assert_thread_not_purging_tx",
-            autospec=True,
-        ),
-        patch(
-            "src.server.database.runs.lifecycle.lift_fork_steers",
-            new=AsyncMock(return_value=([], None)),
-        ),
-        patch("src.server.database.runs.lifecycle.land_fork_steers", new=AsyncMock()),
-    ):
-        yield
+pytestmark = pytest.mark.usefixtures("no_steers_to_keep")
 
 
 async def _start(conn):

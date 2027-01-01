@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { queryOptions, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
@@ -252,7 +252,6 @@ export async function waitForServerTools(
   }
 }
 
-/** Discovered tools for one catalog server — powers the detail overlay. */
 /** The organization's connectors, read only for an account that belongs to
  *  one: everyone else has none, and the page renders as it always has. */
 export function useOrgConnectors(options?: { enabled?: boolean }) {
@@ -268,6 +267,7 @@ export function useOrgConnectors(options?: { enabled?: boolean }) {
   });
 }
 
+/** Discovered tools for one catalog server, for the detail overlay. */
 export function useMcpCatalogServerTools(name: string | null) {
   return useQuery({
     queryKey: queryKeys.mcp.serverTools(name ?? ''),

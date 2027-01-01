@@ -130,7 +130,6 @@ export function persistentClosed(
     && turns.some((turn) => turn.id !== model || turn.effort !== PERSISTENT);
 }
 
-
 /** The levels an effort control lists, weakest first. A stored level the
  *  ladder no longer offers stays listed, or the setting could not be cleared. */
 export function effortOptions(efforts: readonly string[], stored: string): string[] {

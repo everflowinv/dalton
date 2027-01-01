@@ -284,7 +284,7 @@ flowchart TD
 2. **单人 `oss` 统一身份本机直连门控、属主媒体可信来源签发与公开受控媒体路由（`src/dalton/auth/dispatch.py` + `src/dalton/share_media.py`）**：
    - **统一身份依赖收口无密钥单人 `oss` 本机回环校验（闭合 `owner_requests.py:28` 远程穿透缺口，跨部署影响见第 8 节）**：
      - 在 `src/dalton/auth/dispatch.py` 实现单一权威校验函数 `is_trusted_oss_local_owner(scope)` 与 `verify_oss_local_owner(scope)`，并由统一身份依赖中 `HOST_MODE == "oss"` 且认证模式 `get_dalton_auth_mode() == "oss"` 的全部分支统一调用：
-       1. 直接 JWT 依赖：`src/server/auth/jwt_bearer.py` 的 `verify_jwt_token`（`:220-229`）与 `get_current_auth_info`（`:254-263`）；
+       1. 直接 JWT 依赖：`src/server/auth/jwt_bearer.py` 的 `get_current_auth_info`；
        2. 标准会话与作用域身份依赖：`src/server/utils/api.py` 的 `get_user_id_any_state`（`:188-199`，统一支撑 `get_current_user_id`、`CurrentUserId`、`AnyStateUserId`、`get_stamp_auth` 以及 `src/server/dependencies/principal.py:216` 的 `ReadUserId` / `RunUserId` / `WorkspaceWriteUserId`）与 `get_optional_user_id`（`:283-301`，校验未通过且无有效 Bearer 令牌时返回 `None` 匿名态，保证 `/s/*`、`/a/*`、`/api/v1/public/*` 公开分享路由经边缘反代照常匿名可访问）；
        3. WebSocket 握手鉴权：`src/server/auth/ws_auth.py` 的 `authenticate_websocket`（`:49-63`，在 `websocket.accept()` 前校验未通过时，优先经 Uvicorn〔基于 ASGI 的 Python Web 服务器〕支持的 ASGI〔Asynchronous Server Gateway Interface，Python 异步服务端网关接口〕`websocket.http.response` 扩展调用 `websocket.send_denial_response` 直接返回 HTTP `401`，测试桩缺少该扩展时回退 `1008` 策略码关闭连接并抛出 `WebSocketException`）；
        4. 服务端自派发与部署引导守卫：`src/server/app/threads/messaging.py` 的 `_is_service_request`（`:368-371`）与 `src/server/app/deployment_setup.py` 的 `_owner_only`（`:34`）。

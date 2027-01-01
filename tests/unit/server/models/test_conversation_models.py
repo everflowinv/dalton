@@ -1,7 +1,7 @@
 """Tests for conversation / thread management Pydantic models.
 
-Covers models in src/server/models/conversation.py including thread list items,
-messages, sharing, and feedback request/response.
+Covers models in src/server/models/conversation.py including thread list
+items, messages, share permissions, feedback and thread update requests.
 """
 
 from datetime import datetime, timezone
@@ -13,11 +13,8 @@ from src.server.models.conversation import (
     FeedbackRequest,
     SharePermissions,
     ThreadExternalIdRequest,
-    ThreadShareRequest,
-    ThreadShareResponse,
     ThreadUpdateRequest,
     WorkspaceThreadListItem,
-    WorkspaceThreadsListResponse,
 )
 
 
@@ -30,21 +27,7 @@ NOW = datetime.now(timezone.utc)
 
 
 class TestWorkspaceThreadListItem:
-    """Thread list item construction and defaults."""
-
-    def test_valid_minimal(self):
-        item = WorkspaceThreadListItem(
-            thread_id="t-1",
-            workspace_id="ws-1",
-            thread_index=0,
-            current_status="completed",
-            created_at=NOW,
-            updated_at=NOW,
-        )
-        assert item.is_shared is False
-        assert item.title is None
-        assert item.first_query_content is None
-        assert item.msg_type is None
+    """Thread list item validation."""
 
     def test_required_fields(self):
         with pytest.raises(ValidationError) as exc_info:
@@ -56,15 +39,6 @@ class TestWorkspaceThreadListItem:
             )
         errors = exc_info.value.errors()
         assert any(e["loc"] == ("workspace_id",) for e in errors)
-
-
-class TestWorkspaceThreadsListResponse:
-    """Paginated thread list response."""
-
-    def test_defaults(self):
-        resp = WorkspaceThreadsListResponse(limit=20, offset=0)
-        assert resp.threads == []
-        assert resp.total == 0
 
 
 # ---------------------------------------------------------------------------
@@ -110,37 +84,6 @@ class TestSharePermissions:
         perms = SharePermissions(allow_files=True, allow_download=False)
         assert perms.allow_files is True
         assert perms.allow_download is False
-
-
-# ---------------------------------------------------------------------------
-# ThreadShareRequest / ThreadShareResponse
-# ---------------------------------------------------------------------------
-
-
-class TestThreadShareRequest:
-    """ThreadShareRequest validation."""
-
-    def test_enable_sharing(self):
-        req = ThreadShareRequest(is_shared=True)
-        assert req.is_shared is True
-        assert req.permissions is None
-
-    def test_with_permissions(self):
-        req = ThreadShareRequest(
-            is_shared=True,
-            permissions=SharePermissions(allow_files=True),
-        )
-        assert req.permissions.allow_files is True
-
-
-class TestThreadShareResponse:
-    """ThreadShareResponse defaults."""
-
-    def test_not_shared(self):
-        resp = ThreadShareResponse(is_shared=False)
-        assert resp.share_token is None
-        assert resp.share_url is None
-        assert resp.permissions.allow_files is False
 
 
 # ---------------------------------------------------------------------------

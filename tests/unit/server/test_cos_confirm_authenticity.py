@@ -578,7 +578,7 @@ async def test_first_cos_message_without_primary_binds_home_and_reaches_session_
     from src.server.services.shared_workspaces import turn as sw_turn
     from src.server.services.workspace_manager import WorkspaceManager
     from src.utils.tracking.tool_usage import ToolUsageTracker
-    from src.utils.tracking import TokenTrackingManager
+    from src.utils.tracking.per_call_token_tracker import PerCallTokenTracker
 
     home_id = get_home_workspace_id(OWNER_ID)
     app = _app_for(OWNER_ID)
@@ -654,7 +654,7 @@ async def test_first_cos_message_without_primary_binds_home_and_reaches_session_
     sentinel_registry_store.get_or_create_registry.side_effect = _StopAfterSession(
         "reached past acquire_session"
     )
-    token_callback = create_autospec(TokenTrackingManager, instance=True)
+    token_callback = create_autospec(PerCallTokenTracker, instance=True)
     tool_tracker = create_autospec(ToolUsageTracker, instance=True)
     run_handle = RunHandle(
         run_id="run-first-1",

@@ -35,10 +35,6 @@ import {
 import { RowButton, StepLoadFailed } from '../answers/parts';
 import { useDaltonTeamModels } from '../answers/useTeamModels';
 
-// ---------------------------------------------------------------------------
-// DefaultsStep — Step 5: Set default primary + Background models
-// ---------------------------------------------------------------------------
-
 /**
  * Setup sits outside the onboarding provider, so after a reload this step can
  * mount before the preferences have arrived. The slots are seeded once, from
@@ -69,11 +65,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
   const visiblePayers = filterDaltonPayers(payers, isDaltonBuild);
   const visibleModels = filterDaltonProviderModels(models, metadata, payers, isDaltonBuild, team.rejectedProviders);
   const visibleSlotModels = filterDaltonProviderModels(slotModels, metadata, payers, isDaltonBuild, team.rejectedProviders);
-
-  // ---------------------------------------------------------------------------
-  // Selection state — seed from existing preferences if available
-  // ---------------------------------------------------------------------------
-
   const modelPref = modelPrefs(preferences);
 
   const [primaryModel, setPrimaryModel] = useState<string>(
@@ -167,10 +158,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
     ? prefsLoaded && catalogReady && !teamEmpty && primaryValid && backgroundValid
     : prefsLoaded && Boolean(primaryModel && backgroundModel);
 
-  // ---------------------------------------------------------------------------
-  // Handlers
-  // ---------------------------------------------------------------------------
-
   const handleBack = useCallback(() => {
     navigate('/setup/models');
   }, [navigate]);
@@ -237,10 +224,6 @@ function DefaultsForm({ prefsLoaded, prefsFailed }: { prefsLoaded: boolean; pref
       setSaving(false);
     }
   }, [canContinue, primaryModel, backgroundModel, initialAdvanced, advancedModels, fillable, curatedSlotFillable, updatePreferences, navigate, t]);
-
-  // ---------------------------------------------------------------------------
-  // Render
-  // ---------------------------------------------------------------------------
 
   // DALTON-HOOK(antigravity-series): format Antigravity keys purely as series names without effort suffix in Dalton onboarding
   const formatModelName = (m: string) =>

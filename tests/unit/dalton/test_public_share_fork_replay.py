@@ -349,7 +349,7 @@ async def test_snapshot_fork_public_replay_shows_inherited_and_own_turns_with_me
     monkeypatch.setattr(public_app, "get_shared_thread", create_autospec(public_app.get_shared_thread, return_value=fork_thread))
     monkeypatch.setattr(public_app, "get_replay_thread_data", create_autospec(public_app.get_replay_thread_data, return_value=fork_rows))
     monkeypatch.setattr(share_access, "shared_thread_allows_files", create_autospec(share_access.shared_thread_allows_files, return_value=True))
-    monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+    monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
     monkeypatch.setattr(
         fork_segments,
         "get_borrowed_rows",
@@ -409,11 +409,6 @@ async def test_snapshot_fork_public_replay_shows_inherited_and_own_turns_with_me
     assert "stid" not in claims
     assert src_tid not in json.dumps(claims)
 
-    monkeypatch.setattr(
-        shared_ws_access,
-        "thread_access",
-        create_autospec(shared_ws_access.thread_access, return_value=None),
-    )
     serve_mock = create_autospec(
         share_media._serve_media_payload,
         return_value=public_app.Response(content=b"PNGDATA", media_type="image/png"),
@@ -557,7 +552,7 @@ async def test_snapshot_fork_source_allow_files_false_strips_files_and_d059_fiel
     monkeypatch.setattr(public_app, "get_shared_thread", create_autospec(public_app.get_shared_thread, return_value=fork_thread))
     monkeypatch.setattr(public_app, "get_replay_thread_data", create_autospec(public_app.get_replay_thread_data, return_value=fork_rows))
     monkeypatch.setattr(share_access, "shared_thread_allows_files", create_autospec(share_access.shared_thread_allows_files, return_value=True))
-    monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+    monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
     monkeypatch.setattr(
         fork_segments,
         "get_borrowed_rows",
@@ -680,7 +675,7 @@ async def test_snapshot_fork_deleted_or_unavailable_source_emits_neutral_placeho
     monkeypatch.setattr(replay_mod, "read_replay_page", create_autospec(replay_mod.read_replay_page, side_effect=_fake_read_replay_page))
 
     if scenario == "deleted_in_segments":
-        monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+        monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
         monkeypatch.setattr(
             fork_segments,
             "get_borrowed_rows",
@@ -692,9 +687,9 @@ async def test_snapshot_fork_deleted_or_unavailable_source_emits_neutral_placeho
         monkeypatch.setattr(share_redaction, "_load_threads_for_redaction", create_autospec(share_redaction._load_threads_for_redaction, return_value={}))
     elif scenario == "access_denied":
         monkeypatch.setattr(
-            borrowed_mod,
+            shared_ws_access,
             "thread_access",
-            create_autospec(borrowed_mod.thread_access, side_effect=HTTPException(status_code=403, detail="Forbidden")),
+            create_autospec(shared_ws_access.thread_access, side_effect=HTTPException(status_code=403, detail="Forbidden")),
         )
         monkeypatch.setattr(
             fork_segments,
@@ -706,7 +701,7 @@ async def test_snapshot_fork_deleted_or_unavailable_source_emits_neutral_placeho
         )
         monkeypatch.setattr(share_redaction, "_load_threads_for_redaction", create_autospec(share_redaction._load_threads_for_redaction, return_value={}))
     else:
-        monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+        monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
         monkeypatch.setattr(
             fork_segments,
             "get_borrowed_rows",
@@ -804,7 +799,7 @@ async def test_snapshot_fork_pagination_across_inherited_and_own_boundary(
     monkeypatch.setattr(public_app, "get_shared_thread", create_autospec(public_app.get_shared_thread, return_value=fork_thread))
     monkeypatch.setattr(public_app, "get_replay_thread_data", create_autospec(public_app.get_replay_thread_data, return_value=fork_rows))
     monkeypatch.setattr(share_access, "shared_thread_allows_files", create_autospec(share_access.shared_thread_allows_files, return_value=True))
-    monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+    monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
     monkeypatch.setattr(
         fork_segments,
         "get_borrowed_rows",
@@ -1237,7 +1232,6 @@ async def test_snapshot_fork_borrowed_media_bound_to_turn_and_opaque_segment(
     monkeypatch.setattr(public_app, "get_shared_thread", create_autospec(public_app.get_shared_thread, return_value=fork_thread))
     monkeypatch.setattr(public_app, "get_replay_thread_data", create_autospec(public_app.get_replay_thread_data, return_value=fork_rows))
     monkeypatch.setattr(share_access, "shared_thread_allows_files", create_autospec(share_access.shared_thread_allows_files, return_value=True))
-    monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
     monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
     monkeypatch.setattr(fork_segments, "get_borrowed_rows", borrowed_rows_mock)
     monkeypatch.setattr(replay_mod, "read_replay_page", create_autospec(replay_mod.read_replay_page, side_effect=_fake_read_replay_page))
@@ -1370,7 +1364,7 @@ async def test_snapshot_fork_public_replay_never_persists_borrowed_or_fork_slice
     monkeypatch.setattr(public_app, "get_shared_thread", create_autospec(public_app.get_shared_thread, return_value=fork_thread))
     monkeypatch.setattr(public_app, "get_replay_thread_data", create_autospec(public_app.get_replay_thread_data, return_value=fork_rows))
     monkeypatch.setattr(share_access, "shared_thread_allows_files", create_autospec(share_access.shared_thread_allows_files, return_value=True))
-    monkeypatch.setattr(borrowed_mod, "thread_access", create_autospec(borrowed_mod.thread_access, return_value=None))
+    monkeypatch.setattr(shared_ws_access, "thread_access", create_autospec(shared_ws_access.thread_access, return_value=None))
     monkeypatch.setattr(
         fork_segments,
         "get_borrowed_rows",
@@ -1487,10 +1481,10 @@ async def test_colleague_fork_owner_replay_sees_inherited_turns_under_dalton_aut
     # Upstream thread_access would reject owner B because thread owner is colleague C;
     # Dalton's require_thread_access must be used instead.
     upstream_reject = create_autospec(
-        borrowed_mod.thread_access,
+        shared_ws_access.thread_access,
         side_effect=HTTPException(status_code=403, detail="Forbidden"),
     )
-    monkeypatch.setattr(borrowed_mod, "thread_access", upstream_reject)
+    monkeypatch.setattr(shared_ws_access, "thread_access", upstream_reject)
     monkeypatch.setattr(
         conv_db,
         "get_thread_auth_meta",

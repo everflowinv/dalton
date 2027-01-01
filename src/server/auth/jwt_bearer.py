@@ -285,47 +285,6 @@ async def _decode_token(token: str) -> AuthInfo:
         raise HTTPException(status_code=401, detail="Invalid token")
 
 
-async def verify_jwt_token(
-    request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-) -> str:
-    """FastAPI dependency — extracts Bearer token via HTTPBearer and verifies it.
-
-    Returns the Supabase user UUID (``sub`` claim) which is used directly
-    as ``user_id`` across all database tables.
-
-    When Supabase auth is disabled (``SUPABASE_URL`` unset), returns a
-    static local-dev user ID without requiring a token.
-    """
-    # DALTON-HOOK(dalton-auth): verify Supabase JWT + allowlist when Dalton auth is enabled
-    from src.dalton.auth import is_dalton_supabase_auth_enabled, verify_dalton_bearer
-    # DALTON-HOOK(company-automations): refuse company system identity on direct JWT dependencies
-    from src.dalton.company_identity import reject_company_system_auth
-
-    if is_dalton_supabase_auth_enabled():
-        resolved = (await verify_dalton_bearer(credentials)).user_id
-        reject_company_system_auth(resolved)
-        return resolved
-    if HOST_MODE == "oss":
-        # DALTON-HOOK(standalone-core): dispatch local/invalid Dalton auth modes before upstream OSS owner check
-        # DALTON-HOOK(share-redaction): enforce trusted loopback/owner gate in unkeyed single-user oss mode
-        from src.dalton.auth.dispatch import dispatch_oss_jwt_user_id, verify_oss_local_owner
-        from src.dalton.settings import get_dalton_auth_mode
-
-        if get_dalton_auth_mode() != "oss":
-            return await dispatch_oss_jwt_user_id(
-                credentials, local_dev_user_id=LOCAL_DEV_USER_ID, request=request
-            )
-        verify_oss_local_owner(request.scope)
-        reject_company_system_auth(LOCAL_DEV_USER_ID)
-        return LOCAL_DEV_USER_ID
-    if credentials is None:
-        raise HTTPException(status_code=401, detail="Missing Bearer token")
-    resolved = (await _decode_token(credentials.credentials)).user_id
-    reject_company_system_auth(resolved)
-    return resolved
-
-
 async def get_current_auth_info(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),

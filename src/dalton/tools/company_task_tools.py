@@ -56,8 +56,8 @@ from src.dalton.tools.knowledge_tools import _extract_run_identity
 from harness.agent.wire import rejection_feedback
 from src.server.services.automations import lifecycle
 from src.server.contracts.computer_errors import NeedsComputer
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     decline_command,
     hitl_confirm,
 )

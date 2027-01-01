@@ -31,28 +31,7 @@ TASK_RUN_ID = "33333333-3333-3333-3333-333333333333"
 
 FORK = ForkSpec(from_turn=2, checkpoint_id="ckpt-1", branch_tip="ckpt-tip")
 
-
-@pytest.fixture(autouse=True)
-def _no_steers_to_keep():
-    """The fork's steer lift and the move fence read the cursor; these tests
-    script it for the guards alone."""
-    with (
-        patch(
-            "src.server.database.workspace.workspace_is_moving",
-            new=AsyncMock(return_value=False),
-        ),
-        # DALTON-HOOK(personal-integrations): the purge fence reads the cursor too
-        patch(
-            "src.dalton.services.purge_fence.assert_thread_not_purging_tx",
-            autospec=True,
-        ),
-        patch(
-            "src.server.database.runs.lifecycle.lift_fork_steers",
-            new=AsyncMock(return_value=([], None)),
-        ),
-        patch("src.server.database.runs.lifecycle.land_fork_steers", new=AsyncMock()),
-    ):
-        yield
+pytestmark = pytest.mark.usefixtures("no_steers_to_keep")
 
 
 def _clean_thread(mock_cursor):

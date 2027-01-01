@@ -61,7 +61,6 @@ class EventLoopLagMonitor:
         self._task: Optional[asyncio.Task] = None
         self._stopping = asyncio.Event()
         self._last_warn = 0.0
-        self.max_lag_ms = 0.0
         self._interval_s = interval_s  # DALTON-HOOK(loop-stall-stack)
         self._stall_threshold_s = stall_threshold_s
         self._stall_cooldown_s = stall_cooldown_s
@@ -242,7 +241,6 @@ class EventLoopLagMonitor:
             lag_ms = (actual_wake - before - interval_s) * 1000.0  # DALTON-HOOK(loop-stall-stack)
             if lag_ms < 0:
                 lag_ms = 0.0
-            self.max_lag_ms = max(self.max_lag_ms, lag_ms)
             settle_ms = self._lag_window.record(lag_ms, expected_wake=before + interval_s, actual_wake=actual_wake)  # DALTON-HOOK(loop-stall-stack)
             try:
                 event_loop_lag_ms.record(lag_ms)

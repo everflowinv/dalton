@@ -29,6 +29,7 @@ from src.dalton.crawl_service.client import (
 from src.dalton.crawl_service.worker import _serialize_page
 from src.tools.web.inhouse.safe_wrapper import SafeCrawlerWrapper
 from src.tools.web.inhouse.scrapling_crawler import (
+    _BROWSER_TIMEOUT_MS,
     ScraplingCrawler,
     _binary_payload,
     _extract_title,
@@ -331,7 +332,7 @@ class TestTier3Delegation:
             return httpx.Response(200, json=_serialize_page(_FakePage(GOOD_HTML.encode())))
 
         captured = _install_transport(monkeypatch, handler)
-        crawler = ScraplingCrawler(timeout=45000)
+        crawler = ScraplingCrawler()
         t1 = _FakePage(BLOCKED_HTML.encode(), title="")
         with (
             patch.object(
@@ -351,7 +352,7 @@ class TestTier3Delegation:
         assert [c["body"]["tier"] for c in captured] == ["browser", "stealth"]
         assert captured[1]["body"]["solve_cloudflare"] is True
         assert captured[0]["body"]["solve_cloudflare"] is False
-        assert all(c["body"]["timeout_ms"] == 45000 for c in captured)
+        assert all(c["body"]["timeout_ms"] == _BROWSER_TIMEOUT_MS for c in captured)
         assert out.status == 200
         assert out.title == "Service Page"
 

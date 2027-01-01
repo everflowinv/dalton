@@ -319,7 +319,6 @@ class TestExceptionSanitization:
                 "https://site.example/hang",
                 "summarize",
                 model="unused",
-                use_cache=False,
                 include_sitemap=False,
             )
 
@@ -336,7 +335,6 @@ class TestExceptionSanitization:
                     "https://site.example/hang",
                     "summarize",
                     "unused",
-                    False,
                     False,
                     {"type": "web_fetch", "url": "https://site.example/hang"},
                     [],

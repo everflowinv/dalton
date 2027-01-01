@@ -56,7 +56,7 @@ from src.server.models.chat_attachment import declared_type
 from src.server.services import account as account_service
 from src.server.services import member_grants
 from src.server.services.drive import extract as drive_extract
-from src.server.services.drive import extract_child as drive_extract_child
+from src.utils.document_text import child as document_child, read_document
 from src.server.services.history.committed import _posts as extract_confirmed_posts
 from src.server.services.served_paths import is_text_content_type, is_utf8
 from src.server.services.workspace_file_containment import contained_relative_path
@@ -280,7 +280,7 @@ async def convert_bytes_to_text(
     """Convert raw file bytes to readable text according to extension/MIME type.
 
     Returns ``(text, file_kind)``. HTML/text reuse Round 5's ``decode_entry_text``;
-    PDFs run in Drive's bounded subprocess extractor (``drive.extract._run_child``).
+    PDFs run in Drive's bounded subprocess extractor (``document_text.read_document``).
     Images, oversized files, and other non-text binaries return a descriptive note
     with *share_url*.
     """
@@ -303,10 +303,15 @@ async def convert_bytes_to_text(
 
     if kind == "pdf":
         async with drive_extract._semaphore():
-            status, extracted, _truncated = await drive_extract._run_child("pdf", raw)
-        if status == drive_extract_child.TOO_LARGE:
+            status, extracted, _truncated = await read_document(
+                "pdf",
+                raw,
+                text_cap=drive_extract.TEXT_CAP_BYTES,
+                deadline=drive_extract.EXTRACT_DEADLINE_S,
+            )
+        if status == document_child.TOO_LARGE:
             return _too_large_note(file_path, mime_type, share_url), "pdf"
-        if status != drive_extract_child.OK or not (extracted or "").strip():
+        if status != document_child.OK or not (extracted or "").strip():
             return (
                 f"PDF 文件「{name}」未能提取出文本（可能是扫描件或解析失败）；请在分享页查看：{share_url}",
                 "pdf",

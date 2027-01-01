@@ -109,7 +109,7 @@ def test_heap_settle_intervals() -> None:
     from src.server.services import heap_settle
 
     assert heap_settle._INTERVAL_S == 1800.0
-    assert heap_settle._FULL_INTERVAL_S == 21600.0
+    assert heap_settle._THAW_S == 21600.0
 
 
 # ---------------------------------------------------------------------------

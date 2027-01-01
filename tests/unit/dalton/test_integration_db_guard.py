@@ -56,12 +56,12 @@ def _clear_db_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_integration_conftest_build_db_uri_refuses_without_explicit_env(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """tests/integration/conftest.py:_build_db_uri must refuse to run (not fall back to localhost:5432)
+    """tests/integration/migration_support.py:build_db_uri must refuse to run (not fall back to localhost:5432)
     when TEST_DB_HOST / TEST_DB_PORT / TEST_DB_NAME (or explicit DSN) are unset."""
     _clear_db_env(monkeypatch)
-    mod = _load_mod("int_conftest_item7", "tests/integration/conftest.py")
+    mod = _load_mod("int_migration_support_item7", "tests/integration/migration_support.py")
     with pytest.raises((RuntimeError, ValueError, pytest.UsageError)) as exc_info:
-        mod._build_db_uri()
+        mod.build_db_uri()
     msg = str(exc_info.value)
     assert "TEST_DB_HOST" in msg and "TEST_DB_PORT" in msg and "TEST_DB_NAME" in msg
     assert "localhost:5432" in msg or "5432" in msg
@@ -73,30 +73,43 @@ def test_integration_conftest_build_db_uri_refuses_partial_env(
     """Setting only TEST_DB_NAME without TEST_DB_HOST and TEST_DB_PORT must still refuse."""
     _clear_db_env(monkeypatch)
     monkeypatch.setenv("TEST_DB_NAME", "langalpha_test")
-    mod = _load_mod("int_conftest_item7_partial", "tests/integration/conftest.py")
+    mod = _load_mod("int_migration_support_item7_partial", "tests/integration/migration_support.py")
     with pytest.raises((RuntimeError, ValueError, pytest.UsageError)) as exc_info:
-        mod._build_db_uri()
+        mod.build_db_uri()
     msg = str(exc_info.value)
     assert "TEST_DB_HOST" in msg
     assert "TEST_DB_PORT" in msg
+
+
+def test_integration_conftest_build_db_uri_refuses_non_test_db_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit TEST_DB_HOST/PORT/NAME pointing at a DB not ending with '_test' must refuse."""
+    _clear_db_env(monkeypatch)
+    monkeypatch.setenv("TEST_DB_HOST", "127.0.0.1")
+    monkeypatch.setenv("TEST_DB_PORT", "55432")
+    monkeypatch.setenv("TEST_DB_NAME", "langalpha_prod")
+    mod = _load_mod("int_migration_support_item7_nontest", "tests/integration/migration_support.py")
+    with pytest.raises(RuntimeError, match="must end with '_test'"):
+        mod.build_db_uri()
 
 
 def test_integration_conftest_build_db_uri_accepts_explicit_vars_or_dsn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Explicit TEST_DB_HOST + TEST_DB_PORT + TEST_DB_NAME or explicit DSN succeeds."""
-    mod = _load_mod("int_conftest_item7_ok", "tests/integration/conftest.py")
+    mod = _load_mod("int_migration_support_item7_ok", "tests/integration/migration_support.py")
 
     _clear_db_env(monkeypatch)
     monkeypatch.setenv("TEST_DB_HOST", "127.0.0.1")
     monkeypatch.setenv("TEST_DB_PORT", "55432")
     monkeypatch.setenv("TEST_DB_NAME", "langalpha_test")
-    uri = mod._build_db_uri()
+    uri = mod.build_db_uri()
     assert "@127.0.0.1:55432/langalpha_test" in uri
 
     _clear_db_env(monkeypatch)
     monkeypatch.setenv("TEST_DB_DSN", "postgresql://postgres:postgres@127.0.0.1:55432/dalton_test")
-    assert mod._build_db_uri() == "postgresql://postgres:postgres@127.0.0.1:55432/dalton_test"
+    assert mod.build_db_uri() == "postgresql://postgres:postgres@127.0.0.1:55432/dalton_test"
 
 
 def test_dalton_integration_conftest_refuses_without_explicit_db_config(
@@ -186,11 +199,11 @@ def test_integration_db_guards_reject_libpq_dbname_override_and_service_bypass(
     must be rejected by conninfo_to_dict() across conftest, data_jobs, d048, and all Dalton DB modules."""
     _clear_db_env(monkeypatch)
 
-    # 1. Root tests/integration/conftest.py:_build_db_uri
+    # 1. Root tests/integration/migration_support.py:build_db_uri (re-exported by tests/integration/conftest.py)
     monkeypatch.setenv("TEST_DB_DSN", sneaky_dsn)
-    root_conftest = _load_mod("int_conftest_override", "tests/integration/conftest.py")
+    root_ms = _load_mod("int_ms_override", "tests/integration/migration_support.py")
     with pytest.raises(RuntimeError):
-        root_conftest._build_db_uri()
+        root_ms.build_db_uri()
     monkeypatch.delenv("TEST_DB_DSN", raising=False)
 
     # 2. Dalton tests/integration/dalton/conftest.py:_ensure_safe_test_db_name

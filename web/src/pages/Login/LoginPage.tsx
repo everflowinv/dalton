@@ -22,22 +22,6 @@ import { PackSignInMethods, PackSignInNotices } from './PackSignInMethods';
 import './AuthPage.css';
 import './LoginPage.css';
 
-interface LogoIconProps {
-  className?: string;
-}
-
-function LogoIcon({ className }: LogoIconProps) {
-  return (
-    <LogoMarkSvg
-      className={className}
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      strokes={() => ({ stroke: 'currentColor', strokeWidth: '3' })}
-    />
-  );
-}
-
 function GoogleIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -277,7 +261,17 @@ function LoginPage() {
       <div className="login-page__auth-pane">
         <div className="login-page__auth-inner">
         <div className="login-page__card-header">
-          {BRAND_MARK === 'everflow' ? <BrandMark className="login-page__logo-icon" /> : <LogoIcon className="login-page__logo-icon" />} {/* DALTON-HOOK(brand-name) */}
+          {BRAND_MARK === 'everflow' ? (
+            <BrandMark className="login-page__logo-icon" />
+          ) : (
+            <LogoMarkSvg
+              className="login-page__logo-icon"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              strokes={() => ({ stroke: 'currentColor', strokeWidth: '3' })}
+            />
+          )} {/* DALTON-HOOK(brand-name) */}
           <h1 className="login-page__title">{BRAND_NAME}</h1>
         </div>
 

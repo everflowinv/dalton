@@ -281,8 +281,6 @@
 | `DALTON_SEC_CACHE_DIR` | `plugins/dalton_sec/dalton_sec_mcp_server.py` | `dalton_sec` 内置 MCP（模型上下文协议）服务本地文件缓存目录覆盖 | `plugins/dalton_sec/dalton_sec_mcp_server.py` | MCP 子进程启动时 | 重建 `backend` 与工作区沙箱容器 | 选填 |
 | `EDGAR_VERIFY_SSL` | `src/tools/market_data/sec_filings.py` | 直接请求 SEC 接口时是否校验证书（企业自签代理排障用，默认 `true`） | `src/tools/market_data/sec_filings.py` | 每次请求读取 | 重建 `backend` 容器 | 否 |
 | `TICKERTICK_BASE_URL` | `src/data_client/tickertick/client.py` | TickerTick 公开金融新闻源接口根地址覆盖 | `src/data_client/tickertick/client.py` | 启动导入一次 | 重建 `backend` 容器 | 选填 |
-| `RESULT_LOG_ENABLED` | `src/llms/result_logger.py` | 是否将模型调用结果摘要写入本地调试日志（默认 `true`） | `src/llms/result_logger.py` | 构造日志器时读取 | 重建 `backend` 容器 | 选填 |
-| `RESULT_LOG_DIR` | `src/llms/result_logger.py` | 模型调用结果本地调试日志目录路径 | `src/llms/result_logger.py` | 构造日志器时读取 | 重建 `backend` 容器 | 选填 |
 | `LANGALPHA_WEB_DIST` | `src/server/app/web_dist.py` | 单体/桌面模式下由 FastAPI（Python 异步网页框架）直接托管的前端构建产物目录 | `src/server/app/web_dist.py` | 启动挂载路由时读取 | 重启本机或桌面后端进程 | 否（核心版由 Caddy 托管前端） |
 | `ANTHROPIC_BASE_URL` | `src/llms/endpoints.py:29` | Anthropic SDK（软件开发工具包）全局基础端点覆盖（生产与核心安装无网页编辑需求，保留在 `.env`） | `src/llms/endpoints.py`, `langchain-anthropic` | 每次构造客户端时动态读取 | 修改 `.env` 后重建 `backend` 容器 | 否 |
 | `ANTHROPIC_API_URL` | `src/llms/endpoints.py:29` | `langchain-anthropic` 高优先级端点覆盖兼容别名（保留在 `.env`） | `src/llms/endpoints.py`, `langchain-anthropic` | 每次构造客户端时动态读取 | 修改 `.env` 后重建 `backend` 容器 | 否 |

@@ -35,7 +35,8 @@ from src.llms.preferences import custom_model, custom_model_names
 from src.llms.reasoning import REASONING_LEVELS
 from src.server.services.llm import user_models
 from src.server.services.llm.claude_code import is_claude_code_model, rows_available
-from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
+from langchain_core.tools import InjectedToolCallId
+from src.tools.secretary._commands import hitl_confirm
 from src.tools.wakeups.quiet import _last_boundary, _user_steer
 
 logger = logging.getLogger(__name__)

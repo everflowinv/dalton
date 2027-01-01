@@ -294,9 +294,9 @@ def _resolve_provider_for_model(
     if model_name.startswith("grok-") and model_name.endswith("-oauth"):
         return "xai-oauth"
     try:
-        from src.llms.pricing_utils import detect_provider_for_model
+        from src.llms.pricing_utils import resolve_pricing_identity
 
-        prov = detect_provider_for_model(model_name, billing_type=billing_type)
+        prov = resolve_pricing_identity(model_name, billing_type)[0]
         if prov:
             return str(prov)
     except Exception:

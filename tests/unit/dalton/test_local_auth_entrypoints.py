@@ -55,7 +55,6 @@ from src.server.auth.jwt_bearer import (
     LOCAL_DEV_USER_ID,
     AuthInfo,
     get_current_auth_info,
-    verify_jwt_token,
 )
 from src.server.auth.ws_auth import authenticate_websocket
 from src.server.database import conversation as conv_db
@@ -441,7 +440,6 @@ class TestUnifiedBackendEntrypoints:
         assert await get_current_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert await get_user_id_any_state(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert await get_optional_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
-        assert await verify_jwt_token(request=req, credentials=None) == LOCAL_DEV_USER_ID
         assert (await get_current_auth_info(request=req, credentials=None)).user_id == LOCAL_DEV_USER_ID
         assert (await authenticate_websocket(ws)).user_id == LOCAL_DEV_USER_ID
 
@@ -498,20 +496,18 @@ class TestUnifiedBackendEntrypoints:
                 with pytest.raises(HTTPException) as exc:
                     await fn(request=req, credentials=creds)
                 assert exc.value.status_code == 401
-            for fn in (verify_jwt_token, get_current_auth_info):
-                with pytest.raises(HTTPException) as exc:
-                    await fn(request=req, credentials=creds)
-                assert exc.value.status_code == 401
+            with pytest.raises(HTTPException) as exc:
+                await get_current_auth_info(request=req, credentials=creds)
+            assert exc.value.status_code == 401
 
         # 3. Valid token with active DB session -> passes everywhere
         assert await get_current_user_id(request=req, credentials=valid_creds) == TEST_USER_ID
         assert await get_user_id_any_state(request=req, credentials=valid_creds) == TEST_USER_ID
         assert await get_optional_user_id(request=req, credentials=valid_creds) == TEST_USER_ID
-        assert await verify_jwt_token(request=req, credentials=valid_creds) == TEST_USER_ID
         assert await get_current_auth_info(request=req, credentials=valid_creds) == AuthInfo(
             user_id=TEST_USER_ID, auth_provider="local"
         )
-        assert session_check.await_count == 5
+        assert session_check.await_count == 4
 
         # 4. Item 3: Revoked DB session -> STILL-UNEXPIRED valid JWT immediately rejected (401 / WS 1008)
         session_check.side_effect = HTTPException(status_code=401, detail="Session has been revoked")
@@ -519,10 +515,9 @@ class TestUnifiedBackendEntrypoints:
             with pytest.raises(HTTPException) as exc_rev:
                 await fn(request=req, credentials=valid_creds)
             assert exc_rev.value.status_code == 401
-        for fn in (verify_jwt_token, get_current_auth_info):
-            with pytest.raises(HTTPException) as exc_rev2:
-                await fn(request=req, credentials=valid_creds)
-            assert exc_rev2.value.status_code == 401
+        with pytest.raises(HTTPException) as exc_rev2:
+            await get_current_auth_info(request=req, credentials=valid_creds)
+        assert exc_rev2.value.status_code == 401
         ws_revoked = _make_websocket(headers={"authorization": f"Bearer {valid_token}"})
         with pytest.raises(WebSocketException) as exc_ws_rev:
             await authenticate_websocket(ws_revoked)
@@ -609,10 +604,9 @@ class TestUnifiedBackendEntrypoints:
 
         assert await get_current_user_id(request=req, credentials=creds) == TEST_USER_ID
         assert await get_optional_user_id(request=req, credentials=creds) == TEST_USER_ID
-        assert await verify_jwt_token(request=req, credentials=creds) == TEST_USER_ID
         assert await get_current_auth_info(request=req, credentials=creds) == sb_info
         assert (await authenticate_websocket(ws)).user_id == TEST_USER_ID
-        assert mock_verify_bearer.await_count == 3
+        assert mock_verify_bearer.await_count == 2
         mock_verify_opt.assert_awaited_once()
         mock_ws.assert_awaited_once()
 
@@ -657,7 +651,7 @@ class TestUnifiedBackendEntrypoints:
         }
         assert owner_requests.is_owner(req.scope) is True
 
-        for entry in (get_current_user_id, get_user_id_any_state, verify_jwt_token):
+        for entry in (get_current_user_id, get_user_id_any_state):
             with pytest.raises(HTTPException) as refused:
                 await entry(request=req, credentials=None)
             assert refused.value.status_code == 401

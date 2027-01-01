@@ -30,7 +30,9 @@ from src.dalton import shared_link_reader
 from src.dalton.shared_comments import db as comments_db
 
 from src.server.dependencies.principal import Principal
-from src.tools.market_data import implementations as market_impl
+from src.tools.market_data import company as market_company
+from src.tools.market_data import prices as market_prices
+from src.tools.market_data import quotes as market_quotes
 from src.tools.sec import edgar as sec_edgar
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -795,7 +797,7 @@ async def test_in_process_market_financials_sec_macro_and_plugin_connectors(
     monkeypatch.setenv("DALTON_EXTRA_PLUGINS_DIR", str(EXTRA_PLUGINS_DIR))
 
     # Mock in-process market data
-    quote_mock = create_autospec(market_impl.fetch_quote)
+    quote_mock = create_autospec(market_quotes.fetch_quote)
     quote_mock.return_value = (
         "NVDA $140.00",
         {
@@ -805,15 +807,15 @@ async def test_in_process_market_financials_sec_macro_and_plugin_connectors(
             "all_realtime": True,
         },
     )
-    monkeypatch.setattr(market_impl, "fetch_quote", quote_mock)
+    monkeypatch.setattr(market_quotes, "fetch_quote", quote_mock)
 
-    overview_mock = create_autospec(market_impl.fetch_company_overview_data)
+    overview_mock = create_autospec(market_company.fetch_company_overview_data)
     overview_mock.return_value = {
         "type": "company_overview",
         "symbol": "NVDA",
         "profile": {"currency": "USD", "sector": "Technology"},
     }
-    monkeypatch.setattr(market_impl, "fetch_company_overview_data", overview_mock)
+    monkeypatch.setattr(market_company, "fetch_company_overview_data", overview_mock)
 
     company_mock = create_autospec(sec_edgar.company)
     company_mock.return_value = sec_edgar.Company(
@@ -1747,10 +1749,10 @@ async def test_ascending_time_series_truncation_keeps_newest_rows_and_mcp_text_c
         for i in range(240)
     ]
     monkeypatch.setattr(
-        market_impl,
+        market_prices,
         "fetch_daily_prices",
         create_autospec(
-            market_impl.fetch_daily_prices,
+            market_prices.fetch_daily_prices,
             return_value=("NVDA daily", {"symbol": "NVDA", "ohlcv": ohlcv_bars}),
         ),
     )

@@ -437,7 +437,7 @@ flowchart TD
 2. **六类鉴权入口统一先按 `DALTON_AUTH_MODE` 分派（仅显式 `DALTON_AUTH_MODE=oss` 才走开发免密）**：
    - 标准 HTTP 依赖：`src/server/utils/api.py`（`get_current_user_id`、`get_user_id_any_state`）；
    - 可选鉴权依赖：`src/server/utils/api.py`（`get_optional_user_id`：无令牌返回 `None` 匿名态，携带无效或过期令牌返回 `401`，绝不落入 `local-dev-user`）；
-   - 直接 JWT 依赖：`src/server/auth/jwt_bearer.py`（`verify_jwt_token`、`get_current_auth_info`）；
+   - 直接 JWT 依赖：`src/server/auth/jwt_bearer.py`（`get_current_auth_info`）；
    - WebSocket（全双工长连接通信协议）握手：`src/server/auth/ws_auth.py`（`authenticate_websocket`，无有效令牌以 `1008` 策略码关闭连接）；
    - SSE（Server-Sent Events，服务端单向事件流）流式对话、运行中断线重连（`src/server/app/threads/messaging.py:1245-1293` `reconnect_to_stream`）与完成后历史重放（`messaging.py:1341-1522` `replay_thread_messages`）：全程校验 Bearer 令牌与线程归属；
    - 前端令牌读取、刷新与未登录自举路由：`web/src/config/daltonAuth.ts`、`web/src/lib/authToken.ts:106-150`、`web/src/contexts/AuthContext.tsx`、`web/src/api/client.ts`、`web/src/pages/ChatAgent/utils/api/transport.ts` 在 `VITE_DALTON_AUTH=local` 时接入本地会话令牌缓存与自动刷新，同时在 `web/src/App.tsx:550-571` 开放未登录态可访问的 `/setup/admin` 路由（自举未完成时自动引导进入，完成后关闭）。

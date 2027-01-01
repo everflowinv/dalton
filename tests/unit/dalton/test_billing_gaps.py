@@ -2827,10 +2827,10 @@ async def test_r2_make_api_call_per_record_pricing_identity_isolated_across_conc
     assert by_pid["claude-opus-5-5-oauth"]["billing_type"] == "oauth"
 
 
-def test_r2_per_call_token_tracker_llm_calls_started_deduplicates_after_end_and_error_until_reset():
+def test_r2_per_call_token_tracker_llm_calls_started_deduplicates_after_end_and_error():
     """Item 5: `PerCallTokenTracker.llm_calls_started()` deduplicates `run_id` across the
     entire turn via a dedicated set (even if a duplicate start callback arrives after
-    `on_llm_end` or `on_llm_error` drained `_run_attribution`), and clears on `reset()`."""
+    `on_llm_end` or `on_llm_error` drained `_run_attribution`); a new turn's tracker starts at zero."""
     tracker = PerCallTokenTracker()
     rid_1 = uuid.uuid4()
     rid_2 = uuid.uuid4()
@@ -2852,10 +2852,10 @@ def test_r2_per_call_token_tracker_llm_calls_started_deduplicates_after_end_and_
     tracker.on_llm_start({}, ["p"], run_id=rid_2)
     assert tracker.llm_calls_started() == 2
 
-    tracker.reset()
-    assert tracker.llm_calls_started() == 0
-    tracker.on_chat_model_start({}, [], run_id=rid_1)
-    assert tracker.llm_calls_started() == 1
+    fresh_tracker = PerCallTokenTracker()
+    assert fresh_tracker.llm_calls_started() == 0
+    fresh_tracker.on_chat_model_start({}, [], run_id=rid_1)
+    assert fresh_tracker.llm_calls_started() == 1
 
 
 def test_r2_interface_compat_compute_call_costs_signature_and_run_outcome_kw_only():
