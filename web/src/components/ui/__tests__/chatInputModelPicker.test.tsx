@@ -4,6 +4,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, cleanup, render, screen, fireEvent, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'; // DALTON-HOOK(plan-usage)
 import { MemoryRouter } from 'react-router';
 import type { ComponentProps } from 'react';
 import { ChatInputModelMenu } from '../chat-input.modelMenu';
@@ -53,6 +54,7 @@ const onToggleFavorite = vi.fn();
 
 function open(overrides: Partial<ComponentProps<typeof ChatInputModelMenu>> = {}) {
   render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}> {/* DALTON-HOOK(plan-usage) */}
     <MemoryRouter>
       <ChatInputModelMenu
         selectedModel="gpt-x"
@@ -68,7 +70,8 @@ function open(overrides: Partial<ComponentProps<typeof ChatInputModelMenu>> = {}
         container={null}
         {...overrides}
       />
-    </MemoryRouter>,
+    </MemoryRouter>
+    </QueryClientProvider>,
   );
   fireEvent.click(screen.getByTitle('Select model'));
   return screen.getByRole('dialog');

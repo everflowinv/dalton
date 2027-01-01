@@ -22,7 +22,6 @@ from src.server.database.oauth_tokens import upsert_oauth_tokens
 logger = logging.getLogger(__name__)
 
 XAI_PROVIDER = "xai-oauth"
-XAI_PLAN_TYPE = "supergrok"
 XAI_ISSUER = "https://auth.x.ai"
 XAI_OPENID_CONFIG_URL = f"{XAI_ISSUER}/.well-known/openid-configuration"
 XAI_SCOPE = "openid profile email offline_access grok-cli:access api:access"
@@ -599,7 +598,7 @@ async def save_xai_tokens(
     *,
     owner_user_id: str | None = None,
 ) -> None:
-    """Persist xAI OAuth token record via `upsert_oauth_tokens(provider='xai-oauth', plan_type='supergrok')`.
+    """Persist xAI OAuth token record via `upsert_oauth_tokens(provider='xai-oauth')`; the plan is read later (``plan_identity``).
 
     ``conn`` rides a caller-held ``connection_change`` lock, so the sign-in's
     save queues with a disconnect rather than interleaving
@@ -623,7 +622,7 @@ async def save_xai_tokens(
         refresh_token=str(token_record.get("refresh_token") or token_record.get("refresh") or ""),
         account_id=str(token_record.get("account_id") or token_record.get("accountId") or ""),
         email=email_or_name,
-        plan_type=XAI_PLAN_TYPE,
+        plan_type=None,
         expires_at=expires_at,
         conn=conn,
         owner_user_id=owner_user_id,
@@ -676,6 +675,22 @@ async def fetch_xai_models(
         return await _do_get(new_client)
 
 
+def xai_cli_headers(
+    access_token: str,
+    *,
+    client_version: str | None = None,
+) -> dict[str, str]:
+    """Headers sent to the xAI CLI proxy endpoints (billing, settings)."""
+    ver = client_version or get_xai_grok_client_version()
+    return {
+        "Authorization": f"Bearer {access_token}",
+        "X-XAI-Token-Auth": "xai-grok-cli",
+        "x-grok-client-mode": "cli",
+        "x-grok-client-version": ver,
+        "Accept": "application/json",
+    }
+
+
 async def fetch_xai_billing(
     access_token: str,
     *,
@@ -687,20 +702,11 @@ async def fetch_xai_billing(
 
     Treats HTTP 401/403 as `token_expired=True`.
     """
-    ver = client_version or get_xai_grok_client_version()
     url = f"{base_url.rstrip('/')}/billing?format=credits"
+    headers = xai_cli_headers(access_token, client_version=client_version)
 
     async def _do_billing(c: httpx.AsyncClient) -> dict[str, Any]:
-        resp = await c.get(
-            url,
-            headers={
-                "Authorization": f"Bearer {access_token}",
-                "X-XAI-Token-Auth": "xai-grok-cli",
-                "x-grok-client-mode": "cli",
-                "x-grok-client-version": ver,
-                "Accept": "application/json",
-            },
-        )
+        resp = await c.get(url, headers=headers)
         if resp.status_code in (401, 403):
             return {
                 "ok": False,

@@ -106,6 +106,7 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("router.py", "get_providers_status_endpoint"): CORE_CAPABILITY,
         ("router.py", "probe_provider_endpoint"): CORE_CAPABILITY,
         ("router.py", "get_available_models_endpoint"): CORE_CAPABILITY,
+        ("router.py", "get_key_plan_usage_endpoint"): CORE_CAPABILITY,
         ("router.py", "get_budget_endpoint"): CORE_CAPABILITY,
         ("router.py", "update_budget_endpoint"): CORE_CAPABILITY,
         ("router.py", "upsert_task_cap_endpoint"): CORE_CAPABILITY,

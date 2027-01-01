@@ -59,7 +59,7 @@ describe('SubscriptionChoices capability gating', () => {
     expect(screen.queryByText('Claude')).toBeNull();
     expect(screen.queryByText('Google Antigravity')).toBeNull();
     expect(screen.queryByText('Muse Code')).toBeNull();
-    expect(screen.queryByText('Grok (SuperGrok)')).toBeNull();
+    expect(screen.queryByText('Grok')).toBeNull();
     expect(oauthStatusSpy).not.toHaveBeenCalled();
   });
 

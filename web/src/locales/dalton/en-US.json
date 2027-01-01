@@ -401,6 +401,15 @@
     "unconfirmedWriteLost": "Calendar write request was sent, but no confirmation was received. Please check your calendar to confirm before retrying to avoid duplicates.",
     "unconfirmedWriteResult": "Calendar write request was sent, but the result is unconfirmed. Please check your calendar to confirm before retrying to avoid duplicates."
   },
+  "planUsage": {
+    "asOfAntigravity": "As of {{ago}}, from Google Antigravity. Gemini and Claude have separate quotas; for each window, the higher one is shown.",
+    "asOfClaude": "As of {{ago}}, from Claude. Use on claude.ai and in Claude Code counts too.",
+    "asOfGrok": "As of {{ago}}, from Grok.",
+    "asOfProvider": "As of {{ago}}, from {{name}}.",
+    "meter": {
+      "unread": "{{name}} didn't report usage"
+    }
+  },
   "priceSource": {
     "estimated": "Estimated",
     "official": "Official",

@@ -81,12 +81,12 @@ export function AccessRow({
           {nameLine}
           {detail && (
             <span data-row-detail className={use ? 'text-xs' : detailClass} style={{ color: 'var(--color-text-tertiary)' }}>
-              {use ? <UsageDetail text={detail} plan={use.plan} maker={use.maker} tail="bars" whole={!!use.limit} /> : detail}
+              {use ? <UsageDetail text={detail} plan={use.plan} maker={use.maker} asOf={use.asOf} tail="bars" whole={!!use.limit} /> : detail} {/* DALTON-HOOK(plan-usage) */}
             </span>
           )}
           {noticeLine /* DALTON-HOOK(personal-credentials) */}
         </div>
-        {use && <UsageCells plan={use.plan} maker={use.maker} />}
+        {use && <UsageCells plan={use.plan} maker={use.maker} asOf={use.asOf} />} {/* DALTON-HOOK(plan-usage) */}
         <div className={cn('ml-auto flex shrink-0 items-center gap-3', steps.tail)}>
           {status && <StatusLabel status={status} className="shrink-0 whitespace-nowrap" />}
           <div className="shrink-0">{action}</div>

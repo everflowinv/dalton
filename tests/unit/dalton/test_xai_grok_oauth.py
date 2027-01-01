@@ -400,8 +400,7 @@ async def test_refresh_tokens_keeps_old_refresh_and_retries_only_cloudflare(
 @pytest.mark.asyncio
 async def test_get_valid_token_redis_lock_and_upsert(monkeypatch: pytest.MonkeyPatch) -> None:
     """The xAI line serves through the unified refresh protocol: the registry
-    adapter keeps the Cloudflare-retry refresh, a fresh TokenSet carries the
-    SuperGrok plan, and the save is the conditional replace on the holder's
+    adapter keeps the Cloudflare-retry refresh, the stored plan stays, and the save is the conditional replace on the holder's
     row — never a blind upsert. The sign-in save (``save_xai_tokens``) still
     upserts, from the poll's connection lock."""
     monkeypatch.setenv("DALTON_XAI_OAUTH_CLIENT_ID", "test-grok-build-client")
@@ -412,7 +411,7 @@ async def test_get_valid_token_redis_lock_and_upsert(monkeypatch: pytest.MonkeyP
         "refresh_token": "persisted-refresh",
         "account_id": "xai-sub-1",
         "email": "pm@dalton.fund",
-        "plan_type": "supergrok",
+        "plan_type": "SuperGrok Plus",
         "expires_at": expired_at,
     }
     monkeypatch.setattr(
@@ -448,15 +447,15 @@ async def test_get_valid_token_redis_lock_and_upsert(monkeypatch: pytest.MonkeyP
     tok = await oauth_health_mod.valid_token("user-123", "xai-oauth")
     assert tok is not None
     assert tok.access_token == new_jwt
-    # The CLI answer names no plan; the adapter stands the SuperGrok plan in.
-    assert tok.plan_type == "supergrok"
+    # The CLI answer names no plan, so the stored one stands.
+    assert tok.plan_type == "SuperGrok Plus"
     fake_cache.acquire_lock.assert_awaited_once()
     fake_cache.release_lock.assert_awaited_once()
     fake_replace.assert_awaited_once()
     replace_kwargs = fake_replace.call_args.kwargs
     assert replace_kwargs["spent_refresh_token"] == "persisted-refresh"
     assert fake_replace.call_args.args == ("user-123", "xai-oauth")
-    assert replace_kwargs["plan_type"] == "supergrok"
+    assert replace_kwargs["plan_type"] == "SuperGrok Plus"
     assert replace_kwargs["refresh_token"] == "persisted-refresh"
     # The unified refresh path never blindly upserts.
     fake_upsert.assert_not_awaited()

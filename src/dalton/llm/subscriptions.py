@@ -56,23 +56,17 @@ async def _xai_refresh(refresh_token: str) -> TokenSet:
     # CLI path; its pacing is set on the provider entry (``refresh_deadline_s``
     # / ``lock_ttl_ms``), and a challenge or timeout reads as transient, so a
     # slow or blocked refresh never flags the connection for good.
-    from dataclasses import replace
-
     from src.dalton.personal_credentials import active_oauth_owner_override
-    from .providers.xai_grok.oauth import XAI_PLAN_TYPE, refresh_tokens
+    from .providers.xai_grok.oauth import refresh_tokens
 
     owner_uid = active_oauth_owner_override()
-    fresh = _token_set_from_answer(
+    return _token_set_from_answer(
         await refresh_tokens(
             refresh_token,
             user_id=owner_uid,
             owner_user_id=owner_uid,
         )
     )
-    # TokenSet is frozen; the CLI answer names no plan, the SuperGrok one stands.
-    if not fresh.plan_type:
-        fresh = replace(fresh, plan_type=XAI_PLAN_TYPE)
-    return fresh
 
 
 async def _muse_valid_token(user_id: str) -> Optional[TokenSet]:
@@ -100,48 +94,44 @@ async def _muse_not_refreshable(_refresh_token: str) -> TokenSet:
 
 
 _CLAUDE_PLAN_NAMES: dict[str, str] = {
-    "claude": "Claude",
     "pro": "Pro",
     "max": "Max",
     "team": "Team",
     "enterprise": "Enterprise",
 }
 
-_XAI_PLAN_NAMES: dict[str, str] = {
-    "supergrok": "SuperGrok",
-}
-
 
 def _claude_plan_name(code: Optional[str]) -> Optional[str]:
     normalized = (code or "").strip().lower()
-    if not normalized:
-        return "Claude"
+    if not normalized or normalized == "claude":
+        return None
     return _CLAUDE_PLAN_NAMES.get(normalized, (code or "").strip())
 
 
 def _antigravity_plan_name(code: Optional[str]) -> Optional[str]:
     normalized = (code or "").strip().lower()
     if not normalized or normalized == "antigravity":
-        return "Google Antigravity"
+        return None
     return (code or "").strip()
 
 
 def _muse_plan_name(code: Optional[str]) -> Optional[str]:
     normalized = (code or "").strip().lower()
     if not normalized or normalized == "muse":
-        return "Muse Code"
+        return None
     return (code or "").strip()
 
 
 def _xai_plan_name(code: Optional[str]) -> Optional[str]:
-    normalized = (code or "").strip().lower()
-    if not normalized:
-        return "SuperGrok"
-    return _XAI_PLAN_NAMES.get(normalized, (code or "").strip())
+    plan = (code or "").strip()
+    # Lowercase "supergrok" is the placeholder older sign-ins stored for every
+    # account; the provider names the real plan "SuperGrok".
+    return None if plan == "supergrok" else plan or None
 
 
 def dalton_subscription_providers() -> list[SubscriptionProvider]:
     """The Dalton-owned OAuth lines, as registry entries."""
+    from .plan_usage import read_antigravity_usage, read_claude_usage, read_grok_usage
     from .providers.antigravity.oauth import ANTIGRAVITY_PROVIDER
     from .providers.claude_oauth.oauth import (
         CLAUDE_PROVIDER,
@@ -159,12 +149,14 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             id=CLAUDE_PROVIDER,
             account_name="Claude",
             refresh=claude_refresh_tokens,
+            read_usage=read_claude_usage,
             plan_name=_claude_plan_name,
         ),
         SubscriptionProvider(
             id=ANTIGRAVITY_PROVIDER,
             account_name="Google Antigravity",
             refresh=_antigravity_refresh,
+            read_usage=read_antigravity_usage,
             plan_name=_antigravity_plan_name,
         ),
         SubscriptionProvider(
@@ -177,10 +169,11 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
         ),
         SubscriptionProvider(
             id=XAI_PROVIDER,
-            account_name="Grok (SuperGrok)",
+            account_name="Grok",
             refresh=_xai_refresh,
             refresh_deadline_s=float(XAI_REFRESH_HARD_TIMEOUT_S),
             lock_ttl_ms=int(XAI_REFRESH_LOCK_TTL_MS),
+            read_usage=read_grok_usage,
             plan_name=_xai_plan_name,
         ),
     ]

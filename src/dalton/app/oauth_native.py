@@ -66,7 +66,6 @@ from src.dalton.llm.providers.muse.oauth import (
 )
 from src.dalton.llm.providers.xai_grok.oauth import (
     MAX_POLL_WAIT_SECONDS as XAI_MAX_POLL_WAIT_SECONDS,
-    XAI_PLAN_TYPE,
     XAI_PROVIDER,
     poll_device_authorization as xai_poll_device_authorization,
     request_device_code as xai_request_device_code,
@@ -120,6 +119,10 @@ async def _dalton_oauth_status(
     else:
         owner = owner_user_id or user_id
         row = await get_oauth_connection(user_id, provider, owner_user_id=owner)
+        if row is not None and row.get("needs_reauth_at") is None:
+            from src.dalton.llm.plan_identity import refresh_oauth_plan_identity
+
+            row = await refresh_oauth_plan_identity(user_id, provider, row, owner_user_id=owner)
     return OAuthStatus.from_row(row, provider).model_dump()
 
 
@@ -816,7 +819,7 @@ async def _xai_device_poll_impl(
             "account_id": result.get("account_id") or result.get("accountId") or "",
             "email": result.get("email"),
             "display_name": result.get("displayName") or result.get("display_name"),
-            "plan_type": XAI_PLAN_TYPE,
+            "plan_type": None,
         }
     except HTTPException:
         raise

@@ -1186,18 +1186,26 @@ async def read_route_oauth_connection(
     - Multi-user personal/general read: merges personal row + team availability;
       when falling back to the team row, strips details via
       ``redact_team_oauth_connection`` for non-administrators.
+    - For a healthy row on a registered provider, refreshes real ``email`` and
+      ``plan_type`` via ``refresh_oauth_plan_identity`` BEFORE redaction.
     """
+    from src.dalton.llm.plan_identity import refresh_oauth_plan_identity
+
     owner, scope = resolve_route_credential_target(user_id)
     if scope == CREDENTIAL_SCOPE_TEAM or not is_dalton_auth_enabled():
-        return await fetch(user_id, provider, owner_user_id=owner)
+        row = await fetch(user_id, provider, owner_user_id=owner)
+        return await refresh_oauth_plan_identity(user_id, provider, row, owner_user_id=owner)
 
     personal = await fetch(user_id, provider, owner_user_id=user_id)
     if personal is not None and personal.get("needs_reauth_at") is None:
-        return personal
+        return await refresh_oauth_plan_identity(user_id, provider, personal, owner_user_id=user_id)
 
     team = await fetch(user_id, provider, owner_user_id=TEAM_CREDENTIAL_OWNER_ID)
     if personal is not None:
         if team is not None and team.get("needs_reauth_at") is None:
+            team = await refresh_oauth_plan_identity(
+                user_id, provider, team, owner_user_id=TEAM_CREDENTIAL_OWNER_ID
+            )
             merged = redact_team_oauth_connection(
                 team,
                 is_admin=await is_caller_admin_for_credential_details(user_id),
@@ -1211,6 +1219,10 @@ async def read_route_oauth_connection(
 
     if team is None:
         return None
+    if team.get("needs_reauth_at") is None:
+        team = await refresh_oauth_plan_identity(
+            user_id, provider, team, owner_user_id=TEAM_CREDENTIAL_OWNER_ID
+        )
     merged = redact_team_oauth_connection(
         team,
         is_admin=await is_caller_admin_for_credential_details(user_id),
@@ -1230,10 +1242,11 @@ async def read_route_subscription_usage(
     - Single-user mode or a usable personal connection: delegates directly to
       ``fetch(user_id, provider)`` so the owner sees their own usage with
       ``account_id``.
-    - Team-shared account (explicit team route, or personal/general route
-      falling back to the team row): only admins may read usage, and the
-      returned reading strips ``account_id`` (``None``). Non-admins get
-      ``None`` (the endpoint's existing "no usage" response).
+    - Explicit team route: only admins may read usage, and the returned reading
+      strips ``account_id`` (``None``). Non-admins get ``None``.
+    - Personal/general route falling back to the team row: internal members and
+      admins (``is_internal_or_admin``) may read usage with ``account_id``
+      stripped (``None``). External members get ``None``.
     """
     if not is_dalton_auth_enabled():
         return await fetch(user_id, provider)
@@ -1253,7 +1266,9 @@ async def read_route_subscription_usage(
 
     team = await get_connection(user_id, provider, owner_user_id=TEAM_CREDENTIAL_OWNER_ID)
     if team is not None and team.get("needs_reauth_at") is None:
-        if not await is_caller_admin_for_credential_details(user_id):
+        from src.dalton.access_tiers import is_internal_or_admin
+
+        if not await is_internal_or_admin(user_id):
             return None
         with oauth_owner_context(TEAM_CREDENTIAL_OWNER_ID):
             usage = await fetch(TEAM_CREDENTIAL_OWNER_ID, provider)

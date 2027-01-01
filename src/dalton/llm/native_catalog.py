@@ -106,12 +106,12 @@ from src.dalton.settings import get_codex_client_version  # noqa: E402
 
 # Display names for the settings card; order fixes the card's row order.
 NATIVE_LISTING_PROVIDERS: dict[str, str] = {
-    "claude-oauth": "Claude 订阅",
-    "codex-oauth": "ChatGPT/Codex 订阅",
+    "claude-oauth": "Claude",
+    "codex-oauth": "ChatGPT",
     "antigravity-oauth": "Google Antigravity",
-    "xai-oauth": "xAI SuperGrok",
+    "xai-oauth": "Grok",
     "muse-oauth": "Meta Muse",
-    "z-ai-cn-coding": "智谱 GLM Coding Plan",
+    "z-ai-cn-coding": "GLM Coding Plan",
 }
 
 # Neither gateway publishes a model-list endpoint we can call with the team

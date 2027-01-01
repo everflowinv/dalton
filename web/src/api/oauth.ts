@@ -23,10 +23,10 @@ import { oauthProviderPath, type CredentialScope } from '@/lib/dalton/credential
 // to the xai-oauth line, and that sign-in would connect a line nothing uses.
 export const SUBSCRIPTIONS = [
   { provider: 'codex-oauth', key: 'codex', name: 'ChatGPT', path: '/api/v1/oauth/codex', usage: true },
-  { provider: 'claude-oauth', key: 'claude', name: 'Claude', path: '/api/v1/oauth/claude', usage: false },
-  { provider: 'antigravity-oauth', key: 'antigravity', name: 'Google Antigravity', path: '/api/v1/oauth/antigravity', usage: false },
+  { provider: 'claude-oauth', key: 'claude', name: 'Claude', path: '/api/v1/oauth/claude', usage: true }, // DALTON-HOOK(plan-usage)
+  { provider: 'antigravity-oauth', key: 'antigravity', name: 'Google Antigravity', path: '/api/v1/oauth/antigravity', usage: true }, // DALTON-HOOK(plan-usage)
   { provider: 'muse-oauth', key: 'muse', name: 'Muse Code', path: '/api/v1/oauth/muse', usage: false },
-  { provider: 'xai-oauth', key: 'xai', name: 'Grok (SuperGrok)', path: '/api/v1/oauth/xai', usage: false },
+  { provider: 'xai-oauth', key: 'xai', name: 'Grok', path: '/api/v1/oauth/xai', usage: true }, // DALTON-HOOK(plan-usage)
 ] as const;
 
 /** Every plan a user signs in to, in the order they are offered: the
@@ -56,8 +56,13 @@ export type DeviceProvider = 'codex-oauth' | 'muse-oauth' | 'xai-oauth';
 
 /** What the sign-in runs on, as its maker sells it: "ChatGPT Plus", or the
  *  account's name alone while the plan has none. */
-export const planTitle = (provider: SubscriptionProvider, planName: string | null | undefined): string =>
-  [subscription(provider).name, planName].filter(Boolean).join(' ');
+export const planTitle = (provider: SubscriptionProvider, planName: string | null | undefined): string => {
+  const name = subscription(provider).name;
+  // DALTON-HOOK(plan-usage): avoid "Grok SuperGrok Plus" when the real tier already includes the product name
+  const plan = planName?.trim();
+  if (!plan) return name;
+  return plan.toLowerCase().includes(name.toLowerCase()) ? plan : `${name} ${plan}`;
+};
 
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 

@@ -525,7 +525,7 @@
   "submit": "提交",
   "openClaudeAgain": "重新打开 claude.ai",
   "errorXaiOAuth": "无法启动 xAI Grok 登录，请重试。",
-  "oauthXaiDesc": "用你的 SuperGrok 订阅使用 Grok 模型",
+  "oauthXaiDesc": "用你的 Grok 订阅使用 Grok 模型",
   "enterCodeOnXai": "在 auth.x.ai 上确认这个代码",
   "xaiStep1Title": "打开 xAI 验证页面",
   "xaiStep1Desc": "点击下方按钮，生成一次性代码并打开 auth.x.ai。",
@@ -533,6 +533,6 @@
   "xaiStep2Desc": "用你的 xAI 账号登录，并批准这里显示的代码。",
   "xaiStep3Title": "完成",
   "xaiStep3Desc": "批准后，本页面会自动识别。",
-  "usageCountsXai": "请求计入你的 SuperGrok 订阅额度，与在 Grok CLI 中使用时完全相同。",
+  "usageCountsXai": "请求计入你的 Grok 订阅额度，与在 Grok CLI 中使用时完全相同。",
   "capabilitiesUnread": "暂时无法读取系统设置，订阅登录选项未显示，请刷新重试。"
 }

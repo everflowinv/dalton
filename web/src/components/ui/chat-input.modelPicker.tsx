@@ -15,7 +15,8 @@ import { cn } from '@/lib/utils';
 import { llmProviderArt } from '@/lib/providerArt';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
-import { PickerPlanMeter, PickerSubscriptionMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage';
+import { PickerPlanMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage'; // DALTON-HOOK(plan-usage)
+import { codingPlanProviderOf, DaltonPickerSubscriptionMeter, PickerKeyPlanMeter } from '@/lib/dalton/KeyPlanMeter'; // DALTON-HOOK(plan-usage)
 import type { CheckTarget } from '@/components/modelAccess/usePlanCheck';
 import { isImeComposing } from '@/lib/ime';
 import { focusIsLost } from '@/lib/inputModality';
@@ -481,6 +482,8 @@ function ModelList({
   const listedPayer = view.kind === 'brand' ? headerPayer
     : view.kind === 'favorites' && selectedModel ? payers[selectedModel] : undefined;
   const usageOf = SUBSCRIPTIONS.find((s) => s.usage && listedPayer === subscriptionPayer(s.provider))?.provider;
+  const listedModels = view.kind === 'brand' ? view.connection.models : view.kind === 'favorites' && selectedModel ? [selectedModel] : []; // DALTON-HOOK(plan-usage)
+  const keyPlanOf = !meter && !usageOf ? codingPlanProviderOf(listedModels, metadata, listedPayer) : null; // DALTON-HOOK(plan-usage)
   const marksOf = (m: string) => costMarks(metadata?.[m], payers[m]);
   // The column's heading, over the marks, wherever a row on the tab has some.
   const showCosts = [...view.rows, ...inThread].some((r) => marksOf(r.rawModel) !== null);
@@ -590,8 +593,14 @@ function ModelList({
   // A plan's meter names the payer itself, and takes the switch onto its title's line.
   const metered = meter ? <PickerPlanMeter meter={meter} beside={connectionSwitch} />
     : usageOf ? (
-      <PickerSubscriptionMeter
+      <DaltonPickerSubscriptionMeter // DALTON-HOOK(plan-usage)
         provider={usageOf}
+        beside={connectionSwitch}
+        fallback={<>{label}{connectionSwitch ?? payerBadge}</>}
+      />
+    ) : keyPlanOf ? ( // DALTON-HOOK(plan-usage)
+      <PickerKeyPlanMeter
+        provider={keyPlanOf}
         beside={connectionSwitch}
         fallback={<>{label}{connectionSwitch ?? payerBadge}</>}
       />

@@ -302,7 +302,7 @@ async def _finalize_token_save(
             refresh_token=tokens["refresh_token"],
             account_id=claims.get("sub") or "",
             email=claims.get("email"),
-            plan_type="antigravity",
+            plan_type=None,
             expires_at=datetime.now(timezone.utc)
             + timedelta(seconds=tokens.get("expires_in", 3600)),
             conn=conn,
@@ -552,7 +552,7 @@ async def submit_callback_url(
     return {
         "success": True,
         "email": claims.get("email"),
-        "plan_type": "antigravity",
+        "plan_type": None,
     }
 
 
