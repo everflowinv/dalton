@@ -827,9 +827,7 @@ export function DaltonDiscordChannelsCard() {
                           confirmLabel={t('settings:dalton.discordChannelsRemoveButton')}
                           variant="ghost"
                           tone="danger"
-                          size="sm"
                           icon={<Trash2 className="h-3.5 w-3.5" />}
-                          className="h-8 gap-1 text-xs tap-target"
                           busy={isRemoving}
                           disabled={submitting || removingChannelId !== null || !canWriteChannels}
                           onConfirm={() => handleRemoveConfirm(item)}

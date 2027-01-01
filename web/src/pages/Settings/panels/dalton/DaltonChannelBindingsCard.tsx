@@ -466,7 +466,6 @@ export function DaltonChannelBindingsCard() {
                         busy={isUnbinding}
                         disabled={isGenerating || unbindMutation.isPending}
                         onConfirm={() => handleUnbindConfirm(platform)}
-                        className="h-8 text-xs gap-1 tap-target"
                         testId={`dalton-channel-unbind-${platform}`}
                       />
                     )}

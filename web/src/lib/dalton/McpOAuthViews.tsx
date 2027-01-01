@@ -716,7 +716,7 @@ export function DaltonMcpGrantsCard() {
                 icon={<Unlink className="h-3.5 w-3.5" />}
                 busy={busy}
                 onConfirm={() => revokeMutation.mutate(grant.grant_id)}
-                className="h-8 gap-1.5 text-xs tap-target"
+                className="gap-1.5"
                 testId={`mcp-grant-revoke-${grant.grant_id}`}
               />
             }
@@ -1196,7 +1196,7 @@ export function DaltonMcpPatsCard() {
                 icon={<Trash2 className="h-3.5 w-3.5" />}
                 busy={busy}
                 onConfirm={() => revokeMutation.mutate(pat.id)}
-                className="h-8 gap-1.5 text-xs"
+                className="gap-1.5"
                 testId={`mcp-pat-revoke-${pat.id}`}
               />
             }

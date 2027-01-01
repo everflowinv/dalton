@@ -828,7 +828,6 @@ export function DaltonWeixinBindCard() {
                   confirmLabel={t('dalton:weixinBind.unbind')}
                   busy={unbindMutation.isPending}
                   onConfirm={handleUnbindConfirm}
-                  className="h-8 text-xs gap-1 tap-target"
                   testId="dalton-weixin-unbind"
                 />
               </div>

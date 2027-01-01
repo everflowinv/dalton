@@ -370,20 +370,6 @@ export default [
       'no-restricted-syntax': ['error', ...motionSelectors, ...intlSelectors, ...layoutSelectors],
     },
   },
-  // DALTON-HOOK(sync44-lint): temporarily exempt Dalton-owned directories from
-  // the new #1269 rules (intlSelectors, layoutSelectors) until Dalton pages are
-  // migrated to FoldArrow and button-class sizes. Original motion and overlay
-  // rules remain enforced.
-  {
-    files: [
-      'src/**/dalton/**/*.{ts,tsx}',
-      'src/pages/Monitors/**/*.{ts,tsx}',
-    ],
-    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
-    rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
-    },
-  },
 
   {
     files: ['vite.config.js', 'vite.dialogs.config.js', 'scripts/**/*.mjs'],
