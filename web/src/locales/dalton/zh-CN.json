@@ -423,6 +423,7 @@
       "assist": "轻量辅助",
       "audit": "数据核验",
       "background": "后台任务",
+      "fallback": "备用",
       "lead": "主分析",
       "reviewer": "独立复核"
     },
@@ -555,7 +556,6 @@
   "tracking": {
     "disabledDetail": "自动跟踪已暂停，开启后可恢复盯盘巡检与盘后逻辑复盘。",
     "disabledShort": "自动跟踪：已关闭",
-    "enabledDetail": "每 30 分钟盯盘 · 11:00（系统时区）扫描内部资料（核心覆盖每交易日、关注覆盖每周）· 涨跌 ±4% 触发",
     "enabledShort": "自动跟踪：已开启",
     "expandAriaLabel": "查看各定时任务下次运行时间",
     "incompleteShort": "自动跟踪：需处理",
@@ -567,18 +567,18 @@
     "statusPending": "待排期",
     "switchAriaLabel": "自动跟踪开关",
     "taskDelta": "盘后逻辑复盘",
-    "taskMoveDown": "单日跌幅 ≥ 4% 异动归因",
-    "taskMoveUp": "单日涨幅 ≥ 4% 异动归因",
+    "taskMoveDown": "单日大跌时分析原因",
+    "taskMoveUp": "单日大涨时分析原因",
     "taskSectorAgenda": "行业议程到期检查",
     "taskSectorDelta": "行业资料增量周扫",
     "taskWatch": "日常信号巡检",
-    "triggerPrice": "实时行情触发 (±4%)"
+    "triggerPrice": "实时行情触发"
   },
   "weixinBind": {
     "confirmingHint": "正在等待手机微信确认登录…",
     "connectedPendingVerify": "微信已连接，还差一步：请用手机微信给机器人发一句话（如「你好」或 /workspace），完成后即可开启主动推送。如需转发聊天记录分析，请逐条转发或发长截图。",
     "connectedSuccess": "微信已连接。请用手机微信给机器人发一句话（如「你好」或 /workspace），机器人收到后就会开启主动推送。如需转发聊天记录分析，请逐条转发或发长截图。",
-    "description": "扫码连接你的个人微信，通过微信私聊向 Dalton 提问、转发资料并接收主动推送。",
+    "description": "扫码连接你的个人微信，通过微信私聊向 {{botName}} 提问、转发资料并接收主动推送。",
     "errors": {
       "alreadyBound": "这个微信号已绑定团队里另一个账号，请先在原账号解除连接后再试。",
       "capacityFull": "团队可连接的微信数量已达上限，请联系管理员处理。",

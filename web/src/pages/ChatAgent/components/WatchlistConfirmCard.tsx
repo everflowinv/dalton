@@ -49,6 +49,14 @@ function formatTaskChangeLabel(change: string, t: (k: string) => string): string
   return key ? t(key) : change;
 }
 
+function deltaSchedule({ delta_cron, delta_timezone }: { delta_cron?: string; delta_timezone?: string }): string | undefined {
+  return delta_cron && delta_timezone ? `${delta_cron} (${delta_timezone})` : delta_cron;
+}
+
+function moveThreshold({ move_threshold_pct }: { move_threshold_pct?: number }): string | undefined {
+  return move_threshold_pct != null ? `±${move_threshold_pct}%` : undefined;
+}
+
 /**
  * WatchlistConfirmCard - Inline HITL confirmation card for personal watchlist mutations.
  *
@@ -133,6 +141,9 @@ export function WatchlistConfirmCard({
     return key ? t(key) : tier;
   };
 
+  const policyValue = (enabled: boolean | undefined, value: string | undefined) =>
+    enabled ? value || t('chatView:chat.watchlistConfirm.policyOn') : t('chatView:chat.watchlistConfirm.policyOff');
+
   const summaryParts: string[] = [];
   if ((task_summary?.create_count ?? 0) > 0) {
     summaryParts.push(t('chatView:chat.watchlistConfirm.summary.create', { count: task_summary!.create_count }));
@@ -168,22 +179,18 @@ export function WatchlistConfirmCard({
             [
               [
                 t('chatView:chat.watchlistConfirm.tasks.watch'),
-                policy_diff.before.watch_enabled ? policy_diff.before.watch_cron || 'ON' : t('chatView:chat.watchlistConfirm.policyOff'),
-                policy_diff.after.watch_enabled ? policy_diff.after.watch_cron || 'ON' : t('chatView:chat.watchlistConfirm.policyOff'),
+                policyValue(policy_diff.before.watch_enabled, policy_diff.before.watch_cron),
+                policyValue(policy_diff.after.watch_enabled, policy_diff.after.watch_cron),
               ],
               [
                 t('chatView:chat.watchlistConfirm.tasks.delta'),
-                policy_diff.before.delta_enabled
-                  ? `${policy_diff.before.delta_cron || 'ON'} (${policy_diff.before.delta_timezone || 'Asia/Shanghai'})`
-                  : t('chatView:chat.watchlistConfirm.policyOff'),
-                policy_diff.after.delta_enabled
-                  ? `${policy_diff.after.delta_cron || 'ON'} (${policy_diff.after.delta_timezone || 'Asia/Shanghai'})`
-                  : t('chatView:chat.watchlistConfirm.policyOff'),
+                policyValue(policy_diff.before.delta_enabled, deltaSchedule(policy_diff.before)),
+                policyValue(policy_diff.after.delta_enabled, deltaSchedule(policy_diff.after)),
               ],
               [
                 t('chatView:chat.watchlistConfirm.tasks.move'),
-                policy_diff.before.move_enabled ? `±${policy_diff.before.move_threshold_pct ?? 4}%` : t('chatView:chat.watchlistConfirm.policyOff'),
-                policy_diff.after.move_enabled ? `±${policy_diff.after.move_threshold_pct ?? 4}%` : t('chatView:chat.watchlistConfirm.policyOff'),
+                policyValue(policy_diff.before.move_enabled, moveThreshold(policy_diff.before)),
+                policyValue(policy_diff.after.move_enabled, moveThreshold(policy_diff.after)),
               ],
               ...(policy_diff.before.earnings_calendar !== undefined ||
               policy_diff.after.earnings_calendar !== undefined

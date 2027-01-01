@@ -424,6 +424,7 @@
       "assist": "Lightweight assist",
       "audit": "Figure audit",
       "background": "Background",
+      "fallback": "Fallback",
       "lead": "Primary",
       "reviewer": "Independent reviewer"
     },
@@ -556,7 +557,6 @@
   "tracking": {
     "disabledDetail": "Auto-tracking is paused. Turn it back on to resume price watches and post-close reviews.",
     "disabledShort": "Auto-tracking: Off",
-    "enabledDetail": "Price watch every 30m · internal scan at 11:00 (deployment time zone; Core daily, Watch weekly) · ±4% move trigger",
     "enabledShort": "Auto-tracking: On",
     "expandAriaLabel": "Show tracking tasks and next run times",
     "incompleteShort": "Auto-tracking: Needs attention",
@@ -568,18 +568,18 @@
     "statusPending": "Pending schedule",
     "switchAriaLabel": "Toggle auto-tracking",
     "taskDelta": "Post-close thesis review",
-    "taskMoveDown": "Daily -4% move attribution",
-    "taskMoveUp": "Daily +4% move attribution",
+    "taskMoveDown": "Explains a large daily drop",
+    "taskMoveUp": "Explains a large daily rise",
     "taskSectorAgenda": "Sector agenda check",
     "taskSectorDelta": "Sector weekly material scan",
     "taskWatch": "Daily signal watch",
-    "triggerPrice": "Live price trigger (±4%)"
+    "triggerPrice": "Live price trigger"
   },
   "weixinBind": {
     "confirmingHint": "Waiting for login confirmation on your phone…",
     "connectedPendingVerify": "Personal WeChat connected (pending verification). Send a short message (such as \"Hello\" or /workspace) to the bot in WeChat to complete verification and activate proactive push. To share chat history, forward messages one by one or use a long screenshot.",
     "connectedSuccess": "Personal WeChat connected. Send a short message (such as \"Hello\" or /workspace) to the bot in WeChat to activate proactive push. To share chat history for analysis, forward messages one by one or use a long screenshot.",
-    "description": "Scan a QR code to connect your personal WeChat for private Dalton chats, file forwarding, and proactive notifications.",
+    "description": "Scan a QR code to connect your personal WeChat for private {{botName}} chats, file forwarding, and proactive notifications.",
     "errors": {
       "alreadyBound": "This WeChat account is already linked to another team member. Disconnect it on the original account first, then try again.",
       "capacityFull": "Team WeChat concurrent connections have reached the limit. Contact an admin to manage active connections.",

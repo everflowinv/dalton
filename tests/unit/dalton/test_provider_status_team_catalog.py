@@ -144,6 +144,8 @@ async def test_provider_status_lists_team_variant_model_and_probe_skips_hidden(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Team adds a provider variant + model and hides factory models -> status lists new model & probe skips hidden."""
+    monkeypatch.setenv("XAI_API_KEY", "test-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     compiled = _build_team_compiled_catalog()
     _stub_provider_status_io(monkeypatch, compiled)
 
@@ -363,3 +365,72 @@ def test_catalog_entry_sync_readers_honor_compiled_catalog(
 
     # A9: switch_model_refs resolves team-added models through LLM.get_model_config()
     switch_model_refs.validate_target_models({"legacy-model": "team-relay-pro"})
+
+
+@pytest.mark.asyncio
+async def test_provider_status_core_profile_omits_oauth_and_uses_core_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Core profile hides unconfigured OAuth providers and reads role assignments from core config."""
+    from src.dalton import settings as settings_mod
+    from src.server.services.oauth_providers import SUBSCRIPTIONS
+
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("APP_ENV", "core")
+    settings_mod.get_dalton_config.cache_clear()
+    try:
+        compiled = compiled_mod.compile_catalog_from_payload(
+            compiled_mod.empty_catalog_payload(),
+            revision=1,
+            oauth_sync_enabled=False,
+            from_db=True,
+        )
+        _stub_provider_status_io(monkeypatch, compiled)
+
+        roles = ps_mod._load_role_model_assignments()
+        # Core agent_config.core.yaml clears Everflow's *-oauth role assignments.
+        assert not any(r["model"].endswith("-oauth") for r in roles)
+
+        status = await ps_mod.get_providers_status(user_id="u-core")
+        providers = [row["provider"] for row in status["providers"]]
+        for oauth_id in SUBSCRIPTIONS:
+            assert oauth_id not in providers
+        assert "claude-code" not in providers
+        assert not any(row["access_type"] == "oauth" for row in status["providers"])
+    finally:
+        settings_mod.get_dalton_config.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_provider_status_everflow_lists_sign_ins_and_configured_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The offered sign-ins come first, then providers with a key, named as the catalog has them."""
+    from src.dalton import settings as settings_mod
+
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+    monkeypatch.setenv("ZAI_CN_CODING_API_KEY", "test-key")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    settings_mod.get_dalton_config.cache_clear()
+    try:
+        compiled = compiled_mod.compile_catalog_from_payload(
+            compiled_mod.empty_catalog_payload(),
+            revision=1,
+            oauth_sync_enabled=True,
+            from_db=True,
+        )
+        _stub_provider_status_io(monkeypatch, compiled)
+
+        status = await ps_mod.get_providers_status(user_id="u-ev")
+        providers = [row["provider"] for row in status["providers"]]
+        assert {
+            "claude-oauth", "codex-oauth", "antigravity-oauth", "muse-oauth", "xai-oauth",
+            "z-ai-cn-coding", "deepseek",
+        } <= set(providers)
+        assert "xai" not in providers
+        by_provider = {row["provider"]: row for row in status["providers"]}
+        assert by_provider["z-ai-cn-coding"]["display_name"] == "GLM Coding Plan"
+    finally:
+        settings_mod.get_dalton_config.cache_clear()

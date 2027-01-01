@@ -3705,10 +3705,13 @@ async def send_dalton_notify_test(
         labels = await _model_prefs.resolve_dalton_notify_target_labels(user_id)
         display = labels.get(cleaned) or cleaned
 
+    from src.dalton.settings import get_sender_name
+
+    test_title = f"{get_sender_name()} 推送测试"
     card = {
         "schema": "2.0",
         "header": {
-            "title": {"tag": "plain_text", "content": "Dalton 推送测试"},
+            "title": {"tag": "plain_text", "content": test_title},
             "template": "blue",
         },
         "body": {
@@ -3720,7 +3723,7 @@ async def send_dalton_notify_test(
             ]
         },
     }
-    text_msg = f"Dalton 推送测试\n这是一条测试推送，用于确认该目标可用。目标：{display}"
+    text_msg = f"{test_title}\n这是一条测试推送，用于确认该目标可用。目标：{display}"
 
     return await _send_claimed_notify_test(
         user_id=user_id,
@@ -3904,10 +3907,12 @@ async def send_dalton_gateway_notice(
             "results": [],
         }
 
+    from src.dalton.settings import get_sender_name
+
     card = {
         "schema": "2.0",
         "header": {
-            "title": {"tag": "plain_text", "content": str(title or "Dalton 通知")[:100]},
+            "title": {"tag": "plain_text", "content": str(title or f"{get_sender_name()} 通知")[:100]},
             "template": template,
         },
         "body": {

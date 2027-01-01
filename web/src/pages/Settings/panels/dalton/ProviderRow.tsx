@@ -21,6 +21,7 @@ const ROLE_LABELS: Record<string, string> = {
   lead: 'dalton:providers.roles.lead',
   background: 'dalton:providers.roles.background',
   assist: 'dalton:providers.roles.assist',
+  fallback: 'dalton:providers.roles.fallback',
   audit: 'dalton:providers.roles.audit',
   reviewer: 'dalton:providers.roles.reviewer',
 };

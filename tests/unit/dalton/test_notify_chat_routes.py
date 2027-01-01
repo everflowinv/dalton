@@ -1027,7 +1027,9 @@ async def test_notify_test_endpoint_group_permissions(
     ) -> dict[str, Any]:
         assert send_targets == ["feishu:chat:oc_group_1"]
         assert card is not None
-        assert card["header"]["title"]["content"] == "Dalton 推送测试"
+        from src.dalton.settings import get_sender_name
+
+        assert card["header"]["title"]["content"] == f"{get_sender_name()} 推送测试"
         assert "投研群" in card["body"]["elements"][0]["content"]
         assert "投研群" in text
         return {"ok": True, "results": [{"target": send_targets[0], "ok": True}]}

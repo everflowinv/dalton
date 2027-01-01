@@ -4,7 +4,7 @@ The seeded ``auto_approve_handoffs`` belongs to a row the same call inserted
 (``xmax = 0`` on the upsert's insert side); a user who already existed — the
 local-dev backfill, a login race — gets the blank seed, so a backfill never
 flips their hand-offs to auto-approved. A timezone that is missing or blank
-lands in ``Asia/Hong_Kong`` on the INSERT only; the conflict-update refresh
+lands in the deployment timezone on the INSERT only; the conflict-update refresh
 keeps reading the raw value, so a login never writes the default over an
 existing row.
 """
@@ -26,10 +26,7 @@ from src.dalton.user_defaults import (
 from src.dalton import settings as dalton_settings_mod
 from src.llms.llm import ModelConfig
 from src.server.database import user as user_db
-from src.server.database.user import (
-    DEFAULT_OTHER_PREFERENCE,
-    DEFAULT_USER_TIMEZONE,
-)
+from src.server.database.user import DEFAULT_OTHER_PREFERENCE
 
 EXPECTED_EVERFLOW_FAVORITES = [
     "gemini-4-carbon-medium-oauth",
@@ -320,21 +317,28 @@ def _user_upsert(calls) -> tuple[str, tuple]:
     return upserts[0]
 
 
-def test_a_blank_timezone_lands_in_the_default_on_the_insert():
-    calls = _run(
-        user_db.create_user_from_auth,
-        [{**_ROW, "inserted_now": True}],
-        user_id="u1",
-        timezone="   ",
-    )
-    sql, params = _user_upsert(calls)
-    # (…, timezone, default, locale, timezone-for-the-refresh): blank was
-    # normalized to None, so the INSERT slot falls back and the refresh keeps
-    # whatever the row holds.
-    assert params[5] is None
-    assert params[6] == DEFAULT_USER_TIMEZONE == "Asia/Hong_Kong"
-    assert params[8] is None
-    assert "COALESCE(NULLIF(%s, ''), %s)" in sql
+def test_a_blank_timezone_lands_in_the_default_on_the_insert(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DALTON_TIMEZONE", "Europe/London")
+    dalton_settings_mod.get_dalton_config.cache_clear()
+    try:
+        expected_tz = dalton_settings_mod.get_deployment_timezone()
+        assert expected_tz == "Europe/London"
+        calls = _run(
+            user_db.create_user_from_auth,
+            [{**_ROW, "inserted_now": True}],
+            user_id="u1",
+            timezone="   ",
+        )
+        sql, params = _user_upsert(calls)
+        # (…, timezone, default, locale, timezone-for-the-refresh): blank was
+        # normalized to None, so the INSERT slot falls back and the refresh keeps
+        # whatever the row holds.
+        assert params[5] is None
+        assert params[6] == expected_tz
+        assert params[8] is None
+        assert "COALESCE(NULLIF(%s, ''), %s)" in sql
+    finally:
+        dalton_settings_mod.get_dalton_config.cache_clear()
 
 
 def test_a_browser_timezone_is_kept_verbatim():
@@ -349,12 +353,17 @@ def test_a_browser_timezone_is_kept_verbatim():
     assert params[8] == "America/New_York"
 
 
-def test_create_user_defaults_a_missing_timezone_in_python():
-    calls = _run(user_db.create_user, [None, _ROW], user_id="u2", timezone=None)
-    inserts = [(sql, params) for sql, params in calls if "INSERT INTO users" in sql]
-    assert len(inserts) == 1
-    _, params = inserts[0]
-    assert params[4] == DEFAULT_USER_TIMEZONE
+def test_create_user_defaults_a_missing_timezone_in_python(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DALTON_TIMEZONE", "UTC")
+    dalton_settings_mod.get_dalton_config.cache_clear()
+    try:
+        calls = _run(user_db.create_user, [None, _ROW], user_id="u2", timezone=None)
+        inserts = [(sql, params) for sql, params in calls if "INSERT INTO users" in sql]
+        assert len(inserts) == 1
+        _, params = inserts[0]
+        assert params[4] == dalton_settings_mod.get_deployment_timezone() == "UTC"
+    finally:
+        dalton_settings_mod.get_dalton_config.cache_clear()
 
 
 # --- The first sync answers with the seeded preferences ------------------------
