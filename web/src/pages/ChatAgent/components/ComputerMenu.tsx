@@ -6,7 +6,6 @@ import { Archive, Ellipsis, FolderOutput, House, Pencil, Trash2, Undo2, type Luc
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useLocale } from '@/hooks/useLocale';
 import { monthDay } from '@/lib/format';
-import { offersComputerMove } from '@/lib/dalton/moveComputerEntry'; // DALTON-HOOK(own-computers)
 import { cn } from '@/lib/utils';
 import type { Computer } from '@/types/api';
 
@@ -59,11 +58,9 @@ export function ComputerMenu({ computer, actions, onRename }: { computer: Comput
                 : dropped && t('computers:computer.makePrimary.dropped', { name: computer.name, reason: dropped.error?.message ?? '' }).trim()} />
         )}
         <DropdownMenuSeparator />
-        {offersComputerMove && ( // DALTON-HOOK(own-computers)
-          <Action icon={FolderOutput} label={t('computers:computer.move.entry')} onSelect={() => actions.move()}
-            disabled={!computer.provider_ref || specChange || computer.status === 'deleted'}
-            detail={computer.provider_ref ? null : t('computers:computer.move.neverStarted')} />
-        )}
+        <Action icon={FolderOutput} label={t('computers:computer.move.entry')} onSelect={() => actions.move()}
+          disabled={!computer.provider_ref || specChange || computer.status === 'deleted'}
+          detail={computer.provider_ref ? null : t('computers:computer.move.neverStarted')} />
         {computer.kept && !moving && (
           <Action icon={Undo2} label={t('computers:computer.move.entryBack')} onSelect={() => actions.move(true)} disabled={specChange}
             detail={t('computers:computer.move.oldKept', { date: monthDay(new Date(computer.kept.until), locale) })} />
