@@ -1149,7 +1149,7 @@ async def download_verified_deliverable(
     if ext.lower() in _TEXT_REDACT_EXTENSIONS:
         vault_secrets = await get_vault_secrets_for_redaction(user_id)
         out_bytes = get_redactor().redact_bytes(
-            raw_bytes, encoding="utf-8", vault_secrets=vault_secrets
+            raw_bytes, vault_secrets=vault_secrets
         )
 
     filename = posixpath.basename(norm_rel) or "attachment"

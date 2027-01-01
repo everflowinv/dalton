@@ -16,7 +16,7 @@ import json
 import logging
 import shlex
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -38,6 +38,7 @@ from src.server.services.persistence.runtime_call import (
     run_transfer_op,
     runtime_digest,
 )
+from src.server.utils.pg_sanitize import utf8_encodable
 from src.utils.storage import get_blob_transfer_mode
 
 logger = logging.getLogger(__name__)
@@ -243,6 +244,13 @@ def transfer_mode(sandbox: Any) -> str:
     return get_blob_transfer_mode(_provider(sandbox))
 
 
+def never_laid(sandbox: Any, sizes: Mapping[str, int | None]) -> set[str]:
+    """Those of the backed-up files, by path and size, that no restore can lay
+    on this kind of computer."""
+    cap = restore_cap_bytes(_provider(sandbox))
+    return set() if cap is None else {p for p, size in sizes.items() if (size or 0) > cap}
+
+
 def sandbox_pulls_from_store(sandbox: Any) -> bool:
     """Whether the sandbox can fetch an object the browser put in the store.
 
@@ -283,17 +291,17 @@ def restore_cap_bytes(kind: str | None) -> int | None:
     return None if get_blob_transfer_mode(kind) == "direct" else RELAY_MAX_BYTES
 
 
-def history_cap_bytes(*, blobs_on: bool, last_copy: bool = False) -> int | None:
+def history_cap_bytes(*, blobs_on: bool, whole: bool = False) -> int | None:
     """The most history one repository may hold here, or ``None`` for any.
 
     Without object storage a history is rows in Postgres, written in one
     transaction, so it gets the cap one file stored there gets. With it, the
-    cap keeps routine passes and rebuilds short, which a pass whose source
-    goes away (``last_copy``) does not trade the only history for.
+    cap keeps routine passes and rebuilds short, which a move, whose source
+    goes away or is left, does not trade the history for (``whole``).
     """
     if not blobs_on:
         return INLINE_MAX_BYTES
-    return None if last_copy else GIT_HISTORY_MAX_BYTES
+    return None if whole else GIT_HISTORY_MAX_BYTES
 
 
 class ByteBudget:
@@ -404,16 +412,6 @@ class ScanEntry:
         )
 
 
-def _encodable(*texts: str | None) -> bool:
-    try:
-        for text in texts:
-            if text is not None:
-                text.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
 def shown_name(path: str) -> str:
     """``path`` as text a response or a row can carry: a name that is not
     UTF-8 reaches the server holding lone surrogates, which neither Postgres
@@ -434,18 +432,18 @@ def _set_aside_unencodable(
     misnamed folder is misnamed too, and one line stands for it. Then the
     links among them whose own name is UTF-8, decided before any mark is
     shown, since a shown name always encodes."""
-    kept = [e for e in entries if _encodable(e.path, e.symlink_target)]
+    kept = [e for e in entries if utf8_encodable(e.path, e.symlink_target)]
     if len(kept) == len(entries):
         return entries, [], set()
     # Shortest first, and a set of tops: in path order ``bad\xff-old`` sorts
     # between ``bad\xff`` and ``bad\xff/child``.
     tops: dict[str, ScanEntry] = {}
-    for e in sorted((e for e in entries if not _encodable(e.path, e.symlink_target)), key=lambda e: e.path.count("/")):
+    for e in sorted((e for e in entries if not utf8_encodable(e.path, e.symlink_target)), key=lambda e: e.path.count("/")):
         parts = e.path.split("/")
         if not any("/".join(parts[:i]) in tops for i in range(1, len(parts))):
             tops[e.path] = e
     shown = [replace(e, path=shown_name(e.path)) for e in sorted(tops.values(), key=lambda e: e.path)]
-    return kept, shown, {path for path in tops if _encodable(path)}
+    return kept, shown, {path for path in tops if utf8_encodable(path)}
 
 
 @dataclass(slots=True)
@@ -586,6 +584,7 @@ async def scan_workspace(
     hash_files: bool = True,
     histories: bool = True,
     max_history_bytes: int | None = GIT_HISTORY_MAX_BYTES,
+    spent_packs: str | None = None,
 ) -> ScanResult:
     """Walk and hash one project folder. ``prior`` lets unchanged files skip hashing.
 
@@ -593,6 +592,8 @@ async def scan_workspace(
     carries no digest, which suits only a caller that never stores the entry.
     ``histories=False`` leaves out every ``.git``, for a listing that shows
     only what the file panel does.
+    ``spent_packs`` starts the names of pack directories nothing reads any
+    more, to remove (``inline_pack_prefix``).
 
     The walk root is the project's folder rather than the machine: several
     projects share the root, each syncs under its own advisory lock, and a walk
@@ -614,7 +615,12 @@ async def scan_workspace(
     # inside ``.git`` and drops a branch ``node_modules/topic``; it does not
     # answer ``whole_too_large`` either, so asking for it replaces that one.
     out = await run_transfer_op(
-        sandbox, "scan", spec, timeout_s=SCAN_TIMEOUT_S, reports=("whole_too_large",)
+        sandbox,
+        "scan",
+        spec,
+        timeout_s=SCAN_TIMEOUT_S,
+        reports=("whole_too_large",),
+        drop_first=_pack_path(layout, spent_packs) if spent_packs else None,
     )
     # A runtime that predates the exact-name key reports the marker as a
     # file; a manifest row for it would restore a "populated" claim into a
@@ -622,11 +628,11 @@ async def scan_workspace(
     # A file too large to carry whose name is not UTF-8 is set aside with the
     # rest: shown with replacement marks, ``p\xff/.git/big.pack`` could pass
     # for a file in a real ``p\ufffd/.git`` and drop that history as too large.
-    oversized = [i for i in out.get("oversized", []) if _encodable(str(i.get("path")))]
+    oversized = [i for i in out.get("oversized", []) if utf8_encodable(str(i.get("path")))]
     misnamed_oversized = [
         ScanEntry(str(i.get("path")), "file", int(i.get("size") or 0), 0, 0, None, None, None)
         for i in out.get("oversized", [])
-        if not _encodable(str(i.get("path")))
+        if not utf8_encodable(str(i.get("path")))
     ]
     entries, unnamed, unnamed_links = _set_aside_unencodable(
         [
@@ -651,7 +657,7 @@ async def scan_workspace(
         whole_too_large=[
             {**item, "transient": named(item.get("transient") or [])}
             for item in out.get("whole_too_large", [])
-            if _encodable(str(item.get("path")))
+            if utf8_encodable(str(item.get("path")))
         ],
         errors=named(out.get("errors", [])),
         hashed=int(out.get("hashed") or 0),
@@ -881,6 +887,9 @@ async def pack_direct(
     *,
     layout: Layout,
     release: list[str] | None = None,
+    max_bytes: int = PACK_MAX_BYTES,
+    op_dir: str | None = None,
+    **call: Any,
 ) -> dict[str, Any]:
     """Concatenate ``members`` (path, sha256, size) into chunk files in the sandbox.
 
@@ -888,40 +897,67 @@ async def pack_direct(
     sha256}]}], "changed": [path, ...]}``. The chunks are then pushed like any
     other file; ``changed`` lists members whose bytes no longer matched.
     ``release`` names chunks that must be off the disk first; the op removes
-    them and fails rather than pack beside one it could not.
+    them and fails rather than pack beside one it could not. ``op_dir``, an
+    ``op-`` and 32 hex digits, names the directory the chunks go in, which is
+    emptied first; a caller that names it removes it (``drop_pack_dir``).
+    ``call`` is ``run_transfer_op``'s.
     """
     if not members:
         return {"chunks": [], "changed": []}
     total = sum(int(m.get("size") or 0) for m in members)
     # Named here, so a rerun of the call writes over the chunks of an attempt
     # whose answer was cut, and the last attempt's can be removed below.
-    op_dir = f"op-{uuid.uuid4().hex}"
+    op_dir = op_dir or f"op-{uuid.uuid4().hex}"
     spec = {
         **_transfer_roots(layout),
         # ``out_dir`` rides along for a runtime that predates ``pack_root``.
         "out_dir": PACK_DIR,
         "op_dir": op_dir,
-        "max_bytes": PACK_MAX_BYTES,
+        "max_bytes": max_bytes,
         "members": members,
         "release": release or [],
     }
     try:
         out = await run_transfer_op(
-            sandbox, "pack", spec, timeout_s=transfer_timeout_s(total)
+            sandbox, "pack", spec, timeout_s=transfer_timeout_s(total), **call
         )
     except TransferRuntimeError:
         # The chunks may be written without an answer naming them (cut, or
         # a result file that did not check out), so no release list will
         # ever hold them. Only this call's directory, which may hold nothing.
-        path = shlex.quote(f"{layout.root}/{PACK_DIR}/{op_dir}")
-        try:
-            await sandbox._exec_call(
-                f"rm -rf {path}", 30, retry_policy=RetryPolicy.SAFE, retries=1
-            )
-        except Exception as e:
-            logger.info(f"Could not remove the chunks of a pack whose answer was not read: {e}")
+        await drop_pack_dir(sandbox, op_dir, layout=layout)
         raise
     return {"chunks": out.get("chunks") or [], "changed": out.get("changed") or []}
+
+
+def inline_pack_prefix(workspace_id: str) -> str:
+    """How the pack directories of a workspace whose bytes go into its rows begin.
+
+    Its passes never overlap, so what a lost connection leaves is one stage
+    at most, and the next backup's scan removes it.
+    """
+    return f"op-{hashlib.sha256(workspace_id.encode()).hexdigest()[:16]}"
+
+
+def inline_pack_dir(workspace_id: str) -> str:
+    """One pass's own such directory, so the removal of one pass's chunks,
+    late over a slow connection, never takes the next one's."""
+    return f"{inline_pack_prefix(workspace_id)}{uuid.uuid4().hex[:16]}"
+
+
+def _pack_path(layout: Layout, op_dir: str) -> str:
+    return f"{layout.root}/{PACK_DIR}/{op_dir}"
+
+
+async def drop_pack_dir(sandbox: Any, op_dir: str, *, layout: Layout) -> None:
+    """Remove one pack's directory, chunks and all; a failure is only logged."""
+    path = shlex.quote(_pack_path(layout, op_dir))
+    try:
+        await sandbox._exec_call(
+            f"rm -rf {path}", 30, retry_policy=RetryPolicy.SAFE, retries=1
+        )
+    except Exception as e:
+        logger.info(f"Could not remove the chunks of a pack: {e}")
 
 
 async def unlink_direct(

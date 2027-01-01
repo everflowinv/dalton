@@ -18,6 +18,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { choiceEdge } from './choice-edge';
 
 export interface ChipOption<V extends string> {
   value: V;
@@ -36,6 +37,9 @@ interface MultipleProps<V extends string> extends CommonProps<V> {
   mode?: 'multiple';
   /** Picked values, in the order they were picked. */
   values: readonly V[];
+  id?: string;
+  /** id of what is wrong with the picks, read out with the group. */
+  describedBy?: string;
   /** A pick appends, so the order of `values` stays the order of picking. */
   onChange: (values: V[]) => void;
 }
@@ -54,10 +58,13 @@ export type ChipGroupProps<V extends string> = MultipleProps<V> | SingleProps<V>
 
 /** The pill, picked or not. */
 const PILL = 'rings-within press relative inline-flex cursor-pointer items-center rounded-full border text-sm';
-const pillState = (checked: boolean) =>
+const pillState = (checked: boolean) => cn(
+  'bg-[var(--color-shell-fill,var(--color-bg-card))]',
+  choiceEdge(checked),
   checked
-    ? 'border-(--color-text-primary) bg-(--color-bg-tag) text-(--color-text-primary)'
-    : 'border-(--color-border-muted) bg-(--color-bg-card) text-(--color-text-secondary) hover:border-(--color-border-default) hover:text-(--color-text-primary)';
+    ? 'text-(--color-text-primary)'
+    : 'text-(--color-text-secondary) hover:text-(--color-text-primary)',
+);
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
@@ -73,9 +80,9 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
 
 export function ChipGroup<V extends string>(props: ChipGroupProps<V>) {
   if (props.mode === 'single') return <ChipRadios {...props} />;
-  const { values, onChange, options, labelledBy } = props;
+  const { values, onChange, options, labelledBy, id, describedBy } = props;
   return (
-    <div role="group" data-slot="chip-group" aria-labelledby={labelledBy} onKeyDown={moveFocus} className="flex flex-wrap gap-2">
+    <div role="group" id={id} data-slot="chip-group" aria-labelledby={labelledBy} aria-describedby={describedBy} onKeyDown={moveFocus} className="flex flex-wrap gap-2">
       {options.map((option) => {
         const checked = values.includes(option.value);
         return (

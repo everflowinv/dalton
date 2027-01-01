@@ -5,10 +5,8 @@ Thin wrapper around :class:`FMPClient` that conforms to the
 
 FMP stamps bars with exchange-local wall-clock strings and no timezone;
 timestamps are localized per symbol (``symbol_timezone``) and bars are
-returned ascending. Quotes/prices for LSE symbols arrive in GBX (pence);
-both interfaces convert them to major units — the legacy bar/snapshot path
-via ``minor_unit_places`` and the protocol path (:func:`normalize_series`)
-independently, so conversion is applied exactly once per path.
+returned ascending. Quotes/prices for LSE symbols arrive in GBX (pence) and
+are converted to major units here, via ``minor_unit_places``.
 """
 
 from __future__ import annotations
@@ -24,17 +22,15 @@ from zoneinfo import ZoneInfo
 
 from src.data_client.base import IntervalNotSupported
 from src.data_client.normalize import (
-    build_series,
     change_from,
     minor_unit_places,
+    positive_number as _positive,
     scale_price,
     scale_snapshot_prices,
     symbol_timezone,
 )
 from src.utils.cache.redis_cache import get_cache_client
 from market_protocol import (
-    InstrumentRef,
-    Series,
     has_home_venue,
     to_canonical,
     vendor_spelling,
@@ -67,7 +63,7 @@ async def _acquire_fmp_client():
     if bound is not None:
         yield bound
         return
-    async with FMPClient() as client:
+    async with FMPClient(shared_connections=True) as client:
         yield client
 
 
@@ -106,15 +102,6 @@ def _parse_row_time(row: dict[str, Any], tz: ZoneInfo) -> int:
         return 0
 
 
-def normalize_series(rows: list[dict[str, Any]], *, ref: InstrumentRef, schema: str) -> Series:
-    """Normalize raw FMP rows to a protocol Series (FMP parses wall-clock dates)."""
-    tz = ZoneInfo(ref.tz)
-    return build_series(
-        rows, ref=ref, schema=schema, publisher="fmp",
-        ts_of=lambda row: _parse_row_time(row, tz),
-    )
-
-
 # Feeds round one close differently (40194.9 in a quote, 40194.91 in history).
 _SAME_CLOSE = 1e-5
 # A stale previousClose has been seen naming the close two sessions back; it is
@@ -127,13 +114,6 @@ _PRIOR_DAYS = 21
 _PRIOR_TTL = 600
 # History reads one index batch keeps in flight.
 _HISTORY_READS = 8
-
-
-def _positive(value: Any) -> float | None:
-    """*value* as a usable price: a finite number above zero, else None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value) if math.isfinite(value) and value > 0 else None
 
 
 def _same(a: float, b: float) -> bool:
@@ -400,6 +380,3 @@ class FMPDataSource:
 
     async def close(self) -> None:
         pass  # FMPClient manages its own lifecycle per-request
-
-# Backward-compatible alias
-FMPPriceProvider = FMPDataSource

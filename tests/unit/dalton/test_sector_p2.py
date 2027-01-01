@@ -2297,10 +2297,10 @@ async def test_reconcile_pending_with_real_edit_records_and_preserves_it(
 
     monkeypatch.setattr(rec, "db_get_file", fake_get_file)
 
-    async def fake_resolve_text(file_row: Any, *, user_id: str, context: str) -> str | None:
-        return x_text if file_row and file_row["path"] == "data/thesis.json" else None
+    async def fake_resolve_bytes(file_row: Any, *, user_id: str, context: str) -> bytes | None:
+        return x_text.encode("utf-8") if file_row and file_row["path"] == "data/thesis.json" else None
 
-    monkeypatch.setattr(rec, "resolve_file_text_or_none", fake_resolve_text)
+    monkeypatch.setattr(rec, "resolve_file_bytes_or_none", fake_resolve_bytes)
 
     result = await rec.detect_direct_edits(
         WS_SECTOR, USER, storage_owner_id=USER, skip_access_check=True
@@ -3613,10 +3613,10 @@ async def _run_reconcile_with_pending_latest(
 
     monkeypatch.setattr(rec, "db_get_file", fake_get_file)
 
-    async def fake_resolve_text(file_row: Any, *, user_id: str, context: str) -> str | None:
-        return v1_text if file_row and file_row["path"] == "data/thesis.json" else None
+    async def fake_resolve_bytes(file_row: Any, *, user_id: str, context: str) -> bytes | None:
+        return v1_text.encode("utf-8") if file_row and file_row["path"] == "data/thesis.json" else None
 
-    monkeypatch.setattr(rec, "resolve_file_text_or_none", fake_resolve_text)
+    monkeypatch.setattr(rec, "resolve_file_bytes_or_none", fake_resolve_bytes)
 
     result = await rec.detect_direct_edits(
         WS_SECTOR, USER, storage_owner_id=USER, skip_access_check=True
@@ -3791,10 +3791,10 @@ async def test_reconcile_valid_thesis_direct_edit_propagates(
 
     monkeypatch.setattr(rec, "db_get_file", fake_get_file)
 
-    async def fake_resolve_text(file_row: Any, *, user_id: str, context: str) -> str | None:
-        return edited_text if file_row and file_row["path"] == "data/thesis.json" else None
+    async def fake_resolve_bytes(file_row: Any, *, user_id: str, context: str) -> bytes | None:
+        return edited_text.encode("utf-8") if file_row and file_row["path"] == "data/thesis.json" else None
 
-    monkeypatch.setattr(rec, "resolve_file_text_or_none", fake_resolve_text)
+    monkeypatch.setattr(rec, "resolve_file_bytes_or_none", fake_resolve_bytes)
 
     prop_calls: list[dict[str, Any]] = []
 

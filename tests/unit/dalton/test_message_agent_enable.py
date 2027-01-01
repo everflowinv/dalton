@@ -76,7 +76,7 @@ async def _send_with_channel_rows(
     read_thread = create_autospec(svc.db.read_thread, side_effect=lambda tid: reads.get(tid))
     has_messaged = create_autospec(svc.db.has_messaged, return_value=False)
     message_written = create_autospec(svc.db.written, return_value=None)
-    nudge = create_autospec(svc._nudge)
+    nudge = create_autospec(svc.nudge)
     is_home = create_autospec(svc.is_home_id, return_value=False)
     from src.dalton.services import personal_integration_guard as personal_guard
 
@@ -92,7 +92,7 @@ async def _send_with_channel_rows(
         patch.object(svc.db, "written", message_written),
         patch.object(svc.db, "enqueue_agent_message", enq),
         patch.object(svc, "_count_pair", count_pair),
-        patch.object(svc, "_nudge", nudge),
+        patch.object(svc, "nudge", nudge),
         patch.object(svc, "is_home_id", is_home),
         patch.object(personal_guard, "check_personal_thread_dispatch_allowed", dispatch_guard),
     ):

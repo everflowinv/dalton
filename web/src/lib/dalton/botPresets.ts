@@ -100,13 +100,14 @@ export function useDaltonBotPresets() {
       answer: { workspaceId: string | null; picks: readonly BotNameSuggestion[] },
       changeSetup: (patch: { handsTo: string | null }) => void,
       fillName: (suggestion: BotNameSuggestion | undefined) => void,
+      handsToPicked = false,
     ) {
       const meta = preset ? metaById.get(preset.id) : undefined;
       if (meta) {
-        changeSetup({ handsTo: null });
+        if (!handsToPicked) changeSetup({ handsTo: null });
         fillName({ name: meta.name, handle: meta.handle });
       } else {
-        changeSetup({ handsTo: answer.workspaceId });
+        if (!handsToPicked) changeSetup({ handsTo: answer.workspaceId });
         fillName(answer.picks[0]);
       }
     },

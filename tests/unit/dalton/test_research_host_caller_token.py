@@ -225,10 +225,10 @@ async def test_caller_identity_propagates_run_origin_automation_through_supervis
     backend.is_running.return_value = True
     backend.secret_fingerprint.return_value = []
     backend.secret_dependencies.return_value = set()
-    backend.serializes_calls.return_value = False
+    backend.call_limit.return_value = None
     backend.workspace_config_relpath.return_value = ".agents/tools/mcp_client_config.json"
 
-    def _capture_call(server, tool, args, timeout, *, caller=None):
+    def _capture_call(server, tool, args, timeout, *, caller=None, call_id=""):
         captured.append(dict(caller or {}))
         return {"jsonrpc": "2.0", "id": 1, "result": {"content": [], "isError": False}}
 

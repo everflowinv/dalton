@@ -7,7 +7,6 @@
  * by computer id here, and every success refreshes both the machine rows and
  * the workspace rows, which repeat the machine's values.
  */
-import { useCallback } from 'react';
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +20,7 @@ import type {
   ComputerRemoval,
   ComputerRemoveResponse,
   ComputersResponse,
+  ComputerSize,
   ResourceTier,
 } from '@/types/api';
 
@@ -43,7 +43,8 @@ import { apiErrorObject, apiErrorReason, isClientError } from '@/api/errors';
 import { entitlementErrorMessage } from '../utils/entitlementErrors';
 import { releaseRemoteControl } from './useRemoteControl';
 import { nameTakenBy } from '../utils/computerName';
-import { tierLabel } from '../components/tierUi';
+import { patchComputerStatusInCaches } from '../utils/warmWorkspace';
+import { normalizeTier, tierLabel } from '../components/tierUi';
 import { closeComputerSpec } from './computerPanelStore';
 import {
   addComputerRow,
@@ -54,7 +55,6 @@ import {
   invalidateMachine,
   invalidateMachineStorage,
   patchComputerRow,
-  patchComputerStatusInCaches,
   RECONNECT_COMPUTER_MUTATION_KEY,
   removeComputerRow,
 } from './useComputers';
@@ -429,9 +429,9 @@ export function useComputerActions() {
   // afterwards; the list polls while it does, and ComputersDialogHost reports
   // how it went.
   const spec = useMutation({
-    mutationFn: ({ computerId, tier, planChanged }: { computerId: string; tier: ResourceTier; planChanged?: boolean }) =>
-      setComputerSpec(computerId, tier, planChanged),
-    onSuccess: async (row, { computerId, tier }) => {
+    mutationFn: ({ computerId, size, planChanged }: { computerId: string; size: ResourceTier | ComputerSize; planChanged?: boolean }) =>
+      setComputerSpec(computerId, size, planChanged),
+    onSuccess: async (row, { computerId }) => {
       // A list read that left before the request would land after this patch
       // and put the row back without its change, which also stops the poll.
       await queryClient.cancelQueries({ queryKey: queryKeys.computers.lists() });
@@ -444,8 +444,8 @@ export function useComputerActions() {
         void queryClient.invalidateQueries({ queryKey: queryKeys.features.claudeCodeSetup() });
         return;
       }
-      // Already at that tier: nothing was scheduled.
-      toast({ title: t('workspace.specUpdated', 'Computer spec updated'), description: tierLabel(t, tier) });
+      // Already at that size: nothing was scheduled.
+      toast({ title: t('workspace.specUpdated', 'Computer spec updated'), description: tierLabel(t, normalizeTier(row.resource_tier)) });
       invalidateMachine(queryClient);
       closeComputerSpec();
     },
@@ -666,18 +666,9 @@ export function useComputerActions() {
     onError: () => invalidateMachine(queryClient),
   });
 
-  // Settles with the request, so the field it came from can show a refusal.
-  const renameComputerTo = useCallback(
-    async (computerId: string, name: string): Promise<void> => {
-      await rename.mutateAsync({ computerId, name });
-    },
-    [rename],
-  );
-
   return {
     power,
     rename,
-    renameComputerTo,
     spec,
     makePrimary,
     turnOffAlwaysOn,

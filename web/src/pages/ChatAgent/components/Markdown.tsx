@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from 'react';
+import React, { createContext, useContext, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import { useInRouterContext } from 'react-router';
@@ -16,6 +16,7 @@ import { Copy, Check } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useIsMobile } from '@/hooks/useIsMobile'; // DALTON-HOOK(mobile-web)
 import { GuardedLink } from '@/components/GuardedLink';
+import { useCopied } from '@/hooks/useCopied';
 import { appRoutePath } from '@/lib/appRoutes';
 import { copyText } from '@/lib/clipboard';
 import WorkspaceImage from './WorkspaceImage';
@@ -97,9 +98,6 @@ const COMPACT_CODE_STYLE: React.CSSProperties = { ...CODE_STYLE, padding: '0.6re
 const MOBILE_CODE_STYLE: React.CSSProperties = { ...CODE_STYLE, overflow: 'visible', width: 'max-content', minWidth: '100%' };
 const MOBILE_COMPACT_CODE_STYLE: React.CSSProperties = { ...COMPACT_CODE_STYLE, overflow: 'visible', width: 'max-content', minWidth: '100%' };
 
-/** How long a code block's Copy reads Copied before it turns back. */
-const CODE_COPIED_MS = 1500;
-
 // The highlighted line being typed (null between lines), handed past the
 // memoized highlighter of the lines above it into the same <code>. No value
 // while the fence is settled.
@@ -116,8 +114,8 @@ function LiveCode({ children, ...props }: React.ComponentProps<'code'>): React.R
   // highlighter gives at every prefix; only a line too long to wrap scrolls
   // 1rem less far until the fence settles. Each part in its own element also
   // keeps a finished line an append: landing in front of the typing line, it
-  // restyled the whole <code>, since the sibling-space rules (`.x > * ~ *`)
-  // have a universal right side.
+  // restyled the whole <code>, since the sibling-space rules count
+  // the children before each one.
   return <code {...props}><span style={DONE_LINES_STYLE}>{children}</span><span>{typing.line}</span></code>;
 }
 
@@ -128,20 +126,11 @@ function Bare({ children }: { children?: React.ReactNode }): React.ReactElement 
 /** Copies a block's text, saying so in place once it has. */
 export function CopyCodeButton({ code }: { code: string }): React.ReactElement {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-  }, []);
+  const [copied, markCopied] = useCopied();
 
-  // Confirmed once the write lands (it rejects when the document has lost
-  // focus); a second copy restarts the one timer rather than racing it.
+  // Confirmed once the write lands: it rejects when the document has lost focus.
   const handleCopy = (): void => {
-    copyText(code).then(() => {
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), CODE_COPIED_MS);
-    }).catch(() => {});
+    copyText(code).then(markCopied).catch(() => {});
   };
 
   return (
@@ -566,9 +555,6 @@ const panelTd = ({ node: _node, ...props }: MarkdownComponentProps) => (
 );
 
 // ===================== COMPACT variant =====================
-const compactP = ({ node: _node, ...props }: MarkdownComponentProps) => (
-  <p className="my-px py-[3px] whitespace-pre-wrap wrap-break-word first:mt-0 last:mb-0" style={{ color: 'var(--color-text-primary)' }} {...props} />
-);
 const compactH1 = ({ node: _node, ...props }: MarkdownComponentProps) => (
   <h1 className="mt-[0.8em] mb-[0.2em] first:mt-0" style={{ color: 'var(--color-text-primary)', fontSize: '1.25em', fontWeight: 700, lineHeight: '1.3' }} {...props} />
 );
@@ -578,19 +564,6 @@ const compactH2 = ({ node: _node, ...props }: MarkdownComponentProps) => (
 const compactH3 = ({ node: _node, ...props }: MarkdownComponentProps) => (
   <h3 className="mt-[0.6em] mb-[0.1em] first:mt-0" style={{ color: 'var(--color-text-primary)', fontSize: '1.05em', fontWeight: 600, lineHeight: '1.3' }} {...props} />
 );
-const compactCode = ({ node: _node, className, children, ...props }: MarkdownComponentProps) => {
-  const isBlock = /language-/.test(className || '');
-  if (!isBlock) {
-    return (
-      <code className="font-mono rounded px-1.5 py-0.5"
-        style={{ backgroundColor: 'var(--color-bg-code)', color: 'var(--color-text-primary)', fontSize: 'inherit' }}
-        {...props}>
-        {children}
-      </code>
-    );
-  }
-  return <code className={className} {...props}>{children}</code>;
-};
 
 // ===================== Variant component maps =====================
 const CHAT_COMPONENTS = {
@@ -622,8 +595,6 @@ const compactTable = ({ node: _node, ...props }: MarkdownComponentProps) => (
     <table className="w-full border-collapse text-left" style={{ minWidth: '100%', fontSize: '0.85em' }} {...props} />
   </TableScroller>
 );
-const compactThead = ({ node: _node, ...props }: MarkdownComponentProps) => <thead style={{ backgroundColor: 'var(--color-bg-input)' }} {...props} />;
-const compactTr = ({ node: _node, ...props }: MarkdownComponentProps) => <tr className="last:border-b-0" style={{ borderBottom: '1px solid var(--color-border-muted)' }} {...props} />;
 const compactTh = ({ node: _node, ...props }: MarkdownComponentProps) => (
   <th scope="col" className="px-2 py-1.5 whitespace-nowrap" style={{ color: 'var(--color-text-primary)', fontWeight: 600, borderBottom: '1px solid var(--color-border-muted)' }} {...props} />
 );
@@ -633,10 +604,10 @@ const compactTd = ({ node: _node, ...props }: MarkdownComponentProps) => (
 
 const COMPACT_COMPONENTS = {
   strong, em, del, input, ul, ol, li,
-  p: compactP, h1: compactH1, h2: compactH2, h3: compactH3,
-  code: compactCode, pre: CompactPre,
+  p: chatP, h1: compactH1, h2: compactH2, h3: compactH3,
+  code: panelCode, pre: CompactPre,
   a: panelA, blockquote: panelBlockquote, hr: panelHr,
-  table: compactTable, thead: compactThead, tr: compactTr, th: compactTh, td: compactTd,
+  table: compactTable, thead: panelThead, tr: panelTr, th: compactTh, td: compactTd,
   'cite-bubble': CitationBubble,
 };
 

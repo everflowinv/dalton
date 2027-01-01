@@ -257,14 +257,15 @@ async def test_personal_email_thread_excluded_from_results_preview_and_spelling(
     where_tail = said_in.split("WHERE ", 1)[1]
     assert where_tail.endswith(f"AND {pred}")
 
-    # `said_sql` pulls turns, sent_during, thread_search_tasks, and group posts from `owned` CTE.
+    # `said_sql` pulls turns (+ sent_during via CROSS JOIN LATERAL), thread_search_tasks, and group posts from `owned` CTE.
     said_params: dict[str, Any] = {}
     said = said_sql(said_params, scope)
     assert "thread_search_turns" in said
     assert "sent_during" in said
+    assert "CROSS JOIN LATERAL" in said
     assert "thread_search_tasks" in said
     assert "thread_posts" in said
-    assert said.count("FROM owned o") >= 4
+    assert said.count("FROM owned o") == 3
 
     # Preview (`get_turn_texts`) and spelling (`vocabulary.absent` / `vocabulary.words`) use `said_in_sql`.
     captured_sqls: list[str] = []

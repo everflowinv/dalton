@@ -22,7 +22,6 @@ const toastMock = vi.hoisted(() => vi.fn());
 // usage and we don't need them for deck behavior.
 vi.mock('@/pages/ChatAgent/utils/api', () => ({
   getSkills: vi.fn().mockResolvedValue([]),
-  getModelMetadata: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock('@/hooks/usePreferences', () => ({
@@ -219,11 +218,11 @@ describe('ChatInput — widget context deck', () => {
   });
 
   it('registers chat-input root in ChatInputRegistry on mount', () => {
-    expect(ChatInputRegistry.size()).toBe(0);
+    expect(ChatInputRegistry.list()).toHaveLength(0);
     const { unmount } = renderInput();
-    expect(ChatInputRegistry.size()).toBe(1);
+    expect(ChatInputRegistry.list()).toHaveLength(1);
     unmount();
-    expect(ChatInputRegistry.size()).toBe(0);
+    expect(ChatInputRegistry.list()).toHaveLength(0);
   });
 
   it('renders 1 / 3 / 5 cards with stable peek geometry', () => {

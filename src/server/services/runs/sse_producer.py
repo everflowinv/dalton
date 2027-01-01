@@ -40,7 +40,7 @@ from harness.agent.wire import COMPUTER_WAIT_EVENT_TYPE
 from src.server.utils.pg_sanitize import finite_json_dumps
 from src.llms.claude_code import QUEUE_FIELDS, QUEUE_EVENT_TYPE, queue_record
 from src.server.contracts.conversation_messages import marks_post
-from src.server.contracts.status import classify_interrupts
+from src.server.contracts.status import COMPUTER_KINDS, classify_interrupts
 from src.server.database.provenance import MAIN_PROVENANCE_LANE
 from src.server.database.runs.lifecycle import ProducerRecord
 from src.server.services.answer_model import AnswerModel
@@ -49,9 +49,8 @@ from src.server.services.runs.credit_usage import build_credit_usage_data
 from src.server.services.runs.reasoning_facts import ReasoningDurations
 from src.server.services.runs.tool_call_stream import StreamedToolCalls
 from src.server.services.runs.stream_errors import (
-    COMPUTER_UNREACHABLE,
+    computer_failure,
     error_event_data,
-    unreachable_failure,
 )
 from src.server.utils.text_phase import TextPhaseTracker
 from src.utils.concurrency import aclose_within
@@ -313,8 +312,6 @@ class RunSSEProducer:
         # Event sequence numbering for reconnection support
         self.event_sequence: int = 0
 
-        self.event_counter: Optional[Any] = None
-
         # Track message IDs that have already emitted content via AIMessageChunk streaming.
         # When a streaming model produces chunks, LangGraph also emits a final AIMessage
         # with the full content at node completion. This set prevents re-emitting that
@@ -338,7 +335,7 @@ class RunSSEProducer:
         # instead of message_chunk.
         self._compaction_windows: set[tuple] = set()
         # True while THIS handler holds an open compaction guard in the
-        # LocalRunExecutor (driven off _compaction_windows cardinality:
+        # ThreadMutationRunner (driven off _compaction_windows cardinality:
         # opened when the set goes empty→non-empty, closed when it returns to
         # empty). Lets the outer-finally safety net release the guard exactly
         # once on timeout/error/cancel.
@@ -445,8 +442,6 @@ class RunSSEProducer:
         """The body of ``stream_workflow``: yields built frames, plus a None
         per graph event so a held delta's window is checked even when the
         event emits nothing."""
-        import time
-
         from src.server.services.history.projector import MODEL_FALLBACK_FIELDS
 
         # Track start time for timeout
@@ -1428,8 +1423,15 @@ class RunSSEProducer:
                 ):
                     yield frame
 
-        # Check for thinking/reasoning status signals in main content
-        status_info = is_thinking_status_signal(message_chunk.content)
+        # Support both "reasoning_content" and "reasoning" fields
+        reasoning_content_from_kwargs = (
+            message_chunk.additional_kwargs.get("reasoning_content") or
+            message_chunk.additional_kwargs.get("reasoning")
+        )
+        # Check for thinking/reasoning status signals, main content first
+        status_info = is_thinking_status_signal(
+            message_chunk.content
+        ) or is_thinking_status_signal(reasoning_content_from_kwargs)
         if status_info:
             if not is_tool_node:
                 if status_info.get("status") == "completed":
@@ -1439,24 +1441,6 @@ class RunSSEProducer:
                     for frame in self._open_thought(agent_name, message_id, is_compaction):
                         yield frame
             return  # Don't process status signals as regular content
-
-        # Check for thinking status in reasoning_content field as well
-        # Support both "reasoning_content" and "reasoning" fields
-        reasoning_content_from_kwargs = (
-            message_chunk.additional_kwargs.get("reasoning_content") or
-            message_chunk.additional_kwargs.get("reasoning")
-        )
-        if reasoning_content_from_kwargs:
-            reasoning_status = is_thinking_status_signal(reasoning_content_from_kwargs)
-            if reasoning_status:
-                if not is_tool_node:
-                    if reasoning_status.get("status") == "completed":
-                        for frame in self._close_thought(agent_name):
-                            yield frame
-                    else:
-                        for frame in self._open_thought(agent_name, message_id, is_compaction):
-                            yield frame
-                return  # Don't process status signals as regular content
 
         is_inner_llm_chunk = is_tool_node and isinstance(message_chunk, (AIMessage, AIMessageChunk))
         progress = None if is_tool_node else thought_progress(message_chunk.content)
@@ -2031,10 +2015,7 @@ class RunSSEProducer:
             json_data = finite_json_dumps(frame.data, ensure_ascii=False)
 
         # Increment sequence number for this event
-        if self.event_counter is not None:
-            self.event_sequence = self.event_counter.next()
-        else:
-            self.event_sequence += 1
+        self.event_sequence += 1
 
         # Include sequence ID for reconnection support
         # Format: id: sequence_number\nevent: type\ndata: json\n\n
@@ -2061,8 +2042,8 @@ class RunSSEProducer:
         self, error_message: str, *, exc: Optional[BaseException] = None
     ) -> StreamFrame:
         """Build an error frame; ``exc`` enables the classification
-        ``error_event_data`` describes, and names a machine that did not
-        answer (``unreachable_failure``)."""
+        ``error_event_data`` describes, and names the user's machine when that
+        is what failed (``computer_failure``)."""
         data = error_event_data(
             self.thread_id,
             error_message,
@@ -2070,8 +2051,8 @@ class RunSSEProducer:
             model=getattr(getattr(self.agent_config, "llm", None), "name", None),
             config=self.agent_config,
         )
-        if exc is not None and data.get("error_kind") == COMPUTER_UNREACHABLE:
-            data.update(await unreachable_failure(exc))
+        if exc is not None and data.get("error_kind") in COMPUTER_KINDS:
+            data.update(await computer_failure(exc))
         frame = self._build_sse_event("error", data)
         self._error_frame = kept_error_frame(frame.data)
         return frame

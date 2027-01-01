@@ -1,4 +1,4 @@
-import { newWidgetId } from './framework/ids';
+import { newWidgetId as newId } from './framework/ids';
 import type { DashboardPrefs, RGLItem, WidgetInstance } from './types';
 import { DASHBOARD_PREFS_VERSION } from './types';
 import { DEFAULT_BLUE_CHIPS } from './framework/defaults';
@@ -25,8 +25,6 @@ export interface PresetMeta {
   pillKeys: string[];
 }
 
-const newId = newWidgetId;
-
 function makePrefs(
   widgets: WidgetInstance[],
   layoutsLg: RGLItem[]
@@ -47,8 +45,8 @@ function makePrefs(
  */
 export function morningBriefPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 'version'> {
   const markets = { id: newId('mo'), type: 'markets.overview', config: {} };
-  const brief = { id: newId('br'), type: 'insight.brief', config: { variant: 'latest' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const brief = { id: newId('br'), type: 'insight.brief', config: {} };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
   const earnings = { id: newId('er'), type: 'calendar.earnings', config: {} };
 
@@ -73,9 +71,9 @@ export function researcherPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' |
   const markets = { id: newId('mo'), type: 'markets.overview', config: {} };
   const agent = { id: newId('ag'), type: 'agent.conversation', config: {} };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
-  const brief = { id: newId('br'), type: 'insight.brief', config: { variant: 'latest' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
-  const earnings = { id: newId('er'), type: 'calendar.earnings', config: { window: '2w', tickers: 'all' } };
+  const brief = { id: newId('br'), type: 'insight.brief', config: {} };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
+  const earnings = { id: newId('er'), type: 'calendar.earnings', config: { window: '2w' } };
 
   const widgets = [markets, agent, news, brief, holdings, earnings];
   const layouts: RGLItem[] = [
@@ -103,7 +101,7 @@ export function traderPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 've
   const nvdaWeek = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '30min', chartType: 'candle' } };
   const nvdaQuarter = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '1day', chartType: 'area' } };
   const spyQuarter = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'SPY', interval: '1day', chartType: 'area' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'market' } };
 
   const widgets = [markets, nvdaDay, nvdaWeek, nvdaQuarter, spyQuarter, holdings, news];
@@ -161,7 +159,7 @@ export function traderTvPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | '
 export function portfolioStewardPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 'version'> {
   const markets = { id: newId('mo'), type: 'markets.overview', config: {} };
   const topHolding = { id: newId('ch'), type: 'chart.symbol', config: { symbol: 'NVDA', interval: '1day', chartType: 'candle' } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
   const agent = { id: newId('ag'), type: 'agent.conversation', config: {} };
   const news = { id: newId('nw'), type: 'news.feed', config: { source: 'portfolio' } };
   const threads = { id: newId('th'), type: 'threads.recent', config: { workspaceId: 'all', limit: 15 } };
@@ -187,12 +185,12 @@ export function portfolioStewardPreset(): Pick<DashboardPrefs, 'widgets' | 'layo
  * overview — this preset is intentionally context-first, not tape-first.
  */
 export function agentDeskPreset(): Pick<DashboardPrefs, 'widgets' | 'layouts' | 'version'> {
-  const brief = { id: newId('br'), type: 'insight.brief', config: { variant: 'latest' } };
+  const brief = { id: newId('br'), type: 'insight.brief', config: {} };
   const convo = { id: newId('cv'), type: 'agent.conversation', config: {} };
   const picker = { id: newId('ws'), type: 'workspace.picker', config: { limit: 12 } };
   const threads = { id: newId('th'), type: 'threads.recent', config: { limit: 10 } };
   const automations = { id: newId('au'), type: 'automations.list', config: { limit: 8 } };
-  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist', valuesHidden: false } };
+  const holdings = { id: newId('pw'), type: 'personal.portfolioWatchlist', config: { defaultTab: 'watchlist' } };
 
   const widgets = [brief, convo, picker, threads, automations, holdings];
   const layouts: RGLItem[] = [

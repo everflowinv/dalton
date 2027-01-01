@@ -173,11 +173,11 @@ def test_the_revive_sweep_revives_a_market_target_where_finance_runs():
 
 
 @pytest.mark.asyncio
-async def test_the_revive_scan_ranges_on_the_terminal_age_index(
+async def test_the_revive_scan_ranges_on_the_dead_rows_index(
     mock_db_connection, mock_cursor
 ):
-    """``idx_hook_outbox_terminal_age`` indexes this exact expression over
-    done and dead rows; dead for the cool-down, within the window."""
+    """``idx_hook_outbox_dead`` indexes this exact expression over dead
+    rows; dead for the cool-down, within the window."""
     await outbox_alerts.revive_dead_alerts()
 
     sql = _statements(mock_cursor)[-1]
@@ -242,7 +242,7 @@ async def test_a_hold_for_the_claude_plan_is_fenced_and_lasts_until_a_minute_pas
     mock_cursor.fetchall.return_value = []
     hold = {"reset_at": "2026-11-08T02:43:31+00:00", "window": "five_hour"}
 
-    assert await outbox_alerts.hold_alert_for_plan(_JOB, attempts=2, plan_hold=hold) is False
+    assert await outbox_alerts.exhaust_alert(_JOB, attempts=2, plan_hold=hold) is False
 
     call = mock_cursor.execute.call_args_list[-1]
     sql, params = _flat(call.args[0]), call.args[1]

@@ -584,6 +584,7 @@ async def _take_steers(
     from src.dalton.services.chat_uploads import (
         SteerAttachmentPermanentError,
         materialize_steered_chat_uploads,
+        release_held_steer_jobs,
     )
 
     owner = ("run", run_id)
@@ -635,7 +636,7 @@ async def _take_steers(
                     exc_info=True,
                 )
                 try:
-                    await steers_db.release_jobs([job_id], owner=owner)
+                    await release_held_steer_jobs([job_id], owner=owner)
                 except Exception:
                     logger.warning(
                         "[REPORT_STEER] Releasing steer %s after transient attachment failure errored",

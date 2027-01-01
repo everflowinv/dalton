@@ -13,7 +13,7 @@
 import { useContext, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
-import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Download, FolderInput, FolderOpen } from 'lucide-react';
 import { savePostFile } from '@/api/threadPosts';
 import { ToastAction } from '@/components/ui/toast';
@@ -26,24 +26,23 @@ import { setFilePlace } from '@/lib/threadPosts';
 import { DriveFrame } from '@/pages/Drive/components/DriveFrame';
 import { DriveLoading } from '@/pages/Drive/components/DriveLoading';
 import '@/pages/Drive/Drive.css';
-import { FileViewer } from '../filePanel/FileViewer';
 import { viewerFor } from '../filePanel/fileMeta';
+import { heldFileMode } from '../filePanel/heldFile';
+import { HeldFilePage, HeldFileViewer } from '../filePanel/HeldFileViewer';
 import { commentViewer } from '../viewers/comments/commentViewer';
 import { CommentTools } from '../viewers/html/comments/CommentTools';
 import { CommentStoreContext } from '../viewers/html/comments/commentStore';
 import { CommentSurfaceContext, type CommentSurface } from '../viewers/html/comments/commentSurface';
 import { LazyCommentLayer } from '../viewers/html/comments/lazyCommentLayer';
 import { useCommentUi } from '../viewers/html/comments/useCommentUi';
-import { categorizeFileError } from '../filePanel/fileErrors';
 import type { FileBody } from '../filePanel/fileBody';
 import type { FileTab, FileTabsApi } from '../filePanel/useFileTabs';
 import type { ViewerCommentsTarget } from '../viewers/comments/ViewerComments';
-import { WorkspaceProvider } from '../../contexts/WorkspaceContext';
 import { downloadPostFile, type PostFileRef } from '../threadPosts/postFileLinks';
 import { GroupChatPanelContext, type GroupChatPanelHost } from './groupChatPanel';
 import { spotPlace, spotStore, useSpotRoots } from './spotStores';
 import { useChatPost } from './useGroupChatPosts';
-import { postFileBodyQuery, postFileMode, postFileNoneCategory, postFilePageQuery, saveFailure } from './postFileBody';
+import { postFileBodyQuery, postFilePageQuery, saveFailure } from './postFileBody';
 
 const BAR_BUTTON = 'tap-target inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-(--color-text-secondary) outline-hidden transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-primary) focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60';
 
@@ -140,7 +139,7 @@ function PostFileComments({ tab, fileRef, host, body, onAsked }: {
  */
 function useTakesComments(fileRef: PostFileRef): boolean {
   const qc = useQueryClient();
-  const mode = postFileMode(fileRef.file);
+  const mode = heldFileMode(fileRef.file);
   const page = useQuery({ ...postFilePageQuery(fileRef, 'comments'), enabled: mode === 'html' });
   const read = useQuery({ ...postFileBodyQuery(qc, fileRef), enabled: mode !== 'none' && mode !== 'html' });
   if (mode === 'html') return page.data != null;
@@ -186,13 +185,8 @@ function PostFileBar({ tab, fileRef, tools }: { tab: PostFileTab; fileRef: PostF
   const download = async () => {
     if (downloading) return;
     setDownloading(true);
-    try {
-      await downloadPostFile(qc, fileRef);
-    } catch {
-      toast({ variant: 'destructive', title: t('bots:postFiles.openFailed', { name: tab.file.name }) });
-    } finally {
-      setDownloading(false);
-    }
+    await saveOrSay(qc, fileRef, t);
+    setDownloading(false);
   };
 
   const line = (
@@ -265,6 +259,13 @@ function PostFileBar({ tab, fileRef, tools }: { tab: PostFileTab; fileRef: PostF
   );
 }
 
+/** Downloads the file, saying so where it cannot be read. */
+function saveOrSay(qc: QueryClient, fileRef: PostFileRef, t: TFunction): Promise<void> {
+  return downloadPostFile(qc, fileRef).catch(() => {
+    toast({ variant: 'destructive', title: t('bots:postFiles.openFailed', { name: fileRef.file.name }) });
+  });
+}
+
 /** Where in the workspace the file is: as a save or the feed said it since,
  *  by the file's id, else as the post said it when the tab was opened. */
 function useFilePlace(file: PostFileTab['file']): string | null {
@@ -289,14 +290,14 @@ function onWords(tab: PostFileTab, t: TFunction): string {
  */
 function PostFileView({ fileRef, comments }: { fileRef: PostFileRef; comments: ViewerCommentsTarget | null }) {
   const { file } = fileRef;
-  const mode = postFileMode(file);
+  const mode = heldFileMode(file);
   if (mode === 'html') return <PostFilePage fileRef={fileRef} comments={comments} />;
   return <PostFileDocument fileRef={fileRef} comments={comments} />;
 }
 
 function PostFileDocument({ fileRef, comments }: { fileRef: PostFileRef; comments: ViewerCommentsTarget | null }) {
   const qc = useQueryClient();
-  const mode = postFileMode(fileRef.file);
+  const mode = heldFileMode(fileRef.file);
   const read = useQuery({ ...postFileBodyQuery(qc, fileRef), enabled: mode !== 'none' });
   if (mode !== 'none' && read.isPending) return <DriveLoading />;
   return <PostFileViewer fileRef={fileRef} body={read.data ?? null} failure={read.error} onRetry={() => void read.refetch()} comments={comments} />;
@@ -310,29 +311,18 @@ function PostFileViewer({ fileRef, body, failure, onRetry, comments }: {
   onRetry: () => void;
   comments: ViewerCommentsTarget | null;
 }) {
+  const { t } = useTranslation();
   const qc = useQueryClient();
-  const { file } = fileRef;
-  const download = () => void downloadPostFile(qc, fileRef).catch(() => {});
-  const error = postFileMode(file) === 'none' || body?.mode === 'none'
-    ? { category: postFileNoneCategory(file) }
-    : failure ? categorizeFileError(failure) : null;
   return (
-    <div className="drive-viewer">
-      <WorkspaceProvider workspaceId={null} downloadFile={null} imageScope={`post:${fileRef.postId}:${file.file_id}`}>
-        <FileViewer
-          path={file.name}
-          body={body}
-          loading={false}
-          error={error}
-          onRetry={onRetry}
-          onDownload={download}
-          onDownloadInFallback={download}
-          onAnchorLink={(id) => document.getElementById(id)?.scrollIntoView({ block: 'start' })}
-          proseClassName="drive-prose"
-          comments={comments}
-        />
-      </WorkspaceProvider>
-    </div>
+    <HeldFileViewer
+      file={fileRef.file}
+      scope={`post:${fileRef.postId}:${fileRef.file.file_id}`}
+      body={body}
+      failure={failure}
+      onRetry={onRetry}
+      onDownload={() => void saveOrSay(qc, fileRef, t)}
+      comments={comments}
+    />
   );
 }
 
@@ -358,11 +348,7 @@ function PostFilePage({ fileRef, comments }: { fileRef: PostFileRef; comments: V
     );
   }
   if (raw.data?.content != null) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <DriveFrame docKey={null} doc={raw.data.content} title={file.name} comments={null} />
-      </div>
-    );
+    return <HeldFilePage name={file.name} doc={raw.data.content} />;
   }
   // The text could not be read either: why, and a download.
   return (

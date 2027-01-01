@@ -27,7 +27,6 @@ computer holds it.
 from __future__ import annotations
 
 import functools
-import uuid
 from dataclasses import dataclass
 from typing import Annotated, Any, Final, Literal
 
@@ -51,6 +50,7 @@ from src.server.utils.api import (
     note_caller,
     refuse_holder_credential,
 )
+from src.server.utils.pg_sanitize import normalize_uuid as uuid_or_none
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -273,15 +273,6 @@ async def _principal(
 
 
 CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
-
-
-def uuid_or_none(value: Any) -> str | None:
-    """``value`` as a canonical UUID string; None for one that is not a UUID,
-    which a route answers as its own 404."""
-    try:
-        return str(uuid.UUID(str(value)))
-    except ValueError:
-        return None
 
 
 def refuse_own(call: CliCall | None, thread_id: str | None, message: str) -> None:
@@ -530,10 +521,29 @@ async def _personal_agent_user(
 
 
 PersonalAgentUserId = Annotated[str, Depends(_personal_agent_user)]
+
+
+async def _call_workspace(
+    request: Request, _principal: Principal = Depends(get_principal)
+) -> str | None:
+    call = filed_call(request.scope)
+    return call.workspace_id if call is not None else None
+
+
+async def _from_computer(
+    request: Request, _principal: Principal = Depends(get_principal)
+) -> bool:
+    return computer_call(request.scope) is not None
+
+
+#: The workspace an agent's command ran in; None for a person's request, and
+#: for a command that did not say which call it is.
+CallWorkspaceId = Annotated[str | None, Depends(_call_workspace)]
+#: Whether one of the user's computers asks, for its agent or a terminal on it.
+FromComputer = Annotated[bool, Depends(_from_computer)]
 ReadUserId = Annotated[str, Depends(_user_of(_READ))]
 RunUserId = Annotated[str, Depends(_user_of(_RUN))]
 WorkspaceWriteUserId = Annotated[str, Depends(_user_of(_WORKSPACE_WRITE))]
-WorkspaceSendUserId = Annotated[str, Depends(_user_of(_WORKSPACE_SEND))]
 ComputerWriteUserId = Annotated[str, Depends(_user_of(_COMPUTER_WRITE))]
 DataReadUserId = Annotated[str, Depends(_user_of(require_scopes("data:read")))]
 ComputerEndUserId = Annotated[str, Depends(_user_of(_COMPUTER_END))]

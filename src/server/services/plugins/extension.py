@@ -398,8 +398,10 @@ _BUNDLE_ONLY = frozenset(
     {
         "audience",
         "auth",
+        "concurrent_calls",
         "host_arguments",
         "identity_headers",
+        "listed_together",
         "readiness",
         "relay",
         "save_results",

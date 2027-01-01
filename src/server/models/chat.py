@@ -108,11 +108,6 @@ _VALID_MESSAGE_ROLES = frozenset(
 )
 
 
-# =============================================================================
-# HITL (Human-in-the-Loop) Models
-# =============================================================================
-
-
 class HITLOverrides(BaseModel):
     """What the user changed on a proposal before approving it.
 
@@ -131,6 +126,10 @@ class HITLOverrides(BaseModel):
     effort: ReasoningLevel | Literal[""] | None = Field(
         default=None,
         description="Effort chosen for the analyst's thread. An empty string keeps the thread or account setting.",
+    )
+    terms: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="The terms the card showed when the user approved, for a proposal whose terms they can change",
     )
 
 
@@ -217,8 +216,6 @@ def serialize_hitl_response_map(
     for interrupt_id, response in hitl_response.items():
         if hasattr(response, "model_dump"):
             response_dict = response.model_dump()  # type: ignore[call-arg]
-        elif hasattr(response, "dict"):
-            response_dict = response.dict()  # type: ignore[call-arg]
         elif isinstance(response, dict):
             response_dict = copy.deepcopy(
                 response
@@ -316,11 +313,6 @@ def summarize_hitl_response_map(hitl_response: Mapping[str, Any]) -> Dict[str, A
     }
 
 
-# =============================================================================
-# Common Message Types
-# =============================================================================
-
-
 class ContentItem(BaseModel):
     type: str = Field(..., description="The type of content (text, image, etc.)")
     text: Optional[str] = Field(None, description="The text content if type is 'text'")
@@ -353,11 +345,6 @@ class ChatMessage(BaseModel):
                 f"Unsupported message role {v!r}. Must be one of: {allowed}."
             )
         return v
-
-
-# =============================================================================
-# Chat Request/Response Models
-# =============================================================================
 
 
 class ThreadOrigin(BaseModel):
@@ -1082,31 +1069,6 @@ class ChatRequest(AsksSpeed):
         if isinstance(content, str):
             return content
         return next((item.text for item in content if getattr(item, "text", None)), "")
-
-
-# =============================================================================
-# Utility Request Models
-# =============================================================================
-
-
-class TTSRequest(BaseModel):
-    text: str = Field(..., description="The text to convert to speech")
-    voice_type: Optional[str] = Field(
-        "BV700_V2_streaming", description="The voice type to use"
-    )
-    encoding: Optional[str] = Field("mp3", description="The audio encoding format")
-    speed_ratio: Optional[float] = Field(1.0, description="Speech speed ratio")
-    volume_ratio: Optional[float] = Field(1.0, description="Speech volume ratio")
-    pitch_ratio: Optional[float] = Field(1.0, description="Speech pitch ratio")
-    text_type: Optional[str] = Field("plain", description="Text type (plain or ssml)")
-    with_frontend: Optional[int] = Field(
-        1, description="Whether to use frontend processing"
-    )
-    frontend_type: Optional[str] = Field("unitTson", description="Frontend type")
-
-
-class GeneratePodcastRequest(BaseModel):
-    content: str = Field(..., description="The content of the podcast")
 
 
 class SubagentMessageRequest(BaseModel):

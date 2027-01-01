@@ -522,15 +522,15 @@ def gc_orphans():
                 pass
 
 
-def skill_dirs():
+def skill_dirs(path):
+    """Top-level real skill dirs holding a SKILL.md, links excluded."""
     out = set()
-    if os.path.isdir(BASE):
-        for name in os.listdir(BASE):
-            if name.startswith("."):
-                continue
-            p = os.path.join(BASE, name)
-            if os.path.isdir(p) and not os.path.islink(p) and os.path.isfile(os.path.join(p, "SKILL.md")):
-                out.add(name)
+    for name in (os.listdir(path) if os.path.isdir(path) else []):
+        if name.startswith("."):
+            continue
+        p = os.path.join(path, name)
+        if os.path.isdir(p) and not os.path.islink(p) and os.path.isfile(os.path.join(p, "SKILL.md")):
+            out.add(name)
     return out
 
 
@@ -560,7 +560,7 @@ def run_report():
     gc_orphans()
     lock_data = read_lock()
     entries = lock_data.get("skills", {})
-    dirs = skill_dirs()
+    dirs = skill_dirs(BASE)
     names = dirs | set(entries.keys())
     result = {}
     cache_dirty = False
@@ -814,18 +814,6 @@ def run_download():
 # --------------------------------------------------------------------------
 
 
-def linkable_dirs(path):
-    """Top-level real skill dirs holding a SKILL.md, links excluded."""
-    out = set()
-    for name in (os.listdir(path) if os.path.isdir(path) else []):
-        if name.startswith("."):
-            continue
-        p = os.path.join(path, name)
-        if os.path.isdir(p) and not os.path.islink(p) and os.path.isfile(os.path.join(p, "SKILL.md")):
-            out.add(name)
-    return out
-
-
 def is_linked_entry(entry):
     # Mirrors lock.py is_linked.
     sync = entry.get("sync")
@@ -903,11 +891,11 @@ def run_link():
     # The shared tier's own copies are the ones being linked to.
     same_tier = os.path.realpath(BASE) == os.path.realpath(user_base)
     if same_tier or not os.path.isdir(user_base):
-        served = linkable_dirs(user_base)
+        served = skill_dirs(user_base)
     else:
         shared_fh = acquire_flock(user_base)
         try:
-            served = linkable_dirs(user_base)
+            served = skill_dirs(user_base)
             # A user upload can shadow a later bundled skill of the same name.
             # Read ownership under the same lock as the directories it describes.
             withheld = set(ARGS.get("withheld") or []) & served
@@ -981,7 +969,7 @@ def protected_entry(entry):
 
 
 def merge_authoritative(auth, delivered):
-    """merge_lock_files, but against a fresh read under the caller's flock.
+    """Write the authoritative entries over a fresh read under the caller's flock.
 
     The asset-sync path computes its authoritative (platform + managed)
     entries from a lock snapshot taken before a multi-second prune/upload;
@@ -1267,7 +1255,6 @@ def is_aside(entry):
         and entry.startswith((KEPT, ADOPTING))
         and entry not in (KEPT, ADOPTING)
         and "/" not in entry
-        and entry not in (".", "..")
     )
 
 

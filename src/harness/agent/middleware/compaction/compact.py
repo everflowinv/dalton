@@ -448,7 +448,6 @@ def build_summary_event(
         raw_messages=raw_messages,
         preserved_messages=preserved,
         summary_message=message,
-        file_path=turns.target.directory if turns is not None else None,
     )
 
 

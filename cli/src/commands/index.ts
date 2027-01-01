@@ -13,6 +13,8 @@ import { message } from "./message.js";
 import { driveMemo } from "./driveMemo.js";
 import { charts } from "../packs/finance/charts.js";
 import { layouts } from "../packs/finance/layouts.js";
+import { orders } from "../packs/finance/orders.js";
+import { tradingPlans } from "../packs/finance/tradingPlans.js";
 import { models } from "./models.js";
 import { skills } from "./skills.js";
 import { threads } from "./threads.js";
@@ -21,7 +23,7 @@ import { workspaces } from "./workspaces.js";
 // DALTON-HOOK(cli-update): register update command only when identity defines updateUrl
 import { updateCommands } from "../dalton/update.js";
 
-export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...models, ...apps, ...adminCatalog, ...updateCommands];
+export const COMMANDS: readonly Command[] = [...auth, connect, ...computers, ...workspaces, ...threads, ...automations, ...drive, ...driveMemo, ...knowledge, ...catalog, ...skills, ...vault, ...groups, ...message, ...charts, ...layouts, ...orders, ...tradingPlans, ...models, ...apps, ...adminCatalog, ...updateCommands];
 
 const DRIVE_COMMANDS = new Set<Command>([...drive, ...knowledge]);
 const DRIVE_MEMO_COMMANDS = new Set<Command>(driveMemo);

@@ -534,36 +534,8 @@ class EmptyToolCallRetryMiddleware(AgentMiddleware):
         budget = loop if loop is not None else _near_empty_reply().RetryLoopBudget(self.max_retries)
         return budget.finish_retry(self, response, kind, injected, last_sanitized_kind, config=_turn_config(), is_subagent=_subagent_call(), default_notices=_EXHAUSTED_NOTICES, turn_messages=_turn_messages(request))
 
-    # DALTON-HOOK(empty-turn-guard): the loop now delegates retry budgets,
+    # DALTON-HOOK(empty-turn-guard): the async loop, delegating retry budgets,
     # continuation stamping, and exhaustion handling to RetryLoopBudget.
-    def wrap_model_call(self, request, handler):
-        injected: list = []
-        last_sanitized_kind: str | None = None
-        rehintable = False
-        kind: str | None = None
-        loop = _near_empty_reply().RetryLoopBudget(self.max_retries)  # DALTON-HOOK(empty-turn-guard)
-        for attempt in range(1 + self.max_retries):
-            loop.begin_attempt(attempt, is_subagent=_subagent_call())  # DALTON-HOOK(deliverable-text)
-            response = handler(request)
-            ai_msg = response.result[0]
-            loop.on_response(ai_msg, injected)
-            kind = self._retry_kind(ai_msg, request)
-            if kind is None:
-                loop.on_success(ai_msg, _turn_messages(request), config=_turn_config(), attempt=attempt, injected=injected)
-                return self._keep_injected(
-                    response, injected, keep_all=(last_sanitized_kind is not None)
-                )
-            if kind in _SANITIZED_KINDS:
-                last_sanitized_kind = kind
-            # DALTON-HOOK(empty-turn-guard): delegate retry sub-budget and terminal branch.
-            if loop.should_stop(attempt, kind, ai_msg):
-                injected = loop.finalize_stopped_attempt(self, kind, ai_msg, injected, is_subagent=_subagent_call())
-                break
-            self._log_retry(ai_msg, attempt, kind)
-            injected, rehintable = self._advance_retry(request, ai_msg, kind, injected, rehintable, loop=loop)
-        return self._finish_retry(response, request, kind, injected, last_sanitized_kind, loop=loop)
-
-    # DALTON-HOOK(empty-turn-guard): the async loop, using the same helpers.
     async def awrap_model_call(self, request, handler):
         injected: list = []
         last_sanitized_kind: str | None = None

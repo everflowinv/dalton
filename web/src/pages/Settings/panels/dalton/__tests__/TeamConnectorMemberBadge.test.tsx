@@ -152,20 +152,22 @@ afterEach(async () => {
 describe('OrgConnectorsSection — Dalton multi-user copy and external access', () => {
   it('shows "团队" heading for internal members in multi-user mode', async () => {
     mocks.organization = { id: 'org-1', name: 'Everflow' };
-    mocks.getOrgConnectors.mockResolvedValue([makeConnector({ auth: 'shared' })]);
+    const connector = makeConnector({ auth: 'shared' });
+    mocks.getOrgConnectors.mockResolvedValue([connector]);
 
-    renderWithClient(<OrgConnectorsSection />);
+    renderWithClient(<OrgConnectorsSection connectors={[connector]} />);
 
     expect(await screen.findByText('团队')).toBeInTheDocument();
-    expect(screen.getByText('由Everflow设置')).toBeInTheDocument();
+    expect(screen.getByText('由 Everflow 设置')).toBeInTheDocument();
     expect(screen.queryByText('组织')).not.toBeInTheDocument();
   });
 
   it('fetches and renders section with "由团队管理员设置" for external members without organization', async () => {
     mocks.organization = null;
-    mocks.getOrgConnectors.mockResolvedValue([makeConnector()]);
+    const connector = makeConnector();
+    mocks.getOrgConnectors.mockResolvedValue([connector]);
 
-    renderWithClient(<OrgConnectorsSection />);
+    renderWithClient(<OrgConnectorsSection connectors={[connector]} />);
 
     expect(await screen.findByText('团队')).toBeInTheDocument();
     expect(screen.getByText('由团队管理员设置')).toBeInTheDocument();
@@ -175,15 +177,16 @@ describe('OrgConnectorsSection — Dalton multi-user copy and external access', 
   it('uses English team copy for external members and hides organization wording on error', async () => {
     await i18n.changeLanguage('en-US');
     mocks.organization = null;
-    mocks.getOrgConnectors.mockResolvedValueOnce([makeConnector()]);
+    const connector = makeConnector();
+    mocks.getOrgConnectors.mockResolvedValueOnce([connector]);
 
-    const { unmount } = renderWithClient(<OrgConnectorsSection />);
+    const { unmount } = renderWithClient(<OrgConnectorsSection connectors={[connector]} />);
     expect(await screen.findByText('Team')).toBeInTheDocument();
     expect(screen.getByText('Set up by your team admin')).toBeInTheDocument();
     unmount();
 
     mocks.getOrgConnectors.mockRejectedValueOnce(new Error('503'));
-    renderWithClient(<OrgConnectorsSection />);
+    renderWithClient(<OrgConnectorsSection connectors={[]} />);
     expect(await screen.findByText("Team connectors can't be read right now.")).toBeInTheDocument();
     expect(screen.queryByText(/organization/i)).not.toBeInTheDocument();
   });
@@ -192,7 +195,7 @@ describe('OrgConnectorsSection — Dalton multi-user copy and external access', 
     mocks.organization = null;
     mocks.getOrgConnectors.mockRejectedValueOnce(new Error('503'));
 
-    renderWithClient(<OrgConnectorsSection />);
+    renderWithClient(<OrgConnectorsSection connectors={[]} />);
     expect(await screen.findByText('暂时无法读取团队连接器。')).toBeInTheDocument();
     expect(screen.queryByText(/组织/)).not.toBeInTheDocument();
   });
@@ -200,12 +203,13 @@ describe('OrgConnectorsSection — Dalton multi-user copy and external access', 
   it('keeps upstream "组织" copy when not in multi-user mode', async () => {
     mocks.isMultiUserAuth = false;
     mocks.organization = { id: 'org-1', name: 'Acme' };
-    mocks.getOrgConnectors.mockResolvedValue([makeConnector({ auth: 'shared' })]);
+    const connector = makeConnector({ auth: 'shared' });
+    mocks.getOrgConnectors.mockResolvedValue([connector]);
 
-    renderWithClient(<OrgConnectorsSection />);
+    renderWithClient(<OrgConnectorsSection connectors={[connector]} />);
 
     expect(await screen.findByText('组织')).toBeInTheDocument();
-    expect(screen.getByText('由Acme设置')).toBeInTheDocument();
+    expect(screen.getByText('由 Acme 设置')).toBeInTheDocument();
     expect(screen.queryByText('团队')).not.toBeInTheDocument();
   });
 
@@ -213,7 +217,7 @@ describe('OrgConnectorsSection — Dalton multi-user copy and external access', 
     mocks.isMultiUserAuth = false;
     mocks.organization = null;
 
-    const { container } = renderWithClient(<OrgConnectorsSection />);
+    const { container } = renderWithClient(<OrgConnectorsSection connectors={[]} />);
     expect(container).toBeEmptyDOMElement();
     expect(mocks.getOrgConnectors).not.toHaveBeenCalled();
   });

@@ -96,18 +96,6 @@ export interface NewsItem {
   summary?: string;
 }
 
-export function serializeNewsItemToMarkdown(item: NewsItem): string {
-  const lines: string[] = [`**${item.title}**`];
-  const meta: string[] = [];
-  if (item.source) meta.push(item.source);
-  if (item.publishedAt) meta.push(item.publishedAt);
-  if (item.tickers && item.tickers.length) meta.push(item.tickers.join(', '));
-  if (meta.length) lines.push(meta.join(' · '));
-  if (item.url) lines.push(`URL: ${item.url}`);
-  if (item.summary) lines.push('', item.summary);
-  return lines.join('\n');
-}
-
 export interface NewsArticleDetail {
   title: string;
   description?: string;
@@ -283,7 +271,6 @@ export function serializeQuoteRowToMarkdown(row: QuoteRow): string {
 
 export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
   if (!rows.length) return '_no symbols_';
-  const includeVol = rows.some((r) => r.volume !== undefined);
   const includeCurrency = rows.some((r) => r.currency != null);
   // DALTON-HOOK(extended-hours-quotes): Include session, extended-hours, and holding unrealized P/L columns when present.
   const includePre = rows.some((r) => r.preMarket !== undefined);
@@ -303,7 +290,6 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
   if (includePost) headers.push('post-market', 'post-market%');
   if (includeOvernight) headers.push('overnight', 'overnight%');
   if (includePl) headers.push('持仓浮盈');
-  if (includeVol) headers.push('volume');
   const lines: string[] = [`| ${headers.join(' | ')} |`, `| ${headers.map(() => '---').join(' | ')} |`];
   // DALTON-HOOK(extended-hours-quotes): Render session, pre/post/overnight, and holding unrealized P/L cells in markdown table.
   rows.forEach((r) => {
@@ -341,7 +327,6 @@ export function serializeQuoteRowsToMarkdown(rows: QuoteRow[]): string {
         ? [r.unrealizedPlPercent !== undefined ? formatSignedPct2(r.unrealizedPlPercent) : '']
         : []),
     ];
-    if (includeVol) cells.push(r.volume !== undefined ? String(r.volume) : '');
     lines.push(`| ${cells.join(' | ')} |`);
   });
   // DALTON-HOOK(extended-hours-quotes): Append basis note explaining change%, pre-market%, post-market%, and overnight% anchors.

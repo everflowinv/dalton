@@ -71,7 +71,7 @@ function ToolApprovalCard({ data, onApprove, onReject, resultPending, resultLost
     const card = (
       <Claimed
         data={data}
-        onApprove={onApprove}
+        onApprove={onApprove ? (terms) => onApprove(terms ? { terms } : undefined) : undefined} // DALTON-HOOK(personal-integrations)
         onReject={onReject}
         resultPending={resultPending}
         resultLost={resultLost}

@@ -24,21 +24,7 @@ from src.server.contracts.handoff_keys import (
     EARLIER_ANALYST_THREAD_FIELD,
 )
 from src.server.database import pool
-# Re-exported so the hook_jobs split stays invisible to every call site.
-from src.server.database.runs.hook_jobs import (  # noqa: F401
-    AWAITED_COMPUTER_SINCE,
-    AWAITS_COMPUTER,
-    BurstReleasePayload,
-    HookJob,
-    NeedsInputWakePayload,
-    RESTART_RESUME_HOOK,
-    ReportBackPayload,
-    SettleNewsPayload,
-    UserFeedPayload,
-    WatchClearPayload,
-    build_finalize_jobs,
-    build_finalize_jobs_from_run_row,
-)
+from src.server.database.runs.hook_jobs import AWAITS_COMPUTER, HookJob
 from src.server.contracts.status import computer_lost_sql
 from src.server.database.runs._outbox_sql import (
     _IS_PLATFORM_SQL,
@@ -514,8 +500,13 @@ async def park_exhausted_jobs(*, max_attempts: int = 5) -> List[Dict[str, Any]]:
                 return [dict(r) for r in rows] + steers + alerts
 
 
+#: Attempts after which a dead ``watch_clear`` is not revived. Written into the
+#: statement, not bound, since ``idx_hook_outbox_dead`` leaves such rows out by it.
+CLEANUP_ATTEMPT_CEILING = 150
+
+
 async def revive_dead_cleanup_jobs(
-    *, cooldown_seconds: int = 600, attempt_ceiling: int = 150
+    *, cooldown_seconds: int = 600
 ) -> List[Dict[str, Any]]:
     """Requeue dead terminal-cleanup jobs (watch_clear) for one more lease.
 
@@ -534,22 +525,25 @@ async def revive_dead_cleanup_jobs(
     attempt ceiling absolutely bounds a poison row's lifetime cost
     (~ceiling leases, one per cool-down ≈ a day at the defaults — past the
     origin TTL, when there is nothing left to clear).
+
+    Runs ahead of every claim, so each queued job waits for it:
+    ``idx_hook_outbox_dead`` keeps it off the rows kept as history.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                """
+                f"""
                 UPDATE hook_outbox
                 SET status = 'pending', next_retry_at = NOW(),
                     lease_expires_at = NULL, completed_at = NULL
                 WHERE status = 'dead'
                   AND hook_type = 'watch_clear'
-                  AND attempts < %s
+                  AND attempts < {CLEANUP_ATTEMPT_CEILING}
                   AND COALESCE(completed_at, created_at)
                       <= NOW() - make_interval(secs => %s::float)
                 RETURNING hook_outbox_id, hook_type, ordering_key
                 """,
-                (attempt_ceiling, cooldown_seconds),
+                (cooldown_seconds,),
             )
             rows = await cur.fetchall()
             return [dict(r) for r in rows]

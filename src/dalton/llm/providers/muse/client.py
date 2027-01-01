@@ -10,7 +10,9 @@ import secrets
 import time
 import uuid
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Self
+
+from pydantic import model_validator
 
 from src.dalton.llm.providers.muse.oauth import (
     MUSE_DEFAULT_BASE_URL,
@@ -748,6 +750,11 @@ class ChatMuseOpenAI(ChatCodexOpenAI):
     muse_cred_user_id: str | None = None
     muse_is_oauth: bool = True
 
+    @model_validator(mode="after")
+    def _compress_large_requests(self) -> Self:
+        # Muse backend support for zstd-compressed request bodies is unverified.
+        return self
+
     def model_copy(self, *, update: dict[str, Any] | None = None, deep: bool = False) -> Any:
         if isinstance(update, dict) and isinstance(update.get("model_kwargs"), dict):
             new_mk = update["model_kwargs"]
@@ -1066,8 +1073,6 @@ def build_muse_client(
     if llm.extra_body:
         params["extra_body"] = llm.extra_body
 
-    hold_egress = getattr(llm, "_hold_params_to_egress", None)
-    if callable(hold_egress):
-        hold_egress(params, "openai")
+    llm._set_connections(params, "openai", allow_shared=False)
 
     return ChatMuseOpenAI(**params)

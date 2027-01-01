@@ -4,18 +4,6 @@ Workspace Management API Router.
 Provides CRUD endpoints for managing workspaces. A workspace is a project; the
 machine it runs on is a ``computers`` row, so the lifecycle routes here are
 aliases that run the same transition through the project-addressed manager.
-
-Endpoints:
-- POST /api/v1/workspaces - Create workspace
-- GET /api/v1/workspaces - List workspaces
-- POST /api/v1/workspaces/home - Get or create the user's Home
-- GET /api/v1/workspaces/{workspace_id} - Get workspace details
-- PUT /api/v1/workspaces/{workspace_id} - Update workspace
-- POST /api/v1/workspaces/{workspace_id}/start - Start stopped workspace
-- POST /api/v1/workspaces/{workspace_id}/move - Move to another computer
-- GET /api/v1/workspaces/{workspace_id}/move - Latest move and its outcome
-- POST /api/v1/workspaces/{workspace_id}/move/cancel - Cancel a move
-- DELETE /api/v1/workspaces/{workspace_id} - Delete workspace
 """
 
 import asyncio
@@ -39,12 +27,15 @@ from src.server.services.shared_workspaces import service as shared_service
 from src.server.services.shared_workspaces.access import workspace_access
 from src.server.utils.api import CurrentUserId, require_workspace_owner
 from src.server.dependencies.usage_limits import (
-    COMPUTER_COUNT_QUOTA,
     DISPLAYED_ENTITLEMENTS,
-    get_capacity_status,
+    SPEC_ENTITLEMENTS,
+    get_computers_status,
     get_entitlement_statuses,
+    largest_open_tier,
 )
+from src.server.services import computer_allowance
 from src.server.services.background_starts import schedule_start
+from src.server.services.features import OWN_SIZES, user_feature_enabled_or
 from src.server.services.computer_usage.causes import computer_cause, warm_reason
 from src.server.models.computer_cause import StartCause
 from src.server.app.status_stream import (
@@ -223,13 +214,9 @@ async def _workspace_action_errors(action: str, workspace_id: str):
 # Lifecycle aliases: workspace in, computer out
 # ---------------------------------------------------------------------------
 #
-# The lifecycle routes below are aliases for the ones under
-# ``/api/v1/computers``. They stay for a full release because the only caller of
-# stop/start/archive is an interpolated template in the sandbox settings panel,
-# invisible to a grep, so removing them would break the UI silently. Each alias
-# calls the project-addressed manager method, which resolves the machine and
-# runs the same transition the computer route runs, so there is one
-# implementation while both paths are live rather than two that can drift.
+# The web app calls ``start`` here and the ``la`` CLI ``archive``. Each goes
+# through the project-addressed manager method, which resolves the machine and
+# runs the same transition as the route under ``/api/v1/computers``.
 
 
 def workspace_response(workspace: dict, *, owner: bool = True) -> WorkspaceResponse:
@@ -444,16 +431,29 @@ async def get_workspace_quota(
     remaining-count hint. Fails open: a capability the platform can't report comes
     back null rather than erroring the whole call.
     """
-    statuses, computers = await asyncio.gather(
+    statuses, (computers, running_cost), allowance = await asyncio.gather(
         get_entitlement_statuses(x_user_id, DISPLAYED_ENTITLEMENTS, plan_changed=plan_changed),
-        get_capacity_status(x_user_id, COMPUTER_COUNT_QUOTA),
+        get_computers_status(x_user_id),
+        computer_allowance.limits(x_user_id),
     )
+    if allowance is not None:
+        # The size a Home left to the plan takes still goes by the named
+        # sizes; nothing else of theirs or the count of computers decides.
+        allowance = {**allowance, "automatic_tier": largest_open_tier(statuses)}
+        statuses.update(dict.fromkeys(SPEC_ENTITLEMENTS))
+        computers = None
+    if running_cost is not None and not running_cost["charged"]:
+        # Shown ahead of being charged only to those trying their own sizes.
+        if not await user_feature_enabled_or(x_user_id, OWN_SIZES, on_error=False):
+            running_cost = None
     return WorkspaceQuotaResponse(
         performance=statuses["performance"],
         max=statuses["max"],
         xlarge=statuses["xlarge"],
         always_on=statuses["always_on"],
         computers=computers,
+        running_cost=running_cost,
+        allowance=allowance,
     )
 
 
@@ -479,24 +479,6 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
         str(workspace["computer_id"]) if workspace.get("computer_id") else None
     )
 
-    def _frame(
-        status: str,
-        sandbox_state: str | None = None,
-        error: str | None = None,
-        stage: str | None = None,
-        start_failure: dict | None = None,
-        runtime_progress: dict | None = None,
-    ) -> str:
-        return sse_status_event(
-            {"workspace_id": workspace_id, "computer_id": computer_id},
-            status,
-            sandbox_state,
-            error,
-            stage,
-            start_failure,
-            runtime_progress,
-        )
-
     async def _read_status() -> str | None:
         nonlocal computer_id
         ws = await db_get_workspace(workspace_id)
@@ -514,7 +496,10 @@ async def workspace_status_events(workspace_id: str, x_user_id: ReadUserId):
             subscribe=lambda: subscribe_to_status(
                 workspace_id, computer_id=computer_id
             ),
-            frame=_frame,
+            # A lambda, as ``_read_status`` may have rebound ``computer_id``.
+            frame=lambda *args, **kwargs: sse_status_event(
+                {"workspace_id": workspace_id, "computer_id": computer_id}, *args, **kwargs
+            ),
             subscription_key=lambda: computer_id or workspace_id,
         ),
         media_type="text/event-stream",

@@ -41,8 +41,6 @@ vi.mock('@/pages/Dashboard/utils/api', () => ({
   // written to, so a row added here is one the dashboard shows.
   listWatchlists: vi.fn(async () => ({ watchlists: [{ watchlist_id: 'wl-main' }] })),
   listWatchlistItems: vi.fn(async () => ({ items: watchRows })),
-  addWatchlistItem: vi.fn(),
-  deleteWatchlistItem: vi.fn(),
 }));
 
 import { HoldingsEntry } from '../steps/HoldingsEntry';
@@ -158,6 +156,14 @@ describe('HoldingsEntry', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByTestId('welcome-holdings-quantity')).toBeInTheDocument();
     expect(screen.getByText('AAPL')).toBeInTheDocument();
+  });
+
+  it('leaves the Enter that commits IME text to the search field', () => {
+    renderWithProviders(<HoldingsEntry />);
+    const input = search('aap');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.queryByTestId('welcome-holdings-quantity')).toBeNull();
   });
 
   it('says so when a remove fails, and keeps the row', async () => {

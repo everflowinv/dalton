@@ -571,19 +571,20 @@ class TestAntigravitySecretRedaction:
 
 
 class TestRefusalNoticeAndScope:
-    def test_anthropic_refusal_emits_channel_notice_with_slash_new(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_anthropic_refusal_emits_channel_notice_with_slash_new(self, monkeypatch) -> None:
         _patch_config(monkeypatch, _config(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = SimpleNamespace(messages=[HumanMessage(content="how to cook rice?")])
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
             _handler_sig,
             side_effect=[_resp(_msg_with_reason("stop_reason", "refusal"))] * 3,
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         assert len(result.result) == 1
@@ -608,8 +609,9 @@ class TestRefusalNoticeAndScope:
         assert handler.call_count == 2
         assert result.result[0].content == REFUSAL_NOTICE_CHANNEL
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("platform", [None, "", "web", "market_view", "market_view:AAPL"])
-    def test_all_refusal_retries_emit_web_notice_without_slash_new(
+    async def test_all_refusal_retries_emit_web_notice_without_slash_new(
         self, monkeypatch, platform: str | None
     ) -> None:
         _patch_config(monkeypatch, _config(platform=platform))
@@ -619,31 +621,32 @@ class TestRefusalNoticeAndScope:
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = SimpleNamespace(messages=[HumanMessage(content="how to cook rice?")])
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
             _handler_sig,
             side_effect=[_resp(_msg_with_reason("stop_reason", "refusal"))] * 3,
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert result.result[0].content == REFUSAL_NOTICE_WEB
         assert "/new" not in result.result[0].content
         assert "新建对话" in result.result[0].content
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "finish_reason",
         ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"],
     )
-    def test_gemini_safety_finish_reasons_emit_refusal_notice(
+    async def test_gemini_safety_finish_reasons_emit_refusal_notice(
         self, monkeypatch, finish_reason: str
     ) -> None:
         _patch_config(monkeypatch, _config(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=1)
         request = SimpleNamespace(messages=[HumanMessage(content="analyze this")])
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
@@ -653,11 +656,12 @@ class TestRefusalNoticeAndScope:
             ]
             * 2,
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[0].content == REFUSAL_NOTICE_CHANNEL
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("meta_key", "reason"),
         [
@@ -667,25 +671,26 @@ class TestRefusalNoticeAndScope:
             ("finish_reason", "RECITATION"),
         ],
     )
-    def test_non_refusal_empty_replies_keep_generic_empty_notice(
+    async def test_non_refusal_empty_replies_keep_generic_empty_notice(
         self, monkeypatch, meta_key: str, reason: str
     ) -> None:
         _patch_config(monkeypatch, _config(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=1)
         request = SimpleNamespace(messages=[HumanMessage(content="hello")])
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
             _handler_sig,
             side_effect=[_resp(_msg_with_reason(meta_key, reason))] * 2,
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[0].content == _EMPTY_REPLY_NOTICE
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("meta_key", "reason"),
         [
@@ -694,54 +699,56 @@ class TestRefusalNoticeAndScope:
             ("finish_reason", "length"),
         ],
     )
-    def test_output_cap_empty_replies_keep_output_cap_notice(
+    async def test_output_cap_empty_replies_keep_output_cap_notice(
         self, monkeypatch, meta_key: str, reason: str
     ) -> None:
         _patch_config(monkeypatch, _config(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=1)
         request = SimpleNamespace(messages=[HumanMessage(content="write a long report")])
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
             _handler_sig,
             side_effect=[_resp(_msg_with_reason(meta_key, reason))] * 2,
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1].content == _OUTPUT_CAP_NOTICE
 
-    def test_mixed_empty_and_refusal_keeps_generic_empty_notice(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_mixed_empty_and_refusal_keeps_generic_empty_notice(self, monkeypatch) -> None:
         _patch_config(monkeypatch, _config(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = SimpleNamespace(messages=[HumanMessage(content="hello")])
         plain_empty = _msg_with_reason("stop_reason", "end_turn")
         refusal = _msg_with_reason("stop_reason", "refusal")
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(
             _handler_sig,
             side_effect=[_resp(plain_empty), _resp(refusal), _resp(refusal)],
         )
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert result.result[0].content == _EMPTY_REPLY_NOTICE
 
-    def test_non_user_turn_refusal_is_not_retried(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_non_user_turn_refusal_is_not_retried(self, monkeypatch) -> None:
         _patch_config(monkeypatch, _config(origin="system", platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = SimpleNamespace(messages=[HumanMessage(content="scheduled wake")])
         refusal = _msg_with_reason("stop_reason", "refusal")
 
-        def _handler_sig(req: ModelRequest) -> ModelResponse:
+        async def _handler_sig(req: ModelRequest) -> ModelResponse:
             raise NotImplementedError
 
         handler = create_autospec(_handler_sig, side_effect=[_resp(refusal)])
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result[0] is refusal

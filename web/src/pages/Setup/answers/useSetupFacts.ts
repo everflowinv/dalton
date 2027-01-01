@@ -174,6 +174,7 @@ export function useSetupFacts({ refetchInterval = false }: { refetchInterval?: n
     answers,
     facts,
     isLoading,
+    computers: listed,
     ownComputers: own,
     tokenTarget,
     // DALTON-HOOK(dalton-setup): pass both server step state and teamModelsAvailable to setupRail

@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { CircleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import Markdown, { type RehypePlugins } from './Markdown';
@@ -12,10 +12,11 @@ import { visibleParagraphPrefix } from '@/lib/paragraphGate';
 import { useTranscriptDisplay } from '@/lib/transcriptDisplay';
 import { parseErrorMessage, type ParsedError } from '../utils/parseErrorMessage';
 import type { OpenFileHandler } from '../utils/fileLocation';
-import { errorLinkKey, type StructuredError } from '@/utils/rateLimitError';
+import { errorLinkKey, isComputerFailure, type StructuredError } from '@/utils/rateLimitError';
 import { ErrorLink, FailureHints, NoticeLine, PlanStopRow, type TurnErrorActions } from '@/components/ui/error-banner';
 import { RuleStopRow } from '@/components/organization/RuleStopRow';
 import { NoticePanel } from '@/components/ui/notice-panel';
+import { ComputerNotReadyCard } from './ComputerNotReadyCard';
 import { ComputerUnreachableCard } from './ComputerUnreachableCard';
 import {
   failureTone, planStopOf, upstreamFailureCopy,
@@ -114,6 +115,16 @@ function AgentWords({ text, content, className, onOpenFile, streaming }: {
   return <Markdown variant="chat" content={content} className={className} onOpenFile={onOpenFile} streaming={streaming} rehypeAfter={handleLinks} />;
 }
 
+/** Where a failure's links lead, in a row; undefined for one without any. */
+function errorLinks(err: StructuredError): React.ReactNode {
+  return err.links?.map((l, i) => (
+    <React.Fragment key={errorLinkKey(l)}>
+      {i > 0 && <span aria-hidden="true"> · </span>}
+      <ErrorLink {...l} />
+    </React.Fragment>
+  ));
+}
+
 /**
  * Why a turn failed, drawn once in its bubble after whatever it streamed. The
  * kind is the server's classification, so a classified failure gets its
@@ -128,9 +139,10 @@ function TurnErrorCard({ err, actions }: { err: StructuredError; actions?: TurnE
   const stop = planStopOf(err);
   if (stop) return <PlanStopRow stop={stop} actions={actions} />;
   if (err.kind === 'notice') return <NoticeLine message={err.message} className="py-1.5" />;
-  if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} />;
+  if (err.ruleStop) return <RuleStopRow stop={err.ruleStop} message={err.message} links={errorLinks(err)} />;
   if (err.kind === 'upstream') return <StructuredErrorDisplay err={err} />;
   if (err.kind === 'computer_unreachable') return <ComputerUnreachableCard err={err} onRetry={actions?.retry} />;
+  if (err.kind === 'computer_not_ready') return <ComputerNotReadyCard err={err} onRetry={actions?.retry} />;
   if (err.kind === 'internal') {
     return <ErrorDisplay parsed={{ title: t('chatView:chat.errorInternalHeadline'), detail: err.message || null, model: null, statusCode: null }} />;
   }
@@ -148,10 +160,10 @@ function turnFailureHeadline(err: StructuredError, t: TFunction, modelName: (mod
 }
 
 /** Failures a bot's chat keeps as their card rather than a line: a plan's
- *  limit, which offers a choice, and a computer that did not answer, which
- *  says what to do. */
+ *  limit, which offers a choice or says where it is lifted, and a computer
+ *  that could not run it, which says what to do. */
 function failureKeepsCard(err: StructuredError): boolean {
-  return !!planStopOf(err) || err.kind === 'computer_unreachable';
+  return !!planStopOf(err) || err.ruleStop?.kind === 'limit' || isComputerFailure(err);
 }
 
 interface ErrorDisplayProps {
@@ -166,7 +178,7 @@ interface ErrorDisplayProps {
 function ErrorDisplay({ parsed }: ErrorDisplayProps): React.ReactElement {
   const name = useModelName();
   return (
-    <NoticePanel icon={AlertTriangle} tone="danger" title={parsed.title}>
+    <NoticePanel icon={CircleAlert} tone="danger" title={parsed.title}>
       {parsed.detail}
       {parsed.model && (
         <div
@@ -206,19 +218,10 @@ function StructuredErrorDisplay({ err }: StructuredErrorDisplayProps): React.Rea
     ? err.attemptedModels.filter((m) => m.model !== err.model)
     : [];
   return (
-    <NoticePanel icon={AlertTriangle} tone={failureTone(err)} title={headline}>
+    <NoticePanel icon={CircleAlert} tone={failureTone(err)} title={headline}>
       {source && <div>{source}</div>}
-      {detail && <div style={{ color: 'var(--color-text-tertiary)' }}>{detail}</div>}
-      {err.links && err.links.length > 0 && (
-        <div className="text-xs">
-          {err.links.map((l, i) => (
-            <React.Fragment key={errorLinkKey(l)}>
-              {i > 0 && <span aria-hidden="true"> · </span>}
-              <ErrorLink {...l} />
-            </React.Fragment>
-          ))}
-        </div>
-      )}
+      {detail && <div>{detail}</div>}
+      {!!err.links?.length && <div className="text-xs">{errorLinks(err)}</div>}
       {err.hints && err.hints.length > 0 && <FailureHints hints={err.hints} />}
       {alsoTried.length > 0 && (
         <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>

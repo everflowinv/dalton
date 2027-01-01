@@ -652,7 +652,6 @@ class TestReadEndpointsAllowColleagues:
         from src.server.services.history.slices import TurnSlice
 
         anchor = TurnAnchor(
-            turn_ordinal=0,
             turn_index=0,
             input_checkpoint_id="cp-0",
             tail_checkpoint_id="cp-1",
@@ -1960,7 +1959,7 @@ class TestRwColleagueFileDownloads:
         sandbox.validate_path = lambda _p: True
 
         @asynccontextmanager
-        async def _acquire(*_args):
+        async def _acquire(*_args, reading: bool = False):
             yield sandbox, ws
 
         monkeypatch.setattr(ws_files_crud, "acquire_sandbox_to_change", _acquire)
@@ -2387,7 +2386,7 @@ class TestRwColleagueLargeFileStreams:
         sandbox.validate_path = lambda _p: True
 
         @asynccontextmanager
-        async def _acquire(*_args):
+        async def _acquire(*_args, reading: bool = False):
             yield sandbox, ws
 
         monkeypatch.setattr(ws_files_crud, "acquire_sandbox_to_change", _acquire)
@@ -2408,16 +2407,16 @@ class TestRwColleagueLargeFileStreams:
             ),
         )
         sniff_mock = create_autospec(
-            ws_files_crud.read_contained_sandbox_range,
+            ws_files_crud.read_contained_sandbox_ranges,
             return_value=ContainedSlice(
                 canonical=canonical,
                 size=size,
                 version="9000000 1 2 3",
                 head=head,
-                content=head,
+                parts=[(0, head)],
             ),
         )
-        monkeypatch.setattr(ws_files_crud, "read_contained_sandbox_range", sniff_mock)
+        monkeypatch.setattr(ws_files_crud, "read_contained_sandbox_ranges", sniff_mock)
         stream_spy = create_autospec(
             ws_files_crud._stream_large_file,
             return_value=Response(content=b"streamed-bytes", status_code=200),
@@ -2581,7 +2580,7 @@ class TestRwColleagueRangeBlockedPaths:
             # Bytes UTF-8 has already ruled out (0xff), so the helper's own
             # "might be text" out cannot swallow the owner's control answer.
             head=b"%PDF-1.7\xff\xfe\x00binary-head",
-            content=b"%PDF-1.7 sliced-bytes",
+            parts=[(0, b"%PDF-1.7 sliced-bytes")],
         )
 
     @pytest.mark.asyncio
@@ -2598,9 +2597,9 @@ class TestRwColleagueRangeBlockedPaths:
         paths = ws_files_shared.RoutePaths.of(ws, "u-richard")
         monkeypatch.setattr(
             ws_files_crud,
-            "read_contained_sandbox_range",
+            "read_contained_sandbox_ranges",
             create_autospec(
-                ws_files_crud.read_contained_sandbox_range,
+                ws_files_crud.read_contained_sandbox_ranges,
                 return_value=self._blocked_slice(),
             ),
         )
@@ -2609,7 +2608,7 @@ class TestRwColleagueRangeBlockedPaths:
                 sandbox,
                 f"{self._WORK_DIR}/link.pdf",
                 paths,
-                (0, 1023),
+                [(0, 1023)],
                 "inline",
                 blocked_for_non_owner=True,
             )
@@ -2620,7 +2619,7 @@ class TestRwColleagueRangeBlockedPaths:
             sandbox,
             f"{self._WORK_DIR}/link.pdf",
             paths,
-            (0, 1023),
+            [(0, 1023)],
             "inline",
             blocked_for_non_owner=False,
         )
@@ -2651,9 +2650,9 @@ class TestRwColleagueRangeBlockedPaths:
         )
         monkeypatch.setattr(
             ws_files_crud,
-            "read_contained_sandbox_range",
+            "read_contained_sandbox_ranges",
             create_autospec(
-                ws_files_crud.read_contained_sandbox_range,
+                ws_files_crud.read_contained_sandbox_ranges,
                 return_value=self._blocked_slice(),
             ),
         )
@@ -2661,7 +2660,7 @@ class TestRwColleagueRangeBlockedPaths:
             paths,
             WS_ID,
             f"{self._WORK_DIR}/link.pdf",
-            (0, 1023),
+            [(0, 1023)],
             "inline",
             blocked_for_non_owner=True,
         )
@@ -2705,7 +2704,7 @@ class TestRwColleagueRangeBlockedPaths:
         sandbox.validate_path = lambda _p: True
 
         @asynccontextmanager
-        async def _acquire(*_args):
+        async def _acquire(*_args, reading: bool = False):
             yield sandbox, ws
 
         monkeypatch.setattr(ws_files_crud, "acquire_sandbox_to_change", _acquire)
@@ -2718,10 +2717,10 @@ class TestRwColleagueRangeBlockedPaths:
             ),
         )
         range_mock = create_autospec(
-            ws_files_crud.read_contained_sandbox_range,
+            ws_files_crud.read_contained_sandbox_ranges,
             return_value=self._blocked_slice(),
         )
-        monkeypatch.setattr(ws_files_crud, "read_contained_sandbox_range", range_mock)
+        monkeypatch.setattr(ws_files_crud, "read_contained_sandbox_ranges", range_mock)
         whole_read_mock = create_autospec(ws_files_crud.read_contained_sandbox_file_versioned)
         monkeypatch.setattr(
             ws_files_crud, "read_contained_sandbox_file_versioned", whole_read_mock

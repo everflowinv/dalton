@@ -1,9 +1,8 @@
 """Regression test for resume-time Redis spool cleanup.
 
-Without clearing the Redis stream + meta hash when a completed task is
-resumed, the new run's records (with seq starting at 1 again) would XADD
-into the prior run's stream and the meta hash counter would advance from
-the prior run's high-water mark — both break reconnect/persistence.
+Without clearing the Redis stream when a completed task is resumed, the new
+run's records (with seq starting at 1 again) would XADD into the prior run's
+stream, which breaks reconnect/persistence.
 """
 
 from __future__ import annotations
@@ -40,21 +39,21 @@ def _make_completed_task(task_id: str = "abc123") -> BackgroundTask:
     return task
 
 
-@pytest.mark.asyncio
-async def test_reset_for_resume_deletes_stream_and_meta_keys():
-    """Resume must DELETE both ``subagent:events:meta:{thread}:{task}`` and
-    ``subagent:stream:{thread}:{task}`` before resetting seq counters. Otherwise
-    the new run's seq=1 XADD lands after the prior run's seq=N entries and the
-    meta hash counter starts at N+1 instead of 1."""
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
+async def _reset(
+    task: BackgroundTask,
+    *,
+    thread_id: str = "thread-x",
+    key_delete: Exception | None = None,
+    stream_delete: Exception | None = None,
+) -> MagicMock:
+    """Reset ``task`` for a resume over a fake cache, which is returned. An
+    error given for a delete is what that delete raises."""
+    registry = BackgroundTaskRegistry(thread_id=thread_id)
     middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
-    task = _make_completed_task("abc123")
-
     cache = MagicMock()
     cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock()
-
+    cache.delete = AsyncMock(side_effect=key_delete)
+    cache.client.delete = AsyncMock(side_effect=stream_delete)
     with patch(
         "src.utils.cache.redis_cache.get_cache_client",
         return_value=cache,
@@ -62,9 +61,19 @@ async def test_reset_for_resume_deletes_stream_and_meta_keys():
         await middleware._reset_task_for_resume(
             task, task_run_id=None, spawned_run_id=None
         )
+    return cache
+
+
+@pytest.mark.asyncio
+async def test_reset_for_resume_deletes_the_stream_key():
+    """Resume must DELETE ``subagent:stream:{thread}:{task}`` before resetting
+    seq counters. Otherwise the new run's seq=1 XADD lands after the prior
+    run's seq=N entries."""
+    task = _make_completed_task("abc123")
+
+    cache = await _reset(task)
 
     deleted_keys = [call.args[0] for call in cache.delete.await_args_list]
-    assert "subagent:events:meta:thread-x:abc123" in deleted_keys
     # Legacy List key gets a one-release backward-compat DEL so resumes that
     # cross a rolling deploy don't leave pre-cutover RPUSH state behind.
     assert "subagent:events:thread-x:abc123" in deleted_keys
@@ -79,22 +88,9 @@ async def test_reset_for_resume_deletes_stream_and_meta_keys():
 async def test_reset_for_resume_resets_seq_counters_after_redis_clear():
     """After Redis cleanup, in-memory seq counters are reset to 0 so the
     next append starts at seq=1 on a fresh Redis list."""
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock()
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    await _reset(task)
 
     assert task.completed is False
     assert task.result is None
@@ -112,23 +108,10 @@ async def test_reset_for_resume_unseals_cancelled_task():
     """A stopped task's seal (append_captured_event drops appends while
     ``cancelled`` is set) must not survive resume — the resumed round is a
     fresh writer whose capture would otherwise be silently muted."""
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
     task.terminal_status = "cancelled"
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock()
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    await _reset(task)
 
     assert task.cancelled is False
 
@@ -139,26 +122,13 @@ async def test_reset_for_resume_nulls_writer_handles():
     starting window — ``_cancellable`` reads a done handle on a not-completed
     task as a settling writer and would skip the task, reopening the
     handle-less cancel gap with a stale-handle variant."""
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
     stale = MagicMock()
     stale.done.return_value = True
     task.asyncio_task = stale
     task.handler_task = stale
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock()
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    await _reset(task)
 
     assert task.asyncio_task is None
     assert task.handler_task is None
@@ -168,22 +138,9 @@ async def test_reset_for_resume_nulls_writer_handles():
 async def test_reset_for_resume_redis_failure_does_not_raise():
     """Cache failure during cleanup must not crash the resume path — the new
     run still proceeds."""
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock(side_effect=RuntimeError("redis down"))
-    cache.client.delete = AsyncMock()
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    await _reset(task, key_delete=RuntimeError("redis down"))
 
     assert task.completed is False
 
@@ -199,22 +156,9 @@ async def test_unconfirmed_stream_delete_keeps_the_current_epoch():
     DEL to replay — and the retained round is fenced off by the seq base, not
     by a carried-over count.
     """
-    registry = BackgroundTaskRegistry(thread_id="thread-x")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock(side_effect=RuntimeError("redis down"))
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    cache = await _reset(task, stream_delete=RuntimeError("redis down"))
 
     # The resume still proceeds — only the epoch restart is withheld.
     assert task.completed is False
@@ -230,7 +174,6 @@ async def test_unconfirmed_stream_delete_keeps_the_current_epoch():
     # The best-effort keys are still cleared: they precede the stream delete
     # precisely so its failure cannot skip them.
     deleted_keys = [call.args[0] for call in cache.delete.await_args_list]
-    assert "subagent:events:meta:thread-x:abc123" in deleted_keys
     assert "subagent:events:thread-x:abc123" in deleted_keys
 
 
@@ -238,22 +181,9 @@ async def test_unconfirmed_stream_delete_keeps_the_current_epoch():
 async def test_reset_for_resume_skips_redis_when_no_thread_id():
     """Tests that construct a bare registry without a thread_id should
     not attempt Redis operations."""
-    registry = BackgroundTaskRegistry(thread_id="")
-    middleware = BackgroundSubagentMiddleware(registry=registry, enabled=True, subagent_types={"general-purpose"})
     task = _make_completed_task()
 
-    cache = MagicMock()
-    cache.enabled = True
-    cache.delete = AsyncMock()
-    cache.client.delete = AsyncMock()
-
-    with patch(
-        "src.utils.cache.redis_cache.get_cache_client",
-        return_value=cache,
-    ):
-        await middleware._reset_task_for_resume(
-            task, task_run_id=None, spawned_run_id=None
-        )
+    cache = await _reset(task, thread_id="")
 
     cache.delete.assert_not_awaited()
 

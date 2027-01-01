@@ -1,22 +1,16 @@
-import { useMemo, useRef, useState } from 'react'; // DALTON-HOOK(watchlist)
+import { useRef, useState } from 'react'; // DALTON-HOOK(watchlist)
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Wallet } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import {
-  serializeQuoteRowsToMarkdown,
-  serializeQuoteRowToMarkdown,
-} from '../framework/snapshotSerializers';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { PortfolioWatchlistConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
-import { formatSignedPct2 } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
-import { watchlistQuoteRow } from '../../hooks/useWatchlistData';
 // DALTON-HOOK(watchlist): Personal Watchlist tab & helpers
 import * as daltonCoverage from '../../components/dalton/CoverageWatchlistTab';
 import type { WatchlistTier } from '@/lib/dalton/watchlist';
@@ -32,13 +26,7 @@ import {
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
-import {
-  formatPortfolioNavMarkdownLine,
-  portfolioRowData,
-  portfolioSummary,
-  serializePortfolioRowsToMarkdown,
-  serializePortfolioRowToMarkdown,
-} from './_holdingsHelpers';
+import { portfolioExporters, watchlistExporters } from './_holdingsExport';
 
 // DALTON-HOOK(watchlist): include personal 'coverage' tab first in Dalton builds
 type PWTabKey = PortfolioWatchlistTabKey;
@@ -77,7 +65,7 @@ function PortfolioWatchlistWidget({
   const [activeTab, setActiveTab] = useState<PWTabKey>(() =>
     daltonCoverage.resolveInitialPortfolioWatchlistTab(savedDefaultTab, coverage.totalCount),
   );
-  const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
+  const [valuesHidden, toggleHidden] = useValuesHidden();
 
   // DALTON-HOOK(watchlist): auto-switch to non-empty coverage tab and persist defaultTab once
   daltonCoverage.useSyncCoverageDefaultTab({ savedDefaultTab, userPickedTabRef, coverage, activeTab, setActiveTab, updateConfig });
@@ -85,108 +73,20 @@ function PortfolioWatchlistWidget({
   // Snapshot exporter — full payload reflects whichever tab the user is viewing
   // (the agent should see what the user sees). Per-row attach delegates to the
   // active tab's row collection.
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      // DALTON-HOOK(watchlist): export personal watchlist tab snapshot
-      if (activeTab === 'coverage') {
-        return daltonCoverage.buildCoverageFullContextExport({ instanceId: instance.id, coverage, filteredRows: filteredCoverageRows, filteredTotalCount, coverageTier, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
-      }
-      if (activeTab === 'watchlist') {
-        // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so full watchlist export includes extended-hours quotes.
-        const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, marketStatus));
-        const body = serializeQuoteRowsToMarkdown(rows);
-        const text = wrapWidgetContext(
-          'personal.portfolioWatchlist',
-          { tab: 'watchlist', count: rows.length },
-          body,
-        );
-        return {
-          widget_type: 'personal.portfolioWatchlist',
-          widget_id: instance.id,
-          label: `${t('dashboard:widgets.portfolioWatchlist.headerWatchlist')} · ${rows.length}`,
-          description: rows.length ? t('dashboard:widgets.context.symbols', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-          captured_at: new Date().toISOString(),
-          text,
-          data: { tab: 'watchlist', rows },
-        };
-      }
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so portfolio export includes session and extended-hours quotes.
-      const rows = portfolio.rows.map((r) => portfolioRowData(r, marketStatus));
-      const summary = portfolioSummary(portfolio.rows);
-      const navLine = formatPortfolioNavMarkdownLine(summary, locale);
-      const lines: string[] = [];
-      if (navLine) lines.push(navLine, '');
-      lines.push(serializePortfolioRowsToMarkdown(rows));
-      const text = wrapWidgetContext(
-        'personal.portfolioWatchlist',
-        { tab: 'portfolio', count: rows.length },
-        lines.join('\n'),
-      );
-      return {
-        widget_type: 'personal.portfolioWatchlist',
-        widget_id: instance.id,
-        label: `${t('dashboard:widgets.portfolioWatchlist.headerHoldings')} · ${rows.length}`,
-        description: rows.length ? t('dashboard:widgets.context.holdings', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { tab: 'portfolio', rows, summary },
-      };
-    },
-    rows: (rowId: string) => {
-      // DALTON-HOOK(watchlist): export single personal watchlist row
-      if (activeTab === 'coverage') {
-        return daltonCoverage.buildCoverageRowContextExport({ instanceId: instance.id, rowId, coverage, filteredRows: filteredCoverageRows, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') });
-      }
-      if (activeTab === 'watchlist') {
-        const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
-        if (!row) return null;
-        // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so row export and label match screen session rules.
-        const quote = watchlistQuoteRow(row, marketStatus);
-        const body = serializeQuoteRowToMarkdown(quote);
-        const text = wrapWidgetContext(
-          'personal.portfolioWatchlist/row',
-          { tab: 'watchlist', symbol: row.symbol },
-          body,
-        );
-        const labelPct = quote.changePercent;
-        return {
-          widget_type: 'personal.portfolioWatchlist/row',
-          widget_id: `${instance.id}/${rowId}`,
-          label:
-            row.symbol +
-            (row.quoteAvailable !== false && labelPct !== undefined
-              ? ` · ${formatSignedPct2(labelPct)}`
-              : ''),
-          description: t('dashboard:widgets.portfolioWatchlist.headerWatchlist'),
-          captured_at: new Date().toISOString(),
-          text,
-          data: { row: quote, tab: 'watchlist' },
-        };
-      }
-      const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
-      const body = serializePortfolioRowToMarkdown(row, marketStatus);
-      const text = wrapWidgetContext(
-        'personal.portfolioWatchlist/row',
-        { tab: 'portfolio', symbol: row.symbol },
-        body,
-      );
-      return {
-        widget_type: 'personal.portfolioWatchlist/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && row.unrealizedPlPercent != null
-            ? ` · ${formatSignedPct2(row.unrealizedPlPercent)}`
-            : ''),
-        description: t('dashboard:widgets.portfolioWatchlist.headerHoldings'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: portfolioRowData(row, marketStatus), tab: 'portfolio' },
-      };
-    },
-  });
+  // DALTON-HOOK(extended-hours-quotes): pass marketStatus so exported quotes carry pre/post/overnight fields
+  const exportSource = { widgetType: 'personal.portfolioWatchlist', instanceId: instance.id, marketStatus, t };
+  useWidgetContextExport(
+    instance.id,
+    activeTab === 'coverage'
+      // DALTON-HOOK(watchlist): export personal three-tier watchlist tab snapshot
+      ? {
+          full: () => daltonCoverage.buildCoverageFullContextExport({ instanceId: instance.id, coverage, filteredRows: filteredCoverageRows, filteredTotalCount, coverageTier, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') }),
+          rows: (rowId: string) => daltonCoverage.buildCoverageRowContextExport({ instanceId: instance.id, rowId, coverage, filteredRows: filteredCoverageRows, marketStatus, headerLabel: t('dashboard:widgets.portfolioWatchlist.headerCoverage') }),
+        }
+      : activeTab === 'watchlist'
+        ? watchlistExporters(watchlist.rows, { ...exportSource, tab: 'watchlist', title: t('dashboard:widgets.portfolioWatchlist.headerWatchlist') })
+        : portfolioExporters(portfolio.rows, { ...exportSource, tab: 'portfolio', title: t('dashboard:widgets.portfolioWatchlist.headerHoldings') }, locale),
+  );
 
   // The tabs dissolve in one cell at the same scroll offset, so a tab opens at
   // its top rather than out of view below a short list. The list scrolls in
@@ -200,12 +100,6 @@ function PortfolioWatchlistWidget({
     }
     setActiveTab(tab);
     updateConfig({ defaultTab: tab });
-  };
-
-  const toggleHidden = () => {
-    const next = !valuesHidden;
-    setValuesHidden(next);
-    updateConfig({ valuesHidden: next });
   };
 
   const activeList =
@@ -311,7 +205,7 @@ function PortfolioWatchlistWidget({
                         attach={
                           <RowAttachButton
                             instanceId={instance.id}
-                            rowId={String(row.user_portfolio_id ?? row.symbol)}
+                            rowId={row.user_portfolio_id ?? row.symbol}
                           />
                         }
                       />
@@ -338,7 +232,7 @@ registerWidget<PortfolioWatchlistConfig>({
   icon: Wallet,
   component: PortfolioWatchlistWidget,
   // DALTON-HOOK(watchlist): omit defaultTab on newly added cards so non-empty personal watchlist defaults to 'coverage'
-  defaultConfig: { valuesHidden: false },
+  defaultConfig: {},
   configSchema: PortfolioWatchlistConfigSchema,
   defaultSize: { w: 4, h: 18 },
   minSize: { w: 3, h: 10 },

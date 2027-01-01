@@ -17,6 +17,7 @@ import { createAnswerBoard } from '../answerBoard';
 import { buildToolApprovalState, isToolApprovalRequest, toolApprovalCards } from '../toolApprovalCard';
 import type { StreamRuntime, HistoryRuntime } from '../../runtime';
 import type { SSEEvent, StreamProcessorRefs, PairState } from '../../types';
+import { bubble, buildLive } from './liveInterruptHarness';
 
 type Ref<T> = { current: T };
 const ref = <T,>(current: T): Ref<T> => ({ current });
@@ -71,9 +72,6 @@ function unmatchedEvent(): SSEEvent {
   } as unknown as SSEEvent;
 }
 
-const bubble = (id: string): ChatMessage =>
-  ({ id, role: 'assistant', content: '', contentSegments: [] }) as unknown as ChatMessage;
-
 describe('live projection', () => {
   function build(messages: ChatMessage[]) {
     let current = messages;
@@ -93,9 +91,8 @@ describe('live projection', () => {
     const refs = { contentOrderCounterRef: ref(0) } as unknown as StreamProcessorRefs;
     return { rt, refs, ids, board, show, read: () => current };
   }
-
   it('renders a tool approval card with the exact arguments', () => {
-    const { rt, refs, ids, show, read } = build([bubble('a-1')]);
+    const { rt, refs, ids, show, read } = buildLive([bubble('a-1')]);
     projectLiveInterrupt(rt, toolEvent(), 'a-1', refs);
 
     const msg = read()[0] as AssistantMessage;
@@ -127,7 +124,7 @@ describe('live projection', () => {
   it('renders one card per stopped call when an interrupt batches them', () => {
     // Rendering only the first left the second order invisible, and the resume
     // one decision short of what the server demands.
-    const { rt, refs, read } = build([bubble('a-1')]);
+    const { rt, refs, read } = buildLive([bubble('a-1')]);
     projectLiveInterrupt(rt, batchedToolEvent(), 'a-1', refs);
 
     const msg = read()[0] as AssistantMessage;
@@ -140,7 +137,7 @@ describe('live projection', () => {
   });
 
   it('draws no card and arms nothing for an interrupt no branch matches', () => {
-    const { rt, refs, ids, show, read } = build([bubble('a-1')]);
+    const { rt, refs, ids, show, read } = buildLive([bubble('a-1')]);
     projectLiveInterrupt(rt, unmatchedEvent(), 'a-1', refs);
     const msg = read()[0] as AssistantMessage;
     expect(msg.contentSegments).toEqual([]);
@@ -150,7 +147,7 @@ describe('live projection', () => {
   });
 
   it('suppresses the duplicate card on a re-raise but keeps it answerable', () => {
-    const { rt, refs, ids, read } = build([bubble('a-1'), bubble('a-2')]);
+    const { rt, refs, ids, read } = buildLive([bubble('a-1'), bubble('a-2')]);
     projectLiveInterrupt(rt, toolEvent(), 'a-1', refs);
     ids.current.clear();
     projectLiveInterrupt(rt, toolEvent(), 'a-2', refs);
@@ -166,7 +163,7 @@ describe('live projection', () => {
     // re-raise is the only signal that arrives, and the suppression leaves the
     // fresh bubble with no segment, so the recovery has to land on the
     // original card or the turn hangs with nothing left to answer it.
-    const { rt, refs, read } = build([bubble('a-1')]);
+    const { rt, refs, read } = buildLive([bubble('a-1')]);
     projectLiveInterrupt(rt, batchedToolEvent(), 'a-1', refs);
 
     const ids = Object.keys((read()[0] as AssistantMessage).toolApprovals || {});
@@ -181,7 +178,7 @@ describe('live projection', () => {
       ),
     })) as unknown as ChatMessage[];
 
-    const second = build([...current, bubble('a-2')]);
+    const second = buildLive([...current, bubble('a-2')]);
     second.rt.renderedInterruptIdsRef.current.add(INTERRUPT_ID);
     projectLiveInterrupt(second.rt, batchedToolEvent(), 'a-2', second.refs);
 

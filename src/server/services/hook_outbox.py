@@ -3,7 +3,7 @@
 Every required post-commit effect of a run's terminal transition is a
 unique idempotent ``hook_outbox`` row written INSIDE the finalize
 transaction, and executed afterwards by the ``HookOutboxDrainer``. The
-decision table (``build_finalize_jobs``) lives in ``database.runs.outbox``;
+decision table (``build_finalize_jobs``) lives in ``database.runs.hook_jobs``;
 ``finalize_run`` applies it as the DEFAULT from the row's START-stamped
 metadata — no finalize path can skip required effects. The job protocol is
 multi-worker safe: committed claims, lease-expiry reclaim, stable
@@ -506,8 +506,6 @@ class HookOutboxDrainer:
                         max_attempts=MAX_ATTEMPTS,
                         excluded_hook_types=excluded,
                     )
-                except asyncio.CancelledError:
-                    raise
                 except Exception:
                     logger.error("[HookOutbox] claim query failed", exc_info=True)
 
@@ -547,8 +545,6 @@ class HookOutboxDrainer:
             try:
                 for row in await sweep.run():
                     await sweep.on_row(row)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.error(f"[HookOutbox] {sweep.name} sweep failed", exc_info=True)
 

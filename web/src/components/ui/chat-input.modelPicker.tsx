@@ -4,7 +4,7 @@ import {
 import { Building2, Check, Settings, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
-  Button, GridList, GridListHeader, GridListItem, GridListSection, ToggleButton, ToggleButtonGroup,
+  Button as AriaButton, GridList, GridListHeader, GridListItem, GridListSection, ToggleButton, ToggleButtonGroup,
   useFilter, type Key,
 } from 'react-aria-components';
 import { SearchField } from './aria-search-field';
@@ -15,12 +15,13 @@ import { cn } from '@/lib/utils';
 import { llmProviderArt } from '@/lib/providerArt';
 import { isClaudeCodeModel } from '@/lib/claudeCode';
 import { CheckNowFor } from '@/components/modelAccess/PlanCheck';
-import { PickerPlanMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage';
+import { PickerPlanMeter, PickerSubscriptionMeter, type PickerMeter } from '@/components/modelAccess/PlanUsage';
 import type { CheckTarget } from '@/components/modelAccess/usePlanCheck';
 import { isImeComposing } from '@/lib/ime';
 import { focusIsLost } from '@/lib/inputModality';
 import { favoriteSections, type ModelConnection, type ModelGroup } from '@/lib/modelGroups';
 import { isSubscription, subscriptionPayer, type Payer } from '@/lib/modelPayer';
+import { SUBSCRIPTIONS } from '@/api/oauth';
 import { usePayerLabel } from '@/hooks/usePayerLabel';
 import { useAccount } from '@/hooks/useAccount';
 import { MODEL_RULE_COPY, modelsRule } from '@/lib/accountRules';
@@ -246,7 +247,7 @@ export function ModelPicker({
           />
           {inheritedModel && (
             <div className="rule-t flex-none p-1">
-              <Button
+              <AriaButton
                 className={cn(MENU_ROW, 'w-full justify-between')}
                 isDisabled={disabled}
                 aria-pressed={!selectedModel}
@@ -254,7 +255,7 @@ export function ModelPicker({
               >
                 {inheritedModel.label}
                 {!selectedModel && <Check aria-hidden className="h-4 w-4 text-(--color-accent-primary)" />}
-              </Button>
+              </AriaButton>
             </div>
           )}
           {tuning && !wide && <TuningStrip tuning={tuning} meta={currentMeta} payer={currentPayer} disabled={disabled} />}
@@ -457,6 +458,7 @@ function ModelList({
   const headerPayer = view.kind === 'brand' ? view.connection.payer : undefined;
   // The tab's own subscription (Claude Code's) is named by its header already.
   const headerNamesPayer = view.kind === 'brand' && headerPayer === subscriptionPayer(view.group.id);
+  const payerBadge = <PayerBadge payer={headerNamesPayer ? undefined : headerPayer} />;
   const inThread = view.kind === 'favorites' ? view.recent : [];
   // Favorites by who pays, each payer's run kept together by brand; the
   // section's header names the payer, so its rows carry no badge of their own.
@@ -475,6 +477,10 @@ function ModelList({
   const isClaudeCode = (m: string | null) => !!m && isClaudeCodeModel(metadata?.[m]);
   const meter = (view.kind === 'brand' && view.connection.models.some(isClaudeCode))
     || (view.kind === 'favorites' && isClaudeCode(selectedModel)) ? planMeter : undefined;
+  // Likewise a sign-in's plan, over its models. Only one whose use can be read.
+  const listedPayer = view.kind === 'brand' ? headerPayer
+    : view.kind === 'favorites' && selectedModel ? payers[selectedModel] : undefined;
+  const usageOf = SUBSCRIPTIONS.find((s) => s.usage && listedPayer === subscriptionPayer(s.provider))?.provider;
   const marksOf = (m: string) => costMarks(metadata?.[m], payers[m]);
   // The column's heading, over the marks, wherever a row on the tab has some.
   const showCosts = [...view.rows, ...inThread].some((r) => marksOf(r.rawModel) !== null);
@@ -549,6 +555,48 @@ function ModelList({
     />
   );
 
+  const label = <span data-slot="menu-label" className="min-w-0 flex-1 truncate">{header}</span>;
+  // Which of the brand's connections is listed, where it has more than one.
+  const connectionSwitch = view.kind === 'brand' && view.group.connections.length > 1 ? (
+    <ToggleButtonGroup
+      aria-label={t('chatView:chat.modelSelector.paidBy')}
+      selectionMode="single"
+      disallowEmptySelection
+      selectedKeys={[view.connection.id]}
+      onSelectionChange={(keys) => {
+        const [next] = keys;
+        if (next !== undefined) setConnectionTab(String(next));
+      }}
+      // One of the segmented controls, which the open card
+      // styles draw without a track (styles/cardStyle.css).
+      data-slot="segmented"
+      className="flex flex-none gap-0.5 rounded-md bg-[var(--color-shell-fill,var(--color-bg-tag))] p-0.5"
+    >
+      {view.group.connections.map((c) => (
+        <ToggleButton
+          key={c.id}
+          id={c.id}
+          className={cn(
+            'rounded px-1.5 py-px text-[0.625rem] font-medium leading-normal text-(--color-text-tertiary) outline-hidden',
+            'data-hovered:text-(--color-text-secondary) data-selected:bg-[var(--color-shell-fill,var(--color-bg-elevated))] data-selected:text-(--color-text-primary)',
+            'data-focus-visible:outline-current',
+          )}
+        >
+          {c.payer ? payerLabel(c.payer) : t('chatView:chat.modelSelector.unbilled')}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  ) : null;
+  // A plan's meter names the payer itself, and takes the switch onto its title's line.
+  const metered = meter ? <PickerPlanMeter meter={meter} beside={connectionSwitch} />
+    : usageOf ? (
+      <PickerSubscriptionMeter
+        provider={usageOf}
+        beside={connectionSwitch}
+        fallback={<>{label}{connectionSwitch ?? payerBadge}</>}
+      />
+    ) : null;
+
   return (
     <>
       <div className="rule-b flex flex-none items-center pr-2">
@@ -578,7 +626,7 @@ function ModelList({
           ruled={false}
           className="min-w-0 flex-1"
         />
-        <Button
+        <AriaButton
           aria-label={t('chatView:chat.modelSelector.manageModels')}
           onPress={onManage}
           className={cn(
@@ -587,7 +635,7 @@ function ModelList({
           )}
         >
           <Settings aria-hidden className="h-4 w-4" />
-        </Button>
+        </AriaButton>
       </div>
       {/* It takes the panel's height and is the first part to give way: a
           notice and the levels strip under it both have to fit in the fixed
@@ -632,41 +680,8 @@ function ModelList({
             // The list's gutter too, so the cost heading stands over the marks
             // whether or not a scrollbar takes room beside the rows.
             <div className="flex flex-none items-center gap-2 overflow-hidden px-3 pb-1 pt-2 text-xs text-(--color-text-tertiary) [scrollbar-gutter:stable]">
-              {meter
-                ? <span className="min-w-0 flex-1"><PickerPlanMeter meter={meter} /></span>
-                : <span data-slot="menu-label" className="min-w-0 flex-1 truncate">{header}</span>}
-              {view.kind === 'brand' && view.group.connections.length > 1 ? (
-                <ToggleButtonGroup
-                  aria-label={t('chatView:chat.modelSelector.paidBy')}
-                  selectionMode="single"
-                  disallowEmptySelection
-                  selectedKeys={[view.connection.id]}
-                  onSelectionChange={(keys) => {
-                    const [next] = keys;
-                    if (next !== undefined) setConnectionTab(String(next));
-                  }}
-                  // One of the segmented controls, which the open card
-                  // styles draw without a track (styles/cardStyle.css).
-                  data-slot="segmented"
-                  className="flex flex-none gap-0.5 rounded-md bg-[var(--color-shell-fill,var(--color-bg-tag))] p-0.5"
-                >
-                  {view.group.connections.map((c) => (
-                    <ToggleButton
-                      key={c.id}
-                      id={c.id}
-                      className={cn(
-                        'rounded px-1.5 py-px text-[0.625rem] font-medium leading-normal text-(--color-text-tertiary) outline-hidden',
-                        'data-hovered:text-(--color-text-secondary) data-selected:bg-[var(--color-shell-fill,var(--color-bg-elevated))] data-selected:text-(--color-text-primary)',
-                        'data-focus-visible:outline-current',
-                      )}
-                    >
-                      {c.payer ? payerLabel(c.payer) : t('chatView:chat.modelSelector.unbilled')}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              ) : (
-                <PayerBadge payer={headerNamesPayer ? undefined : headerPayer} />
-              )}
+              {metered ?? label}
+              {!metered && (connectionSwitch ?? payerBadge)}
               {/* Over the marks, which end each row at its edge. */}
               {showCosts && (
                 <TaskCostHeading note={t('chatView:chat.modelSelector.costMarksNote')} />
@@ -880,7 +895,7 @@ function ModelRow({ model, displayName, provider, rowRef, payer, selected, favor
                 <span className="sr-only">{t('chatView:chat.modelSelector.current')}</span>
               </>
             )}
-            <Button
+            <AriaButton
               aria-label={t(favorite ? 'chatView:chat.modelSelector.unfavorite' : 'chatView:chat.modelSelector.favorite', { model: name })}
               onPress={onToggleFavorite}
               className={cn(
@@ -897,7 +912,7 @@ function ModelRow({ model, displayName, provider, rowRef, payer, selected, favor
               )}
             >
               <Star aria-hidden className="h-3.5 w-3.5" fill={favorite ? 'currentColor' : 'none'} />
-            </Button>
+            </AriaButton>
           </span>
           {/* DALTON-HOOK(team-model-catalog): render price source badge beside row cost marks when source metadata exists */}
           {priceSourceKind && (

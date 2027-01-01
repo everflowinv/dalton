@@ -13,7 +13,7 @@ import asyncio
 import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
-from typing import Any, AsyncIterator, Dict, Mapping, Optional
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Mapping, Optional
 
 from fastapi import HTTPException
 
@@ -42,6 +42,8 @@ from src.server.database.workspace import (
 )
 from src.server.database.workspace_file import get_live_project_sizes_for_computer
 from src.server.models.computer import ComputerStatus
+from src.server.services import computer_allowance
+from src.server.services.computer_room import disk_needed
 from src.server.services.computer_usage.causes import computer_cause
 from src.server.contracts.computer_errors import (
     ComputerBusyError,
@@ -52,7 +54,6 @@ from src.server.contracts.computer_errors import (
     UnknownResourceTier,
 )
 from src.server.services.computer_manager._types import ComputerBinding
-from src.server.services.persistence.transfer import PULL_MAX_INFLIGHT_BYTES
 from src.server.services.user_skills.kept_edits import (
     KeptEditsPending,
     adopt_before_teardown,
@@ -68,26 +69,13 @@ from src.server.ports.workspace_status_pubsub import (
 
 logger = logging.getLogger(__name__)
 
-# Disk a restored workspace needs besides its own files, measured on fresh
-# sandboxes of every tier. The image lives in read-only layers the tier's disk
-# does not pay for, so the writable layer starts at a few MiB. A restore then
-# stages up to PULL_MAX_INFLIGHT_BYTES of pack chunks beside the files it has
-# already written, and the agent needs room to work once it runs. Each
-# project restores lazily on its own first start, under its own lock, so two
-# projects opened together stage at once: the machine's allowance carries one
-# staging window per project.
-_SANDBOX_BASELINE_BYTES = 16 * 1024**2
-_WORKING_HEADROOM_BYTES = 512 * 1024**2
-_DISK_SYSTEM_RESERVE_BYTES = (
-    _SANDBOX_BASELINE_BYTES + PULL_MAX_INFLIGHT_BYTES + _WORKING_HEADROOM_BYTES
-)
 _GIB = 1024**3
 
 
 def _spec_refusal(
     computer: Mapping[str, Any],
     tier: str,
-    tiers: Mapping[str, Any],
+    settings: Any,
     *,
     claim_id: str | None = None,
 ) -> bool:
@@ -106,7 +94,7 @@ def _spec_refusal(
             "This computer runs on a machine you manage, so its size is set "
             "on that machine rather than here."
         )
-    if tier not in tiers:
+    if not settings.offers(tier):
         # Each provider offers its own sizes, so one may lack a tier another has.
         raise UnknownResourceTier(
             f"This computer's provider does not offer the {tier!r} spec"
@@ -218,11 +206,6 @@ class ComputerSpecMixin:
                 "this one changed nothing"
             )
 
-    def _resource_tiers(self, computer: Mapping[str, Any]) -> Mapping[str, Any]:
-        return self._provider_settings(
-            computer["kind"], computer.get("provider_config")
-        ).resource_tiers
-
     async def _refuse_if_turn_active(
         self, computer_id: str, workspace_id: str | None = None
     ) -> None:
@@ -253,7 +236,7 @@ class ComputerSpecMixin:
             # Ahead of the same-tier shortcut: a running change persists its
             # target tier early, so a repeat would otherwise read as done.
             raise ComputerBusyError(SPEC_CHANGE_IN_PROGRESS)
-        if _spec_refusal(computer, tier, self._resource_tiers(computer)):
+        if _spec_refusal(computer, tier, self.settings_of(computer)):
             return True
         if computer.get("status") == ComputerStatus.RUNNING:
             await self._refuse_if_turn_active(str(computer["computer_id"]))
@@ -435,17 +418,16 @@ class ComputerSpecMixin:
             raise ValueError(f"Computer {computer_id} not found")
         owner_id = str(computer["user_id"])
         from src.server.services.platform_client import platform_gating_active
-        from src.server.dependencies.usage_limits import assert_spec_allowed
 
         if platform_gating_active():
+            held_to_totals = bool(await computer_allowance.applies(owner_id))
             await stack.enter_async_context(computer_capacity_lock(owner_id))
             computer = await get_computer(computer_id)
             if not computer:
                 raise ValueError(f"Computer {computer_id} not found")
-            await assert_spec_allowed(
-                owner_id,
-                tier,
-                current_tier=computer.get("resource_tier") or "standard",
+            await computer_allowance.assert_size_allowed(
+                owner_id, self.settings_of, tier, computer=computer,
+                held_to_totals=held_to_totals,
             )
         acquired = await stack.enter_async_context(
             self._machine_decision_lock(computer_id)
@@ -467,17 +449,17 @@ class ComputerSpecMixin:
         computer = await get_computer(computer_id)
         if not computer:
             raise ValueError(f"Computer {computer_id} not found")
-        tiers = self._resource_tiers(computer)
-        if _spec_refusal(computer, tier, tiers, claim_id=claim_id):
+        settings = self.settings_of(computer)
+        if _spec_refusal(computer, tier, settings, claim_id=claim_id):
             return computer
 
         # A disk shrink risks silently dropping files that don't fit the smaller
         # sandbox (restore is best-effort), so the guard travels as the disk the
         # backup has to fit, and None where the move cannot shrink it. Treat an
         # unknown current tier as a possible downgrade (data-safe).
-        current_tier = tiers.get(computer.get("resource_tier") or "standard")
-        target_disk = tiers[tier].disk
-        may_shrink = current_tier is None or target_disk < current_tier.disk
+        current = settings.size_of(computer.get("resource_tier") or "standard")
+        target_disk = settings.size_of(tier).disk
+        may_shrink = current is None or target_disk < current.disk
         await self._apply_spec_change(
             computer,
             tier=tier,
@@ -538,6 +520,18 @@ class ComputerSpecMixin:
             logger.info(
                 f"Computer {computer_id} has no sandbox; persisted tier {tier!r} only"
             )
+        elif binding.provider.copies_disk:
+            await self._resize_by_copy(
+                replace(binding, resource_tier=computer.get("resource_tier") or "standard"),
+                sandbox_id,
+                tier=tier,
+                running=status == ComputerStatus.RUNNING,
+                claim_id=claim_id,
+                disk_guard=disk_guard,
+                origin_workspace_id=computer.get("origin_workspace_id"),
+                user_id=user_id or computer.get("user_id"),
+                workspace_id=workspace_id,
+            )
         elif (
             status == ComputerStatus.RUNNING
             and not workspace_id
@@ -545,10 +539,9 @@ class ComputerSpecMixin:
         ):
             # No workspace on it: nothing to back up or restore, and the
             # rebuild is workspace-addressed. Its sandbox goes, and a start
-            # builds one at the new tier, here under the change's locks: one
-            # after them could find the running slot this machine held taken,
-            # and a failure there would reach no one. It replaces a running
-            # machine, so the start takes no new slot.
+            # builds one at the new tier, here under the change's locks: a
+            # failure after them would reach no one. It replaces a running
+            # machine, so the claim asks the plan nothing.
             await self._assert_spec_claim_owned(computer_id, claim_id)
             if not await self._drop_empty_machine_sandbox(computer, sandbox_id):
                 raise ComputerBusyError(
@@ -684,13 +677,49 @@ class ComputerSpecMixin:
     async def _back_up_stopped_sandbox(
         self, binding: ComputerBinding, sandbox_id: str, *,
         disk_guard: int | None, origin_workspace_id: Any, user_id: str | None,
+        back_up: Optional[Callable[[Session], Awaitable[Any]]] = None,
     ) -> bool:
         """Start a stopped sandbox, back every file on it up, and stop it again.
 
-        The caller holds the machine's replacement claim. Returns whether the
+        The caller holds the machine's replacement claim, and may bring its
+        own ``back_up`` for the started sandbox. Returns whether the
         sandbox was already gone, which leaves nothing to back up. Raises,
         with the sandbox stopped and intact, when any file could not be saved
         or the files would not fit ``disk_guard``.
+        """
+        computer_id = binding.computer_id
+        gone = False
+        async with AsyncExitStack() as opened:
+            try:
+                session = await opened.enter_async_context(
+                    self._stopped_sandbox_open(binding, sandbox_id)
+                )
+            except SandboxGoneError as e:
+                logger.warning(
+                    f"Sandbox {sandbox_id} of stopped computer {computer_id} "
+                    f"is already gone ({e}); nothing to back up, the next "
+                    "start rebuilds it"
+                )
+                gone = True
+            else:
+                await self._back_up_started_sandbox(
+                    binding, session, sandbox_id,
+                    origin_workspace_id=origin_workspace_id, user_id=user_id,
+                    back_up=back_up,
+                )
+            if disk_guard is not None:
+                await self._assert_machine_disk_fits(computer_id, disk_guard)
+        return gone
+
+    @asynccontextmanager
+    async def _stopped_sandbox_open(
+        self, binding: ComputerBinding, sandbox_id: str
+    ) -> AsyncIterator[Session]:
+        """A session on a stopped sandbox no row says is running, started for
+        the block and stopped again however it ends.
+
+        Raises:
+            SandboxGoneError: The provider has it no more.
         """
         computer_id = binding.computer_id
         # No host policy: a replacement backs up from this sandbox, and calling
@@ -704,27 +733,10 @@ class ComputerSpecMixin:
         try:
             try:
                 await session.initialize(sandbox_id=sandbox_id)
-            except SandboxGoneError as e:
-                logger.warning(
-                    f"Sandbox {sandbox_id} of stopped computer {computer_id} "
-                    f"is already gone ({e}); nothing to back up, the next "
-                    "start rebuilds it"
-                )
+            except SandboxGoneError:
                 gone = True
-            else:
-                await self._sync_machine_assets(
-                    computer_id, user_id, session.sandbox, reusing_sandbox=True,
-                    origin_workspace_id=origin_workspace_id,
-                )
-                await self._save_kept_edits(
-                    session.sandbox, binding.user_id or user_id
-                )
-                await self._backup_machine_files_to_db(
-                    computer_id, strict=True, expected_sandbox_id=sandbox_id,
-                    session=session,
-                )
-            if disk_guard is not None:
-                await self._assert_machine_disk_fits(computer_id, disk_guard)
+                raise
+            yield session
         finally:
             # On any failure, keep the original sandbox stopped and intact.
             # A refused stop must not mask that failure, nor stop a
@@ -744,7 +756,27 @@ class ComputerSpecMixin:
                     "was refused during its replacement",
                     exc_info=True,
                 )
-        return gone
+
+    async def _back_up_started_sandbox(
+        self, binding: ComputerBinding, session: Session, sandbox_id: str, *,
+        origin_workspace_id: Any, user_id: str | None,
+        back_up: Optional[Callable[[Session], Awaitable[Any]]] = None,
+    ) -> None:
+        """Back every file up from a sandbox started only to be replaced, once
+        its folders are in the layout the backup reads. Raises when any file
+        could not be saved."""
+        await self._sync_machine_assets(
+            binding.computer_id, user_id, session.sandbox, reusing_sandbox=True,
+            origin_workspace_id=origin_workspace_id,
+        )
+        await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
+        if back_up is not None:
+            await back_up(session)
+            return
+        await self._backup_machine_files_to_db(
+            binding.computer_id, strict=True, expected_sandbox_id=sandbox_id,
+            session=session,
+        )
 
     async def _save_kept_edits(self, sandbox: Any, owner_id: str | None) -> None:
         """Adopt the skill edits set aside in the computer's shared tier
@@ -821,6 +853,37 @@ class ComputerSpecMixin:
         self._put_session(computer_id, session, workspace_id=binding.workspace_id)
         return session
 
+    async def _back_up_running_sandbox(
+        self, binding: ComputerBinding, session: Session, sandbox_id: str, *,
+        disk_guard: int | None, user_id: str | None, workspace_id: str | None,
+    ) -> None:
+        """Back up every file on a running sandbox about to be replaced.
+
+        The caller holds the machine's replacement claim. Raises, with the
+        sandbox as it was, when work is running on it, any file could not be
+        saved or the files would not fit ``disk_guard``.
+        """
+        computer_id = binding.computer_id
+        # A turn admitted between the first check and the claim is already
+        # past the gate the claim closes.
+        await self._refuse_if_turn_active(computer_id, workspace_id)
+        await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
+        # Strict: the sandbox is about to be destroyed, so a missed backup
+        # here is data loss, not a degraded sync. Pinned to the locked
+        # sandbox id: a session bound to an already-superseded sandbox
+        # would snapshot the wrong filesystem over the DB copy.
+        await self._backup_machine_files_to_db(
+            computer_id,
+            workspace_id=workspace_id,
+            strict=True,
+            expected_sandbox_id=sandbox_id,
+            session=session,
+        )
+        if disk_guard is not None:
+            # Post-backup (fresh DB sizes) and pre-teardown, so a refusal
+            # leaves the live sandbox as it was.
+            await self._assert_machine_disk_fits(computer_id, disk_guard)
+
     async def _replace_running_sandbox(
         self,
         binding: ComputerBinding,
@@ -863,26 +926,10 @@ class ComputerSpecMixin:
             from_status=ComputerStatus.RUNNING,
             sandbox_id=locked_sandbox_id,
         ) as claim:
-            # A turn admitted between the first check and the claim is already
-            # past the gate the claim closes.
-            await self._refuse_if_turn_active(computer_id, workspace_id)
-            await self._save_kept_edits(session.sandbox, binding.user_id or user_id)
-            # Strict: the sandbox is about to be destroyed, so a missed backup
-            # here is data loss, not a degraded sync. Pinned to the locked
-            # sandbox id: a session bound to an already-superseded sandbox
-            # would snapshot the wrong filesystem over the DB copy.
-            await self._backup_machine_files_to_db(
-                computer_id,
-                workspace_id=workspace_id,
-                strict=True,
-                expected_sandbox_id=locked_sandbox_id,
-                session=session,
+            await self._back_up_running_sandbox(
+                binding, session, locked_sandbox_id, disk_guard=disk_guard,
+                user_id=user_id, workspace_id=workspace_id,
             )
-            if disk_guard is not None:
-                # Post-backup (fresh DB sizes) and pre-teardown, so a refusal
-                # leaves the live sandbox as it was.
-                await self._assert_machine_disk_fits(computer_id, disk_guard)
-
             if claim_id is not None:
                 await self._assert_spec_claim_owned(computer_id, claim_id)
             # Teardown starts: the files are backed up and the old sandbox is
@@ -1059,7 +1106,7 @@ class ComputerSpecMixin:
             await provider.close()
 
     async def _assert_machine_disk_fits(
-        self, computer_id: str, target_disk_gib: int
+        self, computer_id: str, target_disk_gib: int, *, conn: Any = None
     ) -> None:
         """Refuse a downgrade whose backed-up files would not fit the target disk.
 
@@ -1069,13 +1116,9 @@ class ComputerSpecMixin:
         project that asked is how a two-project machine passes a downgrade its
         combined files cannot fit. Call before teardown.
         """
-        sizes = await get_live_project_sizes_for_computer(computer_id)
-        # Each project's restore stages at most its own size, never a whole
-        # window, and the base reserve already holds one window.
-        staged = sorted(min(PULL_MAX_INFLIGHT_BYTES, s) for s in sizes)
-        reserve = _DISK_SYSTEM_RESERVE_BYTES + sum(staged[:-1])
-        usable = max(0, target_disk_gib * _GIB - reserve)
+        sizes = await get_live_project_sizes_for_computer(computer_id, conn=conn)
         total = sum(sizes)
+        usable = max(0, target_disk_gib * _GIB - (disk_needed(sizes) - total))
         if total > usable:
             raise DiskTooSmallError(
                 f"Cannot downgrade: files on this computer "

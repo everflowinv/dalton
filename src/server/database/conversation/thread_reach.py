@@ -192,6 +192,30 @@ async def private_to(thread_id: str, *, conn=None) -> Optional[str]:
     return (await thread_audience(thread_id, conn=conn))[1]
 
 
+async def event_address(
+    thread_id: str, workspace_id: object
+) -> tuple[Optional[str], Optional[int]]:
+    """:func:`private_to`'s answer for an event of ``workspace_id`` about the
+    thread and, off the same read, that workspace's access revision: how many
+    times who reaches it, or what they may do there, has changed, which every
+    such change advances in its own transaction
+    (``shared_workspaces.advance_access``). None where no shared workspace or
+    no thread is there."""
+    thread_id = normalize_uuid(thread_id)
+    if thread_id is None:
+        return None, None
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "SELECT created_by, workspace_shared_at, bot_chat_id,"
+                " (SELECT access_revision FROM shared_workspaces WHERE workspace_id = %s)"
+                " FROM conversation_threads WHERE conversation_thread_id = %s",
+                (normalize_uuid(workspace_id), thread_id),
+            )
+            row = await cur.fetchone()
+    return (_events_for(*row[:3]), row[3]) if row else (None, None)
+
+
 async def shared_since(thread_ids: Iterable[str]) -> dict[str, Optional[datetime]]:
     """When each thread was shared with its workspace, by its id as given;
     None while private and for no such thread."""
@@ -312,7 +336,7 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                         {"shared": shared, "user": user_id, "thread": thread_id},
                     )
                     if not shared and row["is_shared"]:
-                        link_off = _permissions(row["share_permissions"])
+                        link_off = share_permissions(row["share_permissions"])
                     if not shared:
                         # Nothing it fed stays published: owed with the flip,
                         # under this row's lock (``owe_takedown_of_thread``).
@@ -324,7 +348,8 @@ async def set_shared(thread_id: str, user_id: str, shared: bool) -> SetResult:
                 return outcome, await _visibility(cur, thread_id), link_off
 
 
-def _permissions(value: object) -> dict:
+def share_permissions(value: object) -> dict:
+    """What a thread's ``share_permissions`` column holds, as a dict."""
     if isinstance(value, str):
         value = json.loads(value)
     return value if isinstance(value, dict) else {}

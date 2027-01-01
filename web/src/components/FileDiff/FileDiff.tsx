@@ -1,5 +1,5 @@
-import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { CatalogFileChange, CatalogOmitted } from '@/types/orgCatalog';
 import './FileDiff.css';
 
@@ -35,15 +35,19 @@ function noteFor(file: CatalogFileChange, notes: FileDiffNotes): string {
 
 /** A unified diff, its added, removed and hunk lines marked. */
 export function DiffText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  // The file headers are told by their place, above the first hunk: below it a
+  // changed line can start with `---` or `+++` too.
+  const firstHunk = lines.findIndex((line) => line.startsWith('@@'));
   return (
     <pre className="file-diff-text">
-      {text.split('\n').map((line, i) => (
+      {lines.map((line, i) => (
         <span
           key={i}
           className={cn(
             'file-diff-line',
-            line.startsWith('+') && !line.startsWith('+++') && 'is-add',
-            line.startsWith('-') && !line.startsWith('---') && 'is-del',
+            i > firstHunk && line.startsWith('+') && 'is-add',
+            i > firstHunk && line.startsWith('-') && 'is-del',
             line.startsWith('@@') && 'is-hunk',
           )}
         >
@@ -76,7 +80,7 @@ export function FileDiff({
   return (
     <details className={cn('file-diff', wrap && 'is-wrapped')} open={defaultOpen}>
       <summary>
-        <ChevronRight aria-hidden className="file-diff-chevron" />
+        <FoldArrow open="details" className="-ml-0.5 size-3 text-(--color-text-quaternary)" />
         <span className={cn('file-diff-kind', `is-${file.change}`)}>{label}</span>
         <code>{file.path}</code>
         {file.mode && <span className="file-diff-mode">{file.mode === '+x' ? notes.executable : notes.notExecutable}</span>}

@@ -95,13 +95,13 @@ class TestExtendedHoursPassThrough:
         ]
         provider = MarketDataProvider([ProviderEntry(name="yfinance", source=mock_source)])
 
-        await provider.get_intraday(
+        await provider.get_intraday_with_source(
             "GOOGL", "5min", from_date="2026-10-20", to_date="2026-10-21", extended_hours=True
         )
         assert mock_source.get_intraday.await_args.kwargs.get("extended_hours") is True
 
         mock_source.get_intraday.reset_mock()
-        await provider.get_intraday("GOOGL", "5min", from_date="2026-10-20", to_date="2026-10-21")
+        await provider.get_intraday_with_source("GOOGL", "5min", from_date="2026-10-20", to_date="2026-10-21")
         assert "extended_hours" not in mock_source.get_intraday.await_args.kwargs
 
     def test_yf_price_mcp_passes_prepost_when_extended_hours_true(self):

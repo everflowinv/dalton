@@ -490,10 +490,6 @@ class CreditGateState(_GateLoop):
 
     The lane owns what is genuinely per-run — its trackers and its own
     ledger row — and nothing about the reservation, which is the lease's.
-    ``port.heartbeat(kind, run_ref, credits)`` returns True when the run's
-    ledger row accepted the absolute spend value, False when the row is no
-    longer open, None on error. ``port.tool_credits(usage)`` prices the
-    lane's tool-usage counts in credits.
     """
 
     run_ref: str
@@ -779,8 +775,7 @@ class CreditGateMiddleware(AgentMiddleware):
         await refuse_ended_account()
         if getattr(lease, "defers_stop_to_model_call", False):  # DALTON-HOOK(personal-credentials)
             return None
-        # One family-spend read per boundary, reused by the stop decision,
-        # the log line, and (via recheck) the next acquire.
+        # One family-spend read, shared by the stop decision and the log line.
         spent = lease.spend()
         # DALTON-HOOK(budget-gate): on unattended cash fallback leases, synchronously verify/renew
         # once cumulative cash spend reaches the granted ceiling so no paid call fires past the cap

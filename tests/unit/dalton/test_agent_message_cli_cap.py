@@ -166,7 +166,7 @@ async def test_message_agent_and_cli_share_one_pair_counter(
     read_thread = create_autospec(svc.db.read_thread, side_effect=lambda tid: reads.get(tid))
     written = create_autospec(svc.db.written, return_value=None)
     enq = create_autospec(svc.db.enqueue_agent_message, return_value="written")
-    nudge = create_autospec(svc._nudge)
+    nudge = create_autospec(svc.nudge)
     is_home = create_autospec(svc.is_home_id, return_value=False)
     is_channel_bound = create_autospec(stop_notice_guard.is_channel_bound, return_value=False)
     dispatch_guard = create_autospec(
@@ -178,7 +178,7 @@ async def test_message_agent_and_cli_share_one_pair_counter(
         patch.object(svc.db, "read_thread", read_thread),
         patch.object(svc.db, "written", written),
         patch.object(svc.db, "enqueue_agent_message", enq),
-        patch.object(svc, "_nudge", nudge),
+        patch.object(svc, "nudge", nudge),
         patch.object(svc, "is_home_id", is_home),
         patch.object(stop_notice_guard, "is_channel_bound", is_channel_bound),
         patch.object(

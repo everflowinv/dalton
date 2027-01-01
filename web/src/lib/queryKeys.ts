@@ -76,6 +76,10 @@ export const queryKeys = {
     all:    ['oauth'],
     /** One subscription's status, by its short name (`SubscriptionKey`). */
     status: (key: string) => [...queryKeys.oauth.all, key],
+    /** Its plan's use, by the account signed in, so a reconnect to another one
+     *  never shows the last one's. Under its status, which a reconnect refreshes. */
+    usage: (key: string, accountId: string | null, scope?: string) => // DALTON-HOOK(personal-credentials)
+      scope ? [...queryKeys.oauth.status(key), 'usage', accountId, scope] : [...queryKeys.oauth.status(key), 'usage', accountId],
     // DALTON-HOOK(query-keys): P0N.3 named keys for the built-in subscriptions
     // and Dalton's own OAuth lines; same shape as `status(key)` above.
     codex:  () => [...queryKeys.oauth.all, 'codex'],
@@ -270,6 +274,10 @@ export const queryKeys = {
     storage: (computerId: string) => [...queryKeys.computers.storageAll(), computerId],
     // How a removal waiting on moves off the computer is going.
     removal: (computerId: string) => [...queryKeys.computers.all, 'removal', computerId],
+    // How a move of the whole computer is going, and what one would need.
+    moves: () => [...queryKeys.computers.all, 'move'],
+    move: (computerId: string) => [...queryKeys.computers.moves(), computerId],
+    moveNeeds: (computerId: string) => [...queryKeys.computers.all, 'move-needs', computerId],
     // What a new machine can run on, per user: the plan decides `allowed`.
     providers: () => [...queryKeys.computers.all, 'providers'],
     sshKey: () => [...queryKeys.computers.all, 'ssh-key'],
@@ -352,7 +360,6 @@ export const queryKeys = {
     // Base for every recent-list variant — invalidation targets this prefix.
     recentAll:   () => [...queryKeys.threads.all, 'recent'],
     recent:      (limit: number) => [...queryKeys.threads.recentAll(), limit],
-    status:      (threadId: string) => [...queryKeys.threads.all, 'status', threadId],
     sideDrafts:  (threadId: string) => [...queryKeys.threads.all, 'side-drafts', threadId],
     sideChats:   (threadId: string) => [...queryKeys.threads.all, 'side-chats', threadId],
     // How many forks borrow the thread's history, read when its delete dialog opens.
@@ -558,13 +565,9 @@ export const queryKeys = {
   plugins: {
     all:    ['plugins'],
     list:   () => [...queryKeys.plugins.all, 'list'],
-    detail: (name: string) => [...queryKeys.plugins.all, 'detail', name],
     // Under `all` so an install anywhere refreshes each entry's `installed`.
     marketplace: () => [...queryKeys.plugins.all, 'marketplace'],
   },
-  // The user's order attempts. The list is paged by the server on a keyset
-  // cursor, so a filter set is its own list rather than a client-side view of
-  // one: the key carries the filters, and changing one starts a new page 1.
   // The organization catalog. A change to one item moves the list's
   // waiting strip and badges too, so every read sits under `all`. A version
   // never changes once written, so its files and a diff between two are kept
@@ -624,6 +627,10 @@ export const queryKeys = {
     // The files of a space shared by link, which its rows mark.
     linksAll: ['drive', 'links'],
     links:    (space: string) => [...queryKeys.drive.linksAll, space],
+    // How the files a record kept copies of stand now. Apart from the space,
+    // since one record's can be in several: a change to any reads them again.
+    keptNowAll: ['drive', 'kept-now'],
+    keptNow:  (kind: string, id: string) => [...queryKeys.drive.keptNowAll, kind, id],
     commentCountsAll: ['drive', 'comment-counts'],
     commentCounts: (space: string) => [...queryKeys.drive.commentCountsAll, space],
     // Where an HTML file is framed. Apart from the space's own keys, which a
@@ -678,6 +685,9 @@ export const queryKeys = {
     places:  () => [...queryKeys.threadPostFiles.all, 'place'],
     place:   (fileId: string) => [...queryKeys.threadPostFiles.places(), fileId],
   },
+  // The user's order attempts. The list is paged by the server on a keyset
+  // cursor, so a filter set is its own list rather than a client-side view of
+  // one: the key carries the filters, and changing one starts a new page 1.
   orders: {
     all:    ['orders'],
     lists:  () => [...queryKeys.orders.all, 'list'],
@@ -686,6 +696,13 @@ export const queryKeys = {
     /** Under the lists: whatever leaves those a row short can add a filter value. */
     facets: () => [...queryKeys.orders.lists(), 'facets'],
     detail: (attemptId: string) => [...queryKeys.orders.all, 'detail', attemptId],
+  },
+  // The copies an order or a trading plan keeps, by digest. Apart from the
+  // orders: the bytes never change, so nothing that moves an order reads them again.
+  keptFiles: {
+    all:     ['kept-files'],
+    content: (kind: string, id: string, sha: string) => [...queryKeys.keptFiles.all, 'content', kind, id, sha],
+    body:    (kind: string, id: string, sha: string, name: string) => [...queryKeys.keptFiles.all, 'body', kind, id, sha, name],
   },
   // One family so a mutation invalidates the list, every run history and the
   // run feed together: pausing or triggering an automation changes all three.

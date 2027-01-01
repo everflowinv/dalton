@@ -421,7 +421,7 @@ def _make_docker_core_config(working_dir: str) -> CoreConfig:
             allowed_imports=[],
             blocked_patterns=[],
         ),
-        mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
+        mcp=MCPConfig(servers=[]),
         logging=LoggingConfig(),
         filesystem=FilesystemConfig(
             working_directory=working_dir,

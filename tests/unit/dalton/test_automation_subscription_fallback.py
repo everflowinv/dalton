@@ -325,6 +325,11 @@ async def _drive_ptc_pre_start(
             "release_burst_slot",
             create_autospec(usage_limits.release_burst_slot, return_value=None),
         ),
+        patch.object(
+            ptc_run,
+            "moving_with_computer",
+            create_autospec(ptc_run.moving_with_computer, return_value=False),
+        ),
     ]
     with ExitStack() as stack:
         for p in patches:

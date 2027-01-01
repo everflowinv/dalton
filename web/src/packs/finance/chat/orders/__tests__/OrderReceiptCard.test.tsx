@@ -10,7 +10,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import '@testing-library/jest-dom';
 import { renderWithProviders } from '@/test/utils';
 import { HIDDEN } from '@/components/orders/format';
 import { enUS, lookup, zhCN } from '@/test/catalogs';
@@ -24,22 +23,8 @@ import {
 import type { OrderAttempt } from '@/pages/ChatAgent/utils/api';
 import type { OrderOutcome, OrderProposal, OrderReceipt, OrderStatus } from '@/types/sse';
 
-/** Echoes the key, with `{{name}}` filled in, so an assertion can name both
- *  the sentence that was asked for and what went into it. */
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, opts?: Record<string, unknown>) => {
-      if (opts && typeof opts === 'object') {
-        let out = key;
-        for (const [k, v] of Object.entries(opts)) {
-          out = out.replace(new RegExp(`{{\\s*${k}\\s*}}`, 'g'), String(v));
-        }
-        return out;
-      }
-      return key;
-    },
-  }),
-}));
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ userId: 'local-dev-user' }) }));
+vi.mock('react-i18next', async () => (await import('./echoI18n')).echoI18n());
 
 /** The ledger read the card does on mount. Left unresolved by default, so a
  *  test that is not about the overlay sees only the artifact. */

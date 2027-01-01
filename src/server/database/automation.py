@@ -203,6 +203,9 @@ def _last_execution_join(
     computer to the run's effective workspace before LIMIT, and the caller
     binds ``_last_execution_computer_params``. Omitted, the SQL is the
     user-wide selection and has no extra placeholders.
+
+    The run is one row by its key; the outer LIMIT only says so to the
+    planner, which otherwise may join by hashing every user's runs.
     """
     if computer_id is None:
         # DALTON-HOOK(computer-cli-guard): filter last_execution for computer tokens even without computer_id reach filter
@@ -233,6 +236,7 @@ def _last_execution_join(
                      ORDER BY n.created_at DESC, n.automation_execution_id DESC
                      LIMIT 1)
                 )
+                LIMIT 1
             ) le_row
         ) le ON TRUE
     """
@@ -652,17 +656,23 @@ async def list_automations(
             )
             total = (await cur.fetchone())["cnt"]
 
-            # Get page. The lateral exposes only ``last_execution``, so the
-            # automation columns stay unambiguous without a prefix.
-            # DALTON-HOOK(company-automations): deterministic primary-key tiebreaker on pagination
+            # Take the page, then the runs of its rows alone. The id breaks
+            # ties, so that pages of automations made at one moment neither
+            # repeat nor skip any. The lateral exposes only
+            # ``last_execution``, so the automation columns stay unambiguous
+            # without a prefix.
+            # DALTON-HOOK(company-automations): keep computer-scope last_execution binds after page LIMIT/OFFSET
             await cur.execute(f"""
                 SELECT {AUTOMATION_COLUMNS}, le.last_execution
-                FROM automations
+                FROM (
+                    SELECT * FROM automations
+                    WHERE {where_clause}
+                    ORDER BY created_at DESC, automation_id
+                    LIMIT %s OFFSET %s
+                ) automations
                 {_last_execution_join("automations", computer_id=computer_id, for_computer_token=for_computer_token)}
-                WHERE {where_clause}
-                ORDER BY created_at DESC, automation_id DESC
-                LIMIT %s OFFSET %s
-            """, (*reach_params, *params, limit, offset))
+                ORDER BY created_at DESC, automation_id
+            """, (*params, limit, offset, *reach_params))
 
             results = await cur.fetchall()
             return [dict(row) for row in results], total

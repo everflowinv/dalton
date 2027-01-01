@@ -4,6 +4,8 @@ import { isFeatureEnabled, useFeatures } from '@/hooks/useFeatures';
 import { useServerPacks } from '@/hooks/useServerPacks';
 import { useTranslation } from 'react-i18next';
 import { withCopy } from '@/i18n';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView } from '@/lib/lazyWithMotion';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { workspaceComputerAction } from '../hooks/computerPanelStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -32,7 +34,7 @@ import { useCanCommentInOwnWorkspace, useDaltonCommentSurface } from '@/lib/dalt
 import { CommentSurfaceContext } from './viewers/html/comments/commentSurface'; // DALTON-HOOK(artifact-publishing-off)
 import './FilePanel.css';
 
-const SideChatPane = React.lazy(withCopy(() => import('./filePanel/SideChatPane'), ['automation', 'bots', 'dalton', 'mcp', 'models', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__])); // DALTON-HOOK(i18n)
+const SideChatPane = lazyView(withCopy(importAgain(() => import('./filePanel/SideChatPane')), ['automation', 'bots', 'dalton', 'mcp', 'models', 'plugins', 'sideChat', ...__PACK_COPY_CHAT__])); // DALTON-HOOK(i18n)
 const ExportPreviewModal = React.lazy(() => import('./ExportPreviewModal'));
 // DALTON-HOOK(external-share-guard): the external member's stop-only dialog.
 // DALTON-HOOK(monitors): PublishDialog reads the monitors copy namespace
@@ -260,9 +262,9 @@ function WorkspacePanel({
   // A share reads through its own endpoints, which take no workspace id.
   // Memoised as one object: every hook below closes over these, and rebuilding
   // them per render would make each of those callbacks unstable in turn.
-  const { readFileFn, readFileFullFn, downloadFileAsArrayBufferFn, openRangedFn, triggerDownloadFn, writeFileFn, resolveFileFn } = useMemo(() => {
+  const { readFileFn, readFileFullFn, downloadFileAsArrayBufferFn, openRangedFn, triggerDownloadFn, resolveFileFn } = useMemo(() => {
     const adapter: Partial<ApiAdapter> = apiAdapter ?? {};
-    const { readFile, readFileFull, downloadFileAsArrayBuffer, triggerDownload, writeFile, resolveFile } = adapter;
+    const { readFile, readFileFull, downloadFileAsArrayBuffer, triggerDownload, resolveFile } = adapter;
     return {
       // A share serves its files as they stand, never from a backup.
       readFileFn: readFile ? async (_: string, p: string) => ({ ...(await readFile(p)), from: LIVE }) : readWorkspaceFile,
@@ -276,9 +278,6 @@ function WorkspacePanel({
       // A share's route redacts each file whole, so it has no ranges to read.
       openRangedFn: apiAdapter ? undefined : openWorkspaceFileRanged,
       triggerDownloadFn: triggerDownload ? (_: string, p: string) => triggerDownload(p) : triggerFileDownload,
-      writeFileFn: writeFile
-        ? async (_: string, p: string, c: string) => { await writeFile(p, c); return { version: null }; }
-        : writeWorkspaceFile,
       resolveFileFn: apiAdapter
         ? resolveFile ?? null
         : (candidates: string[], recentWrites: string[]) => resolveWorkspaceFile(workspaceId, candidates, recentWrites),
@@ -478,7 +477,7 @@ function WorkspacePanel({
   }, [cache, onRefreshFiles]);
 
   const edit = useFileEdit({
-    tabId: activeTab.id, workspaceId, selectedFile, setFileContent, readFileFullFn, writeFileFn, ask, onSaveSettled,
+    tabId: activeTab.id, workspaceId, selectedFile, setFileContent, readFileFullFn, writeFileFn: writeWorkspaceFile, ask, onSaveSettled,
     invalidate: cache.invalidate, away,
   });
   // Taken apart here: the hook hands back a new object every render, so a
@@ -1084,7 +1083,6 @@ function WorkspacePanel({
               selectedFile={selectedFile}
               isEditing={edit.isEditing}
               workspaceId={workspaceId}
-              fileContent={fileContent}
               fileMime={fileMime}
               canEdit={canEdit}
               onStartEdit={startEdit}
@@ -1436,6 +1434,3 @@ function FilePanel(props: FilePanelProps): React.ReactElement {
 export default FilePanel;
 export type { PanelTarget } from './filePanel/types';
 export { SYSTEM_DIR_PREFIXES } from './filePanel/fileMeta';
-// eslint-disable-next-line react-refresh/only-export-components
-export { categorizeFileError } from './filePanel/fileErrors';
-export { FileErrorDisplay } from './filePanel/fileErrors';

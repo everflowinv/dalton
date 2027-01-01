@@ -1368,7 +1368,7 @@ async def test_b12_saved_empty_fallback_list_never_falls_back_to_system_defaults
         "primary",
         "claude-opus-4-7",
     )
-    assert selection.effective_model == "claude-opus-4-7"
+    assert selection == "claude-opus-4-7"
     assert cfg.llm.fallback == []
 
     # 3. _resolve_fallback_clients and build_fallback_pairs keep [] without loading defaults

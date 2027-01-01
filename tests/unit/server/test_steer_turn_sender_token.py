@@ -247,6 +247,13 @@ async def test_agent_run_forwards_turn_sender_token_to_wait_or_steer() -> None:
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(agent_run.runtime, "agent_config", object()))
+        stack.enter_context(
+            patch.object(
+                agent_run,
+                "moving_with_computer",
+                create_autospec(agent_run.moving_with_computer, return_value=False),
+            )
+        )
         stack.enter_context(patch.object(agent_run, "wait_or_steer", wos))
         stack.enter_context(patch.object(usage_limits, "release_burst_slot", release))
         stack.enter_context(

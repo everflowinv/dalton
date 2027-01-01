@@ -2744,6 +2744,7 @@ async def test_r6_small_pool_size_2_saturated_concurrency_no_deadlock_db(
         advisory_lock_http_guard,
         held_advisory_locks,
     )
+    from src.server.database.home_workspace import get_home_workspace_id
     from src.server.services.workspace_manager import WorkspaceManager
     from tests.integration.dalton.test_user_integrations_purge_db import (
         _seed_conversation_card,
@@ -2754,6 +2755,10 @@ async def test_r6_small_pool_size_2_saturated_concurrency_no_deadlock_db(
     for idx in (1, 2):
         c_uid, c_wid, c_tid = await _seed_user_ws_thread(
             small_pool, user_id=f"u-r8-pool2-card-{idx}"
+        )
+        # The digest redrawn for the other member's remaining card is kept in Home.
+        await _seed_user_ws_thread(
+            small_pool, user_id=c_uid, workspace_id=get_home_workspace_id(c_uid)
         )
         c_run_id = await _seed_turn(
             small_pool, thread_id=c_tid, turn_index=0, user_text=f"card turn {idx}"

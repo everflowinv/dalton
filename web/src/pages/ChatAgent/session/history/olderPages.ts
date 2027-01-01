@@ -129,7 +129,6 @@ export async function loadOlderHistoryPage(
     },
     setIsLoadingHistory: noop,
     setHistoryLoadFailed: noop,
-    setIsCompacting: noop,
     setMessageError: noop,
     setFallbackSuggestion: noop,
     setThreadModels: (next) => {
@@ -141,11 +140,8 @@ export async function loadOlderHistoryPage(
     setForkDivider: (next) => {
       forkDivider = typeof next === 'function' ? next(forkDivider) : next;
     },
-    setReloadTrigger: noop,
-    setThreadId: noop,
     historyLoadingRef: { current: false },
     replayedRunIdsRef: { current: [] },
-    historyLoadedKeyRef: { current: null },
     historyHasUnresolvedInterruptRef: { current: false },
     unresolvedHistoryInterruptRef: { current: [] },
     lastRenderedTurnIndexRef: { current: null },
@@ -159,7 +155,6 @@ export async function loadOlderHistoryPage(
     latestRunEpochRef: { current: 0 },
     recentlySentTrackerRef: { current: createRecentlySentTracker() },
     requestKeyRef: { current: createRequestKeyTracker() },
-    lastEventIdRef: { current: null },
     // A copy: a re-raise the newer pages already carded stays a re-raise, and
     // a discarded page must not mark ids it never put on screen.
     renderedInterruptIdsRef: { current: renderedInterruptIds },
@@ -212,7 +207,6 @@ export async function loadOlderHistoryPage(
     applyHistoryToolResult({
       event,
       assistantMessageId: '',
-      pairState: { contentOrderCounter: 0, reasoningId: null, toolCallId: null, steeringBatches: 0 },
       pending,
       setMessages: pageRt.setMessages,
     });

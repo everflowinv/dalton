@@ -94,14 +94,6 @@ class FrozenPromptMiddleware(AgentMiddleware):
             self._rendered[frozen] = self._render(frozen)
         return self._rendered[frozen]
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
-
     async def awrap_model_call(
         self,
         request: ModelRequest,
@@ -260,14 +252,6 @@ class SystemPinMiddleware(AgentMiddleware):
     def __init__(self, *, shared: bool = False) -> None:  # DALTON-HOOK(multi-sender)
         super().__init__()
         self._shared = shared
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
 
     async def awrap_model_call(
         self,

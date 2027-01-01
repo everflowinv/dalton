@@ -3261,6 +3261,11 @@ async def test_http_retry_and_pending_input_retry_routes_preserve_system_only_to
     )
     monkeypatch.setattr(
         ptc_run,
+        "moving_with_computer",
+        create_autospec(ptc_run.moving_with_computer, return_value=False),
+    )
+    monkeypatch.setattr(
+        ptc_run,
         "retried_on_its_surface",
         create_autospec(ptc_run.retried_on_its_surface, side_effect=lambda req: (req, False)),
     )

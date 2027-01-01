@@ -1,6 +1,6 @@
 import { useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, X } from 'lucide-react'; // DALTON-HOOK(dalton-notify): allow clearing existing delivery chips when Dalton notify manages task
+import { X } from 'lucide-react'; // DALTON-HOOK(dalton-notify): allow clearing existing delivery chips when Dalton notify manages task
 import {
   Select,
   SelectItem,
@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from '@/components/ui/aria-select';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 // DALTON-HOOK(automation-model): reuse Settings ModelSelector & useAllModels
@@ -270,7 +271,7 @@ export default function MoreOptions({
       >
         <span className="automation-form-label inline-flex items-center gap-1">
           {t('automation:moreOptions')}
-          <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+          <FoldArrow open={open} />
         </span>
         {!open && <span className="automation-form-summary">{summary}</span>}
       </button>

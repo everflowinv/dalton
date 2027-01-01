@@ -157,9 +157,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 // Module-level — deduplicates concurrent syncUser calls within the same tab
-let _syncPromise: Promise<void> | null = null;
 // DALTON-HOOK(dalton-auth): key in-flight /auth/sync promises by user id when isDaltonAuth is true
 const _syncPromises = new Map<string, Promise<void>>();
+let _sync: { account: number; done: Promise<void> } | null = null;
 
 /** Inner provider that uses hooks — only rendered when Supabase auth is enabled. */
 function SupabaseAuthProvider({
@@ -181,6 +181,8 @@ function SupabaseAuthProvider({
   /** Sync user on actual sign-in: create/migrate + backfill fields. Seed React Query cache. */
   const syncUser = useCallback(async (sess: Session) => {
     if (!sess) return;
+    // The next account to come in does its own, and a late answer is not its.
+    const account = authGeneration();
     // DALTON-HOOK(dalton-auth): deduplicate /auth/sync per user and drop stale responses only when isDaltonAuth is true
     const syncUserId = sess.user?.id ?? '';
     if (isDaltonAuth) {
@@ -190,17 +192,17 @@ function SupabaseAuthProvider({
         // (A signs out and back in, or A→B→A, before A's sync lands) holds the
         // reload in the current auth generation too — the auth reset cleared
         // the first sign-in's tracking, so without this nothing would.
-        const settleReuse = trackRequest(authGeneration());
+        const settleReuse = trackRequest(account);
         return existingPromise.finally(settleReuse);
       }
-    } else if (_syncPromise) {
-      return _syncPromise;
+    } else if (_sync?.account === account) {
+      return _sync.done;
     }
-    const promise = (async () => {
+    const done = (async () => {
       // Outside the API client, so the stale-build reload a section switch
       // takes would not wait for it, and a load after sign-in does not sync.
       // DALTON-HOOK(dalton-auth): hold trackRequest per user sync promise until /auth/sync (and any 403 signOut) settles
-      const settle = trackRequest(authGeneration());
+      const settle = trackRequest(account);
       try {
         const token = sess.access_token;
         const meta = sess.user?.user_metadata ?? {};
@@ -245,7 +247,7 @@ function SupabaseAuthProvider({
           // by invalidateQueries in the getSession() handler).
           // DALTON-HOOK(user-defaults): null means "no row reported", not
           // "no preferences" — seeding it would blank what the cache holds.
-          if (data.preferences != null) {
+          if (data.preferences != null && account === authGeneration()) {
             queryClient.setQueryData(queryKeys.user.preferences(), data.preferences);
           }
           // DALTON-HOOK(native-clients): re-submit Web Push subscription under signed-in account if opted in
@@ -257,17 +259,17 @@ function SupabaseAuthProvider({
         settle();
         if (isDaltonAuth) {
           _syncPromises.delete(syncUserId);
-        } else {
-          _syncPromise = null;
+        } else if (_sync?.account === account) {
+          _sync = null;
         }
       }
     })();
     if (isDaltonAuth) {
-      _syncPromises.set(syncUserId, promise);
+      _syncPromises.set(syncUserId, done);
     } else {
-      _syncPromise = promise;
+      _sync = { account, done };
     }
-    return promise;
+    return done;
   }, [queryClient, sb]); // DALTON-HOOK(dalton-auth): include sb in syncUser deps for 403 signOut
 
   // Bootstrap: read existing session and listen for auth changes.

@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { watchlistItemsQuery } from '@/packs/finance/hooks/membershipQueries';
 import { renderHookWithProviders } from '@/test/utils';
 import { listWatchlistItems, listWatchlists } from '../../utils/api';
-import { addWatchlistItem } from '../../utils/watchlistItems';
+import { addWatchlistItem, deleteWatchlistItem } from '../../utils/watchlistItems';
 import { useWatchlistData } from '../useWatchlistData';
 
 // DALTON-HOOK(private-ticker-quotes)
@@ -15,8 +15,9 @@ vi.mock('../../utils/api', () => ({
   listWatchlists: vi.fn(),
   listWatchlistItems: vi.fn(async () => ({ items: [] })),
 }));
-vi.mock('../../utils/watchlistItems', () => ({ addWatchlistItem: vi.fn() }));
-vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('../../utils/watchlistItems', () => ({ addWatchlistItem: vi.fn(), deleteWatchlistItem: vi.fn() }));
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }));
 
 it('joins the initial membership read when adding a symbol before it finishes', async () => {
   let release!: () => void;
@@ -133,4 +134,12 @@ it('sends no quote request when every watchlist item is private while keeping th
   expect(fetchSnapshotBatchMock).not.toHaveBeenCalled();
   expect(result.current.rows).toHaveLength(2);
   expect(result.current.rows.every((r) => r.quoteAvailable === false)).toBe(true);
+});
+
+it('says so when a symbol could not be removed', async () => {
+  toast.mockClear();
+  vi.mocked(deleteWatchlistItem).mockRejectedValue(new Error('Network Error'));
+  const { result } = renderHookWithProviders(useWatchlistData);
+  await act(() => result.current.handleDelete('item-1'));
+  expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', title: 'Cannot remove stock' }));
 });

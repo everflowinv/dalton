@@ -9,9 +9,13 @@ without LangAlpha Data or an FMP key.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import math
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -19,7 +23,6 @@ import numpy as np
 
 from src.data_client.base import IntervalNotSupported
 from src.data_client.normalize import (
-    build_series,
     change_from,
     declared_venue,
     minor_unit_places,
@@ -28,7 +31,7 @@ from src.data_client.normalize import (
     scale_snapshot_prices,
     symbol_timezone,
 )
-from market_protocol import InstrumentRef, Series, market_of, to_canonical, to_major_units  # DALTON-HOOK(non-us-prev-close-date)
+from market_protocol import InstrumentRef, market_of, to_canonical, to_major_units  # DALTON-HOOK(non-us-prev-close-date)
 from market_protocol.calendars import get_calendar, session_bounds
 from market_protocol.enums import AssetClass, MarketPhase
 from market_protocol.symbology import ALWAYS_24_7, FUTURES_MIC, WEEKDAYS_24_5
@@ -43,7 +46,6 @@ from .yahoo import (
     yahoo_symbol,
     yahoo_ticker,
 )
-from src.dalton.isolated_threads import MARKET_QUOTES, run_in  # DALTON-HOOK(isolated-threads)
 from src.dalton.extended_hours import (  # DALTON-HOOK(extended-hours-quotes)
     apply_single_pre_market_overlay,
     enrich_yfinance_snapshot_extended_hours,
@@ -58,15 +60,25 @@ except ModuleNotFoundError:
 
 logger = logging.getLogger(__name__)
 
+# A quote refresh is one Yahoo call per symbol, so a long watchlist would fill
+# the event loop's default pool, which also resolves DNS and runs every
+# ``asyncio.to_thread``. This one is the same size (cores + 4, at most 32), so
+# refreshes send Yahoo no more calls at once than they did there.
+_quote_pool = ThreadPoolExecutor(
+    max_workers=8,  # DALTON-HOOK(isolated-threads): keep Yahoo quote concurrency capped at 8
+    thread_name_prefix="yahoo-quotes",
+)
+
 _ET = ZoneInfo("America/New_York")
 
 
-def normalize_series(rows: list[dict], *, ref: InstrumentRef, schema: str) -> Series:
-    """Normalize yfinance bars (epoch-ms ``time`` already UTC-correct) to a Series."""
-    return build_series(
-        rows, ref=ref, schema=schema, publisher="yfinance",
-        ts_of=lambda row: int(row["time"]) if row.get("time") else 0,
-    )
+async def _on_quote_pool(fn: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread`` on the quotes' own pool: the call keeps the
+    caller's context, which its log lines take the trace id from. A coroutine
+    as that is, so calls gathered together join the pool in their order."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(_quote_pool, context.run, fn, *args)
+
 
 # Map data_client interval names → yfinance interval strings.
 # None means unsupported — raises ValueError so the chain can skip this source.
@@ -258,8 +270,13 @@ def _print_time_ms(t: Any) -> int | None:
 async def _pre_market_quotes(symbols: list[str]) -> dict[str, dict[str, Any]]:
     if not symbols or get_calendar("XNYS").phase_at(datetime.now(_ET)) is not MarketPhase.PRE:
         return {}
-    return await run_in(  # DALTON-HOOK(extended-hours-quotes)
-        MARKET_QUOTES, fetch_pre_market_quotes_with_fallback, list(dict.fromkeys(symbols)), yahoo_quotes, quote_price=_quoted,
+    return await _on_quote_pool(  # DALTON-HOOK(extended-hours-quotes)
+        partial(
+            fetch_pre_market_quotes_with_fallback,
+            list(dict.fromkeys(symbols)),
+            yahoo_quotes,
+            quote_price=_quoted,
+        )
     )
 
 
@@ -562,7 +579,7 @@ class YFinanceDataSource:
         ]
         quotes, *results = await asyncio.gather(
             _pre_market_quotes(eligible),
-            *(run_in(MARKET_QUOTES, _fetch_single_snapshot, api, ref) for _, api, ref in prepared),  # DALTON-HOOK(isolated-threads)
+            *(_on_quote_pool(_fetch_single_snapshot, api, ref) for _, api, ref in prepared),
         )
         now = datetime.now(_ET)
         # gather preserves order, so results[i] maps back to prepared[i]. Restore

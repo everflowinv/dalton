@@ -104,11 +104,11 @@ DAYTONA_REQUIRED_FIELDS = [
     "python_version",
 ]
 
-MCP_REQUIRED_FIELDS = ["tool_discovery_enabled"]
+# Settings of an older release that nothing reads. Installs still carry them in
+# their config, so the loader ignores them rather than refuse to start.
+MCP_RETIRED_FIELDS = frozenset({"tool_discovery_enabled", "lazy_load", "cache_duration"})
 
-LOGGING_REQUIRED_FIELDS = ["level", "file"]
-
-FILESYSTEM_REQUIRED_FIELDS: list[str] = []  # all fields derive from working_directory
+LOGGING_REQUIRED_FIELDS = ["level"]
 
 
 # Factory functions for creating config objects from dictionaries
@@ -176,13 +176,14 @@ def create_sandbox_config(
         DaytonaV2Config,
         DockerConfig,
         E2BConfig,
+        IdleStopConfig,
         LocalConfig,
         SandboxConfig,
         SSHConfig,
     )
 
     env_map = os.environ if environ is None else environ
-
+    idle_stop = IdleStopConfig()
     if "sandbox" in config_data:
         sandbox_data = config_data["sandbox"]
         # Without a section, the credentials still come from the environment:
@@ -202,8 +203,10 @@ def create_sandbox_config(
         )
         ssh_cfg = SSHConfig.from_section(sandbox_data.get("ssh"))
         local_cfg = LocalConfig(**(sandbox_data.get("local") or {}))
+        idle_stop = IdleStopConfig(**(sandbox_data.get("idle_stop") or {}))
         platform_secrets = sandbox_data.get("platform_secrets") or []
         offered_providers = sandbox_data.get("offered_providers") or []
+        granted_providers = sandbox_data.get("granted_providers") or []
         paced = {
             key: sandbox_data[key]
             for key in ("progress_exec_budget", "progress_followers_max")
@@ -221,6 +224,7 @@ def create_sandbox_config(
         local_cfg = LocalConfig()
         platform_secrets = []
         offered_providers = []
+        granted_providers = []
         paced = {}
     else:
         raise ValueError(
@@ -242,8 +246,10 @@ def create_sandbox_config(
             config_data, autodetect=autodetect, environ=env_map
         ),
         offered_providers=offered_providers,
+        granted_providers=granted_providers,
         daytona=daytona_cfg,
         daytona_v2=daytona_v2_cfg,
+        idle_stop=idle_stop,
         e2b=e2b_cfg,
         docker=docker_cfg,
         ssh=ssh_cfg,
@@ -377,12 +383,11 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
     )
     from src.dalton.plugin_loader import should_skip_unmounted_partial_override
 
-    validate_section_fields(data, MCP_REQUIRED_FIELDS, "mcp")
     # A key the models do not know would otherwise be dropped without a word,
     # so a setting misspelt, or one this build does not have, would look
     # applied while the server ran without it.
     for key in data:
-        if key not in MCPConfig.model_fields:
+        if key not in MCPConfig.model_fields and key not in MCP_RETIRED_FIELDS:
             raise ConfigRefused(
                 f"agent_config.yaml mcp.{key} is not an MCP setting; the section "
                 f"takes {', '.join(MCPConfig.model_fields)}"
@@ -471,8 +476,13 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         # Re-validate the merged whole rather than model_copy(update=...),
         # which would write the YAML values in unchecked.
         base = mcp_servers[position]
+        kept = base.model_dump()
+        if fields.keys() & {"command", "args", "env"}:
+            # Its bundle vouched for what it launches, not for this.
+            kept["listed_together"] = False
+            kept["concurrent_calls"] = 1
         mcp_servers[position] = _refused_unless_valid(
-            base.name, MCPServerConfig, {**base.model_dump(), **fields}
+            base.name, MCPServerConfig, {**kept, **fields}
         )
         overridden += 1
         logger.info(
@@ -516,9 +526,6 @@ def create_mcp_config(data: dict[str, Any]) -> MCPConfig:
         MCPConfig,
         {
             "servers": mcp_servers,
-            "tool_discovery_enabled": data["tool_discovery_enabled"],
-            "lazy_load": data.get("lazy_load", True),
-            "cache_duration": data.get("cache_duration"),
             "tool_exposure_mode": data.get("tool_exposure_mode", "summary"),
             "private_networks": data.get("private_networks") or [],
         },
@@ -560,10 +567,7 @@ def create_logging_config(data: dict[str, Any]) -> LoggingConfig:
     from harness.config.core import LoggingConfig
 
     validate_section_fields(data, LOGGING_REQUIRED_FIELDS, "logging")
-    return LoggingConfig(
-        level=data["level"],
-        file=data["file"],
-    )
+    return LoggingConfig(level=data["level"])
 
 
 def create_filesystem_config(data: dict[str, Any]) -> FilesystemConfig:
@@ -577,7 +581,6 @@ def create_filesystem_config(data: dict[str, Any]) -> FilesystemConfig:
     """
     from harness.config.core import FilesystemConfig
 
-    validate_section_fields(data, FILESYSTEM_REQUIRED_FIELDS, "filesystem")
     _fs_defaults = FilesystemConfig()
     return FilesystemConfig(
         working_directory=data.get("working_directory", _fs_defaults.working_directory),

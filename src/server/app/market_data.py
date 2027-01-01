@@ -36,8 +36,7 @@ from src.server.models.market_data import (
     SnapshotData,
     SnapshotResponse,
     MarketStatusResponse,
-    STOCK_INTERVALS,
-    INDEX_INTERVALS,
+    SUPPORTED_INTERVALS,
 )
 from src.server.app.bars import resolve_instrument
 from src.server.services.cache.intraday_cache_service import (
@@ -268,25 +267,37 @@ def _requested(symbol: str) -> str:
 
 
 async def _get_daily(
-    symbol: str, user_id: str, from_date, to_date, *, is_index: bool = False,
-    echo: str | None = None,
+    asked: str, user_id: str, from_date, to_date, *, is_index: bool,
 ) -> DailyResponse:
-    service = DailyCacheService.get_instance()
-    result = await service.get_stock_daily(
-        symbol=symbol, from_date=from_date, to_date=to_date,
-        is_index=is_index, user_id=user_id,
+    """One daily series, spelled in its answer as :func:`_get_intraday`'s is."""
+    _window(from_date, to_date)
+    kind, plural = ("index", "indexes") if is_index else ("stock", "stocks")
+    _check_symbol_length(
+        asked, route=f"{router.prefix}/daily/{plural}/{{symbol}}", user_id=user_id
     )
-    if result.error:
-        logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+    try:
+        symbol = _series_symbol(asked, is_index=is_index)
+        result = await DailyCacheService.get_instance().get_stock_daily(
+            symbol=symbol, from_date=from_date, to_date=to_date,
+            is_index=is_index, user_id=user_id,
+        )
+        if result.error:
+            logger.error("Error fetching daily data for %s: %s", symbol, result.error)
+            raise upstream_failure("daily data")
+        data_points = _convert_data_points(result.data)
+        meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
+        return DailyResponse(
+            symbol=result.symbol if is_index else _requested(asked),
+            data=data_points, count=len(data_points),
+            **meta.fields,
+            freshness=measure_daily(symbol, result.data, is_index=is_index, source=meta.source),
+            cache=_cache_meta(result),
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching daily {kind} data for {asked}: {e}")
         raise upstream_failure("daily data")
-    data_points = _convert_data_points(result.data)
-    meta = _series_meta(symbol, result, is_index=is_index, equity=not is_index)
-    return DailyResponse(
-        symbol=echo or result.symbol, data=data_points, count=len(data_points),
-        **meta.fields,
-        freshness=measure_daily(symbol, result.data, is_index=is_index, source=meta.source),
-        cache=_cache_meta(result),
-    )
 
 
 # =============================================================================
@@ -295,11 +306,11 @@ async def _get_daily(
 
 
 def _check_interval(interval: str, is_index: bool) -> None:
-    allowed, kind = (INDEX_INTERVALS, "indexes") if is_index else (STOCK_INTERVALS, "stocks")
-    if interval not in allowed:
+    if interval not in SUPPORTED_INTERVALS:
+        kind = "indexes" if is_index else "stocks"
         raise HTTPException(
             status_code=422,
-            detail=f"Invalid interval '{interval}' for {kind}. Supported: {', '.join(allowed)}"
+            detail=f"Invalid interval '{interval}' for {kind}. Supported: {', '.join(SUPPORTED_INTERVALS)}"
         )
 
 
@@ -377,8 +388,6 @@ async def _get_batch_intraday(
             errors={symbol: "Failed to fetch intraday data" for symbol in errors},
             cache_stats=BatchCacheStats(**cache_stats),
         )
-    except HTTPException:
-        raise
     except Exception as e:
         kind = "index" if is_index else "stock"
         logger.error(f"Error fetching batch {kind} intraday data: {e}")
@@ -432,20 +441,7 @@ async def get_stock_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single stock."""
-    _window(from_date, to_date)
-    _check_symbol_length(
-        symbol, route=f"{router.prefix}/daily/stocks/{{symbol}}", user_id=user_id
-    )
-    try:
-        return await _get_daily(
-            _series_symbol(symbol, is_index=False), user_id, from_date, to_date,
-            echo=_requested(symbol),
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching daily stock data for {symbol}: {e}")
-        raise upstream_failure("daily data")
+    return await _get_daily(symbol, user_id, from_date, to_date, is_index=False)
 
 
 @router.get(
@@ -461,19 +457,7 @@ async def get_index_daily(
     to_date: Optional[str] = Query(None, alias="to", description="End date (YYYY-MM-DD)"),
 ) -> DailyResponse:
     """Get daily historical data for a single index."""
-    _window(from_date, to_date)
-    _check_symbol_length(
-        symbol, route=f"{router.prefix}/daily/indexes/{{symbol}}", user_id=user_id
-    )
-    try:
-        return await _get_daily(
-            _series_symbol(symbol, is_index=True), user_id, from_date, to_date, is_index=True,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching daily index data for {symbol}: {e}")
-        raise upstream_failure("daily data")
+    return await _get_daily(symbol, user_id, from_date, to_date, is_index=True)
 
 
 @router.post(
@@ -641,8 +625,6 @@ async def get_company_overview(symbol: str, user_id: DataReadUserId) -> CompanyO
         await cache.set(cache_key, response.model_dump(), ttl=300)
         return response
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Error fetching company overview for {symbol}: {e}")
         raise upstream_failure("company overview")
@@ -705,6 +687,17 @@ def _remeasured(quote: Optional[dict], symbol: str) -> Optional[dict]:
     ).model_dump(mode="json")}
 
 
+# The most grades one answer holds, and what every cached entry is fetched with.
+_MAX_GRADES = 200
+
+
+def _may_answer_later(raw: object) -> bool:
+    """Whether a fetch failed in a way that may pass: a vendor's 4xx, such as
+    a symbol the key's plan leaves out, comes back the same every time."""
+    status = getattr(raw, "status_code", None)
+    return isinstance(raw, BaseException) and (status is None or status in (408, 429) or status >= 500)
+
+
 @router.get(
     "/stocks/{symbol}/analyst-data",
     response_model=AnalystDataResponse,
@@ -714,7 +707,7 @@ def _remeasured(quote: Optional[dict], symbol: str) -> Optional[dict]:
 async def get_analyst_data(
     symbol: str,
     user_id: DataReadUserId,
-    grade_limit: int = Query(50, description="Maximum number of grade records to return", ge=1, le=200),
+    grade_limit: int = Query(50, description="Maximum number of grade records to return", ge=1, le=_MAX_GRADES),
 ) -> AnalystDataResponse:
     """Get analyst data for a stock symbol."""
     if not symbol or not symbol.strip():
@@ -735,6 +728,11 @@ async def get_analyst_data(
             resolve_fmp_api_key,
         )
 
+        def answer(full: AnalystDataResponse) -> AnalystDataResponse:
+            return full.model_copy(
+                update={"symbol": _requested(symbol), "grades": full.grades[:grade_limit]}
+            )
+
         def _extract_fmp_client_fp(client: Any) -> str | None:
             if client is None:
                 return None
@@ -749,11 +747,15 @@ async def get_analyst_data(
         cache = get_cache_client()
         active_fmp_key = resolve_fmp_api_key()
         active_key_fp = fmp_key_fingerprint(active_fmp_key) if active_fmp_key else None
-        cache_key = f"analyst:v2:{active_key_fp}:{symbol_upper}" if active_key_fp else None
+        cache_key = (
+            f"analyst:v2:{active_key_fp}:{symbol_upper}"
+            if active_key_fp
+            else f"analyst:v2:none:{symbol_upper}"
+        )
 
-        cached = await cache.get(cache_key) if cache_key is not None else None
+        cached = await cache.get(cache_key)
         if cached is not None:
-            return AnalystDataResponse(**{**cached, "symbol": _requested(symbol)})
+            return answer(AnalystDataResponse(**cached))
 
         provider = await get_financial_data_provider()
         if provider.financial is None:
@@ -783,11 +785,20 @@ async def get_analyst_data(
             source_name = served_by if isinstance(served_by, str) and served_by else "non_fmp"
             return pt_data, source_name, None, None
 
-        async def _fetch_grades() -> tuple[list, str | None, str, Any | None, str | None]:
+        async def _fetch_grades() -> tuple[Any, str | None, str, Any | None, str | None]:
             _last_fmp_client_var.set(None)
             try:
-                fmp_client = await get_fmp_client()
-                grades_data = await fmp_client.get_stock_grades(symbol_upper, limit=grade_limit)
+                try:
+                    fmp_client = await get_fmp_client()
+                except ValueError:  # no FMP key: this deployment has no grades
+                    return (
+                        [],
+                        "暂无逐条评级记录；yfinance 仅提供汇总人数，不含逐条记录。",
+                        "unavailable",
+                        None,
+                        None,
+                    )
+                grades_data = await fmp_client.get_stock_grades(symbol_upper, limit=_MAX_GRADES)
                 actual_client = _last_fmp_client_var.get() or fmp_client
                 return (
                     grades_data,
@@ -799,16 +810,16 @@ async def get_analyst_data(
             except FmpQuotaExhausted as exc:
                 logger.warning("Grade records unavailable for %s: FMP quota exhausted", symbol_upper)
                 return (
-                    [],
+                    exc,
                     f"暂无法获取逐条评级记录：今日 FMP 额度已用完（{exc}）；一致预期目标价仍来自 yfinance/FMP。",
                     "unavailable",
                     None,
                     None,
                 )
-            except Exception:
+            except Exception as exc:
                 logger.warning("Failed to fetch grades for %s", symbol_upper, exc_info=True)
                 return (
-                    [],
+                    exc,
                     "暂无法获取逐条评级记录（FMP 数据获取失败）；yfinance 仅提供汇总人数，不含逐条记录。",
                     "unavailable",
                     None,
@@ -849,7 +860,7 @@ async def get_analyst_data(
 
         grades = []
         if isinstance(grades_raw, list):
-            for g in grades_raw:
+            for g in grades_raw[:_MAX_GRADES]:  # FMP may send every grade it has
                 grades.append(AnalystGrade(
                     date=g.get("date", ""),
                     company=g.get("gradingCompany", ""),
@@ -874,6 +885,10 @@ async def get_analyst_data(
             fmp_participants.append((pt_client, pt_fp))
         if grades_source == "fmp":
             fmp_participants.append((grades_client, grades_fp))
+
+        raws = (price_targets_raw, grades_raw)
+        short = any(_may_answer_later(raw) for raw in raws) or not any(raws)
+        ttl = 60 if short else 900
 
         current_fmp_key = resolve_fmp_api_key()
         current_key_fp = fmp_key_fingerprint(current_fmp_key) if current_fmp_key else None
@@ -900,8 +915,19 @@ async def get_analyst_data(
                 and next(iter(participant_fps)) == current_key_fp
             ):
                 write_fp = next(iter(participant_fps))
-                await cache.set(f"analyst:v2:{write_fp}:{symbol_upper}", response.model_dump(), ttl=900)
-        return response
+                await cache.set(
+                    f"analyst:v2:{write_fp}:{symbol_upper}",
+                    response.model_dump(),
+                    ttl=ttl,
+                )
+        elif not fmp_participants and active_key_fp == current_key_fp:
+            write_bucket = current_key_fp if current_key_fp is not None else "none"
+            await cache.set(
+                f"analyst:v2:{write_bucket}:{symbol_upper}",
+                response.model_dump(),
+                ttl=ttl,
+            )
+        return answer(response)
 
     except HTTPException:
         raise
@@ -1038,8 +1064,6 @@ async def _get_batch_snapshots(
             await name_rows(snapshots)  # DALTON-HOOK(listing-names)
         return SnapshotResponse(snapshots=snapshots, count=len(snapshots))
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error("Error fetching %s snapshots: %s", asset_type, e)
         raise upstream_failure("snapshots")
@@ -1146,8 +1170,6 @@ async def get_market_status(
 
         return _with_overnight(response, market)
 
-    except HTTPException:
-        raise
     except Exception as e:
         logger.error(f"Error fetching market status: {e}")
         raise upstream_failure("market status")

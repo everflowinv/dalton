@@ -345,7 +345,7 @@ async def _fetch_daily_bars_singleflight(
                 eff_provider, _, _ = await _resolve_provider_and_key()
             from_dt = (date.today() - timedelta(days=eff_days)).isoformat()
             to_dt = date.today().isoformat()
-            bars = await eff_provider.get_daily(
+            bars, _, _ = await eff_provider.get_daily_with_source(
                 symbol,
                 from_date=from_dt,
                 to_date=to_dt,
@@ -410,7 +410,7 @@ def _schedule_bars_warmup(
                     eff_provider, _, _ = await _resolve_provider_and_key()
                 from_dt = (date.today() - timedelta(days=eff_days)).isoformat()
                 to_dt = date.today().isoformat()
-                bars = await eff_provider.get_daily(
+                bars, _, _ = await eff_provider.get_daily_with_source(
                     symbol,
                     from_date=from_dt,
                     to_date=to_dt,

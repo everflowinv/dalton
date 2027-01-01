@@ -1,7 +1,8 @@
 // DALTON-HOOK(company-automations): three scope lists with pinned Needs attention, search, running filter, and in-group load more.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ChevronRight, Search, X } from 'lucide-react';
+import { AlertTriangle, Search, X } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { ListSkeleton } from '@/components/mcp/McpPrimitives';
 import { useHomeTimezone } from '@/hooks/useHomeTimezone';
 import { useLocale } from '@/hooks/useLocale';
@@ -626,7 +627,7 @@ function CompanyRows({
               aria-expanded={showPaused}
               onClick={() => setPausedToggle(!pausedOpen)}
             >
-              <ChevronRight className={cn('h-3 w-3 transition-transform', showPaused && 'rotate-90')} />
+              <FoldArrow open={showPaused} className="size-3" />
               {t(GROUP_LABEL_KEY.paused)}
               <span className="automations-list-count">{pausedRows.length}</span>
             </button>

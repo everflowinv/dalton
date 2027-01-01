@@ -84,9 +84,6 @@ export const ChatInputRegistry = {
   list(): HTMLElement[] {
     return [...chatInputElements];
   },
-  size(): number {
-    return chatInputElements.size;
-  },
   subscribe(listener: () => void): () => void {
     chatInputListeners.add(listener);
     return () => {

@@ -4,85 +4,19 @@
  * quota is spent), so its stream ends with a bare `run_end {outcome: "error"}`.
  * The turn settles as an internal failure on it: its thought stops ticking,
  * it is marked failed so Retry shows, and the banner says it failed. A failure
- * the turn already shows is not reported twice, and after a drop the turn
- * spans two bubbles: the one the dropped stream left, and the reconnect's own,
- * which names it. A hidden opener's reply that streamed nothing stays failed,
+ * the turn already shows is not reported twice, a drop between the two
+ * included. A hidden opener's reply that streamed nothing stays failed,
  * since it is the only place its turn's Retry can live.
  */
-import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage } from '@/types/chat';
+import { describe, expect, it } from 'vitest';
 import type { SSEEvent } from '../../types';
-import { createStreamEventProcessor } from '../processStreamEvent';
+import { buildStream, liveBubble } from './streamHarness';
 
-type Processor = Parameters<typeof createStreamEventProcessor>;
-
-const BUBBLE = 'a1';
-const RECONNECT = 'assistant-reconnect-1';
-
-const emptyBubble = (id: string, extra: Record<string, unknown> = {}) => ({
-  id, role: 'assistant', content: '', isStreaming: true, contentSegments: [],
-  reasoningProcesses: {}, toolCallProcesses: {}, ...extra,
-}) as unknown as ChatMessage;
-
-function setup({ banner: initialBanner = null, reply = {} }: { banner?: unknown; reply?: Record<string, unknown> } = {}) {
-  let messages: ChatMessage[] = [emptyBubble(BUBBLE, reply)];
-  const setMessages = (updater: (prev: ChatMessage[]) => ChatMessage[]) => {
-    messages = updater(messages);
-  };
-  let banner: unknown = initialBanner;
-  const setMessageError = vi.fn((next: unknown) => {
-    banner = typeof next === 'function' ? (next as (prev: unknown) => unknown)(banner) : next;
-  });
-  const rt = {
-    setMessages,
-    queueMessages: setMessages,
-    flushMessages: vi.fn(),
-    updateSubagentCard: vi.fn(),
-    lastEventIdRef: { current: null },
-    threadIdRef: { current: 'thread-1' },
-    threadId: 'thread-1',
-    setThreadId: vi.fn(),
-    pendingAnalystBackfillRef: { current: new Map() },
-    subagentHistory: { toolCalls: new Map() },
-    setTokenUsage: vi.fn(),
-    setNextSummary: vi.fn(),
-    setComputerWait: vi.fn(),
-    latestRunIdRef: { current: null },
-    latestRunEpochRef: { current: 0 },
-    nextSummaryOwedRef: { current: false },
-    setMessageError,
-    setFallbackSuggestion: vi.fn(),
-    t: (k: string) => k,
-  };
-  const deps = {
-    clearModelStatus: vi.fn(), armReportBack: vi.fn(), refreshWorkspaces: vi.fn(), refreshClaudeCodePlan: vi.fn(),
-    readMessage: (id: string) => messages.find((m) => m.id === id),
-  };
-  const processor = (bubbleId: string, isReconnect: boolean) => createStreamEventProcessor(
-    rt as unknown as Processor[0],
-    deps as unknown as Processor[1],
-    bubbleId,
-    {
-      contentOrderCounterRef: { current: 0 },
-      currentReasoningIdRef: { current: null },
-      currentToolCallIdRef: { current: null },
-      subagentStateRefs: {},
-      isReconnect,
-    } as unknown as Processor[3],
-    (event) => (event.agent as string) ?? null,
-  );
-  // What reconnectToStream does after a drop: the dropped bubble stops
-  // streaming, and the run continues, from its backlog, in a processor of the
-  // reconnect's own on a bubble that names the dropped one.
-  const reconnect = () => {
-    messages = [
-      ...messages.map((m) => (m.id === BUBBLE ? { ...m, isStreaming: false } as ChatMessage : m)),
-      emptyBubble(RECONNECT, { continues: BUBBLE }),
-    ];
-    return processor(RECONNECT, true);
-  };
-  const bubble = (id = BUBBLE) => messages.find((m) => m.id === id) as unknown as Record<string, unknown>;
-  return { process: processor(BUBBLE, false), reconnect, bubble, banner: () => banner, setMessageError, rt, deps };
+function setup({ banner, reply }: { banner?: unknown; reply?: Record<string, unknown> } = {}) {
+  const stream = buildStream({ messages: [liveBubble('a1', reply)], banner });
+  // A reconnect's own processor never saw the failure, so it reads the bubble for it.
+  Object.assign(stream.deps, { readMessage: stream.bubble });
+  return { ...stream, setMessageError: stream.rt.setMessageError };
 }
 
 const runEnd = { event: 'run_end', thread_id: 'thread-1', run_id: 'run-1', outcome: 'error' } as SSEEvent;
@@ -152,7 +86,6 @@ describe('reconnect: a drop between the stream and the run\'s end', () => {
 
     expect(setMessageError.mock.calls).toEqual([[null]]);
     expect(bubble()).toMatchObject({ error: true, structuredError: { kind: 'upstream', statusCode: 503 } });
-    expect(bubble(RECONNECT).error).toBeUndefined();
   });
 
   it('adds no banner for an internal frame after a card the dropped stream showed', () => {
@@ -168,7 +101,7 @@ describe('reconnect: a drop between the stream and the run\'s end', () => {
     expect(bubble()).toMatchObject({ error: true, structuredError: { message: 'Turn timed out after 21600 seconds' } });
   });
 
-  it('settles the bubble the drop left mid-thought, not the reconnect\'s empty one', () => {
+  it('settles the bubble the drop left mid-thought', () => {
     const { process, reconnect, bubble, banner } = setup();
     midThought(process);
 
@@ -176,8 +109,6 @@ describe('reconnect: a drop between the stream and the run\'s end', () => {
 
     expect(bubble()).toMatchObject({ isStreaming: false, error: true, content: PROSE });
     expect(thoughtOf(bubble())).toMatchObject({ isReasoning: false, reasoningComplete: true });
-    expect(bubble(RECONNECT)).toMatchObject({ isStreaming: false });
-    expect(bubble(RECONNECT).error).toBeUndefined();
     expect(banner()).toEqual({ message: '', kind: 'internal' });
   });
 });
@@ -206,14 +137,12 @@ describe('a hidden opener\'s reply that streamed nothing', () => {
     expect(banner()).toEqual({ message: '', kind: 'internal' });
   });
 
-  it('after a drop, fails the opener\'s reply rather than the reconnect\'s empty one', () => {
+  it('fails the opener\'s reply after a drop', () => {
     const { reconnect, bubble } = setup(HIDDEN);
 
     reconnect()(runEnd);
 
     expect(bubble()).toMatchObject({ error: true, structuredError: internalCard });
-    expect(bubble(RECONNECT)).toMatchObject({ isStreaming: false });
-    expect(bubble(RECONNECT).error).toBeUndefined();
   });
 
   it('keeps what it streamed as its reply, the card left to the banner as for any turn', () => {

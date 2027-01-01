@@ -1313,7 +1313,6 @@ async def test_nested_thinking_real_cold_projection_then_cached_public_sse(
     )
 
     anchor = TurnAnchor(
-        turn_ordinal=0,
         input_checkpoint_id="cp-in-0",
         tail_checkpoint_id="cp-tail-0",
         turn_index=0,
@@ -1967,7 +1966,6 @@ async def test_r4_thinking_spans_mismatched_code_cross_phase_and_unclosed_cold_t
             failed_steers=[],
         )
         anchor = TurnAnchor(
-            turn_ordinal=0,
             input_checkpoint_id="cp-in-0",
             tail_checkpoint_id="cp-tail-0",
             turn_index=0,
@@ -2834,7 +2832,6 @@ async def test_r5_cross_phase_prefix_and_blockquote_fence_thinking_absent_across
             failed_steers=[],
         )
         anchor = TurnAnchor(
-            turn_ordinal=0,
             input_checkpoint_id="cp-in-0",
             tail_checkpoint_id="cp-tail-0",
             turn_index=0,

@@ -1591,6 +1591,42 @@ def _stamp(path: str, item: dict[str, Any]) -> None:
         os.utime(path, ns=(int(mtime_ns), int(mtime_ns)))
 
 
+def _download_verified(
+    url: str,
+    folder: str,
+    timeout_s: float,
+    expected: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,  # DALTON-HOOK(standalone-core)
+) -> tuple[str | None, int | None, dict[str, Any]]:
+    """Fetch ``url`` into a temp file in ``folder``, retrying what may pass.
+
+    Returns ``(temp path, HTTP status, {})``, or ``(None, None, result)``
+    with no temp left behind. Wrong bytes are not fetched again.
+    """
+    last: dict[str, Any] = {}
+    for attempt in range(_MAX_ATTEMPTS):
+        if attempt:
+            time.sleep(_BACKOFF_S[min(attempt - 1, len(_BACKOFF_S) - 1)])
+        try:
+            tmp, digest, n, status = (
+                _download_to_temp(url, folder, timeout_s, headers=headers)
+                if headers
+                else _download_to_temp(url, folder, timeout_s)
+            )
+        except Exception as exc:
+            last, retry = _classify(exc)
+            if not retry:
+                break
+            continue
+        mismatch = _verify(digest, n, expected)
+        if mismatch:
+            _unlink_quiet(tmp)
+            return None, None, _result("mismatch", status, mismatch)
+        return tmp, status, {}
+    return None, None, last
+
+
 def _pull_file(
     root: str, item: dict[str, Any], timeout_s: float, budget: _ByteBudget
 ) -> dict[str, Any]:
@@ -1626,28 +1662,12 @@ def _pull_file(
         else None
     )
     with budget.hold(expected_size):
-        last: dict[str, Any] | None = None
-        for attempt in range(_MAX_ATTEMPTS):
-            if attempt:
-                time.sleep(_BACKOFF_S[min(attempt - 1, len(_BACKOFF_S) - 1)])
-            try:
-                tmp, digest, n, status = (
-                    _download_to_temp(url, root, timeout_s, headers=req_headers)
-                    if req_headers
-                    else _download_to_temp(url, root, timeout_s)
-                )
-            except Exception as exc:
-                last, retry = _classify(exc)
-                if not retry:
-                    return last
-                continue
-
-            mismatch = _verify(digest, n, item)
-            if mismatch:
-                _unlink_quiet(tmp)
-                return _result("mismatch", status, mismatch)
-            return _place(tmp, final, item, status)
-        return last or _result("failed", error="exhausted retries")
+        tmp, status, failure = _download_verified(
+            url, root, timeout_s, item, headers=req_headers
+        )
+        if tmp is None:
+            return failure
+        return _place(tmp, final, item, status)
 
 
 # DALTON-HOOK(chat-large-upload): skip locked temp files and target/grant markers during orphan sweeps
@@ -1943,27 +1963,9 @@ def _pull_pack(
     # Held until the chunk is sliced and unlinked: the whole chunk sits on
     # disk for that span, on top of the members it is about to write.
     with budget.hold(item.get("size")):
-        last: dict[str, Any] | None = None
-        tmp = None
-        status: int | None = None
-        for attempt in range(_MAX_ATTEMPTS):
-            if attempt:
-                time.sleep(_BACKOFF_S[min(attempt - 1, len(_BACKOFF_S) - 1)])
-            try:
-                tmp, digest, n, status = _download_to_temp(url, scratch, timeout_s)
-            except Exception as exc:
-                last, retry = _classify(exc)
-                if not retry:
-                    return fail_all(last)
-                continue
-            mismatch = _verify(digest, n, chunk)
-            if mismatch:
-                _unlink_quiet(tmp)
-                return fail_all(_result("mismatch", status, mismatch))
-            break
-        else:
-            return fail_all(last or _result("failed", error="exhausted retries"))
-
+        tmp, status, failure = _download_verified(url, scratch, timeout_s, chunk)
+        if tmp is None:
+            return fail_all(failure)
         return _extract_all(root, tmp, members, status)
 
 

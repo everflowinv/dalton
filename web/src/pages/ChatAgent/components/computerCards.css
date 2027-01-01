@@ -102,7 +102,7 @@
   color: var(--color-text-secondary);
 }
 /* A failure kept while a new attempt runs: dimmed, holding its place. */
-.computer-card-failure[data-stale] {
+.computer-card-failure[data-stale], .computer-card-failure-panel[data-stale] {
   opacity: 0.55;
 }
 .computer-card-failure-glyph {
@@ -278,7 +278,7 @@
   height: 66px;
   flex-shrink: 0;
 }
-.computer-summary h2, .computer-page-title {
+.computer-summary h2, .computer-page-title, .computer-name-field {
   font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -295,41 +295,33 @@
   margin-top: 5px;
   color: var(--color-text-secondary);
 }
+/* The name's own box, so nothing moves as it turns into a field. */
+.computer-name-field {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 1.25em;
+  margin-inline: -7px;
+  padding-inline: 6px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 5px;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-input);
+}
+.computer-name-field[aria-invalid] { border-color: var(--color-icon-danger); }
+.computer-name-refusal { margin-top: 5px; font-size: 13px; color: var(--color-icon-danger); }
 .computer-summary-facts > span + span::before {
   content: '·';
   margin-right: 8px;
   color: var(--color-text-tertiary);
 }
 .computer-summary > button { margin-left: auto; }
-/* The overview's panel: the installation check, or what a machine needs fixed. */
-.computer-check, .computer-remedy {
-  display: grid;
-  align-items: center;
-  gap: 12px;
-  padding: 16px;
-  background: var(--color-bg-tag);
-  border-radius: 10px;
-  margin-top: 20px;
-}
-.computer-check { grid-template-columns: auto 1fr auto; }
-.computer-remedy { grid-template-columns: 1fr auto; }
-.computer-check strong { font-weight: 500; }
-.computer-remedy .computer-card-failure {
-  align-items: center;
-  gap: 12px;
-  margin-top: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-  text-wrap: pretty;
-}
-.computer-remedy .computer-card-failure + .computer-card-failure { margin-top: 12px; }
-.computer-remedy .computer-card-failure-glyph { width: 18px; height: 18px; margin-top: 0; }
-.computer-remedy .computer-card-failure-lead { display: block; margin-bottom: 2px; font-size: 14px; }
-.computer-check p {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  margin-top: 2px;
+/* The panels over the details' rows (a failure and its fix, the installation
+   check), edged as the rows' own cards are. */
+.computer-notice {
+  margin-top: 16px;
+  border-color: var(--color-shell-edge, var(--color-border-default));
+  /* The radius `NoticePanel` reads from where it stands. */
+  --stack-row-radius: var(--cs-radius-box, var(--radius));
 }
 .computer-check-report dl > div { padding-block: 12px; }
 .computer-check-report dl > div + div { border-top: 1px solid var(--color-border-muted); }
@@ -345,31 +337,16 @@
   text-align: right;
   color: var(--color-text-secondary);
 }
-.computer-details-actions { display: flex; flex-direction: column; gap: 16px; }
 @container (max-width: 460px) {
   .computer-summary { gap: 10px; flex-wrap: wrap; }
   .computer-summary > .machine-art { width: 72px; height: 48px; }
   .computer-summary > div { flex: 1 1 175px; }
-  .computer-summary h2 { font-size: 20px; }
+  .computer-summary h2, .computer-name-field { font-size: 20px; }
   .computer-summary-facts { font-size: 12px; }
   .computer-summary-count { display: none; }
   .computer-details-head { margin-bottom: 14px; }
   .computer-links { margin-top: 24px; }
-  .computer-check { grid-template-columns: auto 1fr; }
-  .computer-check button { grid-column: 1 / -1; width: 100%; }
-  .computer-remedy { grid-template-columns: 1fr; }
   .computer-detail-value { max-width: 43%; }
-}
-.computer-details-rarer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.computer-details-hint {
-  font-size: 12px;
-  line-height: 1.35;
-  text-align: right;
-  color: var(--color-text-tertiary);
 }
 .computer-details-group {
   display: flex;
@@ -441,3 +418,4 @@
   justify-content: space-between;
   gap: 12px;
 }
+

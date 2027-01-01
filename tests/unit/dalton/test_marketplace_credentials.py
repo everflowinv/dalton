@@ -334,7 +334,6 @@ async def test_apns_client_retire_drains_inflight_forwards_on_rotation_and_termi
             key_id="KEYID11111",
             team_id="TEAMID1111",
             private_key=pem_1,
-            bundle_ids=frozenset({"com.example.app"}),
         ),
         transport=httpx.MockTransport(_slow_handler),
     )
@@ -343,7 +342,6 @@ async def test_apns_client_retire_drains_inflight_forwards_on_rotation_and_termi
             key_id="KEYID22222",
             team_id="TEAMID2222",
             private_key=pem_2,
-            bundle_ids=frozenset({"com.example.app"}),
         ),
         transport=httpx.MockTransport(_fast_handler),
     )

@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router';
 // DALTON-HOOK(dalton-setup): Dalton build hides Mac pairing and uses cloud by default
-import { AlertTriangle, ChevronRight, Cloud, Laptop, SquareTerminal } from 'lucide-react';
+import { AlertTriangle, Cloud, Laptop, SquareTerminal } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { WizardStepHeader } from '@/components/ui/wizard';
 import { isDaltonBuild } from '@/config/brand';
 import { useOnboardingProgress } from '@/hooks/useOnboardingProgress';
@@ -108,7 +109,6 @@ export default function ComputerStep() {
       testId="setup-computer-ssh"
       icon={<SquareTerminal />}
       name={t(S + '.ssh.name')}
-      tag={t('computer.ssh.previewLabel')}
       wrapDetail
       detail={t(S + '.ssh.note')}
       action={<RowButton onClick={() => navigate('/setup/ssh')}>{t(S + '.ssh.add')}</RowButton>}
@@ -165,7 +165,7 @@ export default function ComputerStep() {
                   style={{ color: 'var(--color-text-tertiary)' }}
                   aria-expanded={advancedSshOpen}
                 >
-                  <ChevronRight className={`h-3 w-3 transition-transform ${advancedSshOpen ? 'rotate-90' : ''}`} />
+                  <FoldArrow open={advancedSshOpen} />
                   {t('setup:answers.computer.advancedSsh')}
                 </button>
                 {advancedSshOpen && <div className="mt-3">{sshRow}</div>}
@@ -179,7 +179,6 @@ export default function ComputerStep() {
                 testId="setup-computer-mac"
                 icon={<Laptop />}
                 name={t(S + '.mac.name')}
-                tag={t('computer.ssh.previewLabel')}
                 wrapDetail
                 detail={t(mac.detail)}
                 action={macAction && <RowButton onClick={() => navigate(macAction.to)}>{t(macAction.label)}</RowButton>}

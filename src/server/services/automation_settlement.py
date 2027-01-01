@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 _POLICIES = POLICIES
 _schedule_action = schedule_action
 
-# --- DALTON-HOOK(automation-continuation-identity): single-source timeout check and guarded takeover ---
+# --- DALTON-HOOK(automation-continuation-identity): single-source timeout check and guarded link_run ---
 execution_timeout_seconds = exec_db.execution_timeout_seconds
 
 
@@ -81,16 +81,33 @@ def is_execution_timed_out(
     return (ref_now - anchor).total_seconds() >= execution_timeout_seconds(automation)
 
 
-async def take_over_firing(
-    execution_id: str, run_id: str, *, conn: Any = None
-) -> None:
-    """Point a running firing at the continuation/resumed turn ``run_id`` atomically."""
+async def link_run(execution_id: str, run_id: str, *, conn: Any = None) -> bool:
+    """Point a firing at its run: the one it started, or the one that took
+    over a turn a restart stopped (``carry.carried_firing``). False once the
+    firing is no longer running.
+
+    On a START's ``conn`` the link is a takeover, guarded by
+    ``exec_db.take_over_execution_run`` (row lock, live run, run order). The
+    run a firing started itself is linked even once it has ended, so the
+    sweep can settle the firing by that run.
+    """
+    if conn is None:
+        return (
+            await exec_db.transition_execution(
+                execution_id,
+                from_statuses=("running",),
+                to="running",
+                conversation_response_id=run_id,
+            )
+            is not None
+        )
     taken = await exec_db.take_over_execution_run(execution_id, run_id, conn=conn)
     if not taken:
         logger.warning(
-            f"[AUTOMATION_SETTLE] Failed to take over firing: "
+            f"[AUTOMATION_SETTLE] Failed to link run to firing: "
             f"execution_id={execution_id} run_id={run_id}"
         )
+    return taken
 # --- DALTON-HOOK(automation-continuation-identity): end ---
 
 

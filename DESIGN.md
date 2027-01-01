@@ -83,6 +83,16 @@ markers use this shade. Pair `--color-progress-fill` with a
 Keep button fills, focus rings and card borders neutral. Navigation can
 mark selection at the edge of the sidebar, bottom bar or watchlist.
 
+**A box you pick or open says it with its edge, never a grey fill.** The edge
+is faint at rest, firmer under the pointer and full ink once picked, with the
+filled mark where there is one. It stays on its own ground throughout: a grey
+box reads as disabled, takes small text on it under 4.5:1, and vanishes on a
+raised dialog in the dark theme. `choiceEdge` (`web/src/components/ui/choice-edge.ts`)
+is that edge for choice cards, picked chips and drop zones; clickable cards
+drawn in CSS use the same tokens. Grey (`--color-bg-hover`) is for what has no
+edge of its own: a row, a menu item, a quiet or outline button. The picked half
+of a segmented control keeps its fill, because the frame belongs to the whole.
+
 Menus, pickers and autocomplete lists use `--color-bg-hover` for the row
 under the pointer or highlighted by the keyboard. Keep the inset focus
 outline on menu items and options for keyboard navigation.
@@ -149,13 +159,25 @@ page's own borders in either.
   bar) may keep a celebratory check.
 - Exceptional terminal states keep informative glyphs (error = alert,
   cancelled = stop, spawned-idle = hollow circle).
-- A notice in a chat or in settings (a failure, a limit, a rule, a machine that
-  is away) is one neutral panel, `NoticePanel`: its glyph alone carries the
-  tone, red for a failure, amber for something the reader can put right, and
-  the button that does it sits beside the words. The panel is
-  never filled with the tone. A turn waiting for its computer is the exception: one
-  hairline row in the reply's place (`ComputerWaitNotice`), since it goes on by
-  itself and keeps its height from the first try on.
+- **A notice is as loud as what it needs from the reader.** At a glance it says
+  what happened, whether it sorts itself out, and what to do now. Every one in a
+  chat or in settings (a failure, a limit, a rule, a machine that is away) is
+  `NoticePanel` (`web/src/components/ui/notice-panel.tsx`):
+  - One look: a hairline on the page's surface, never a fill, with one size of
+    text and button that the panel sets.
+  - The filled button means it is the reader's turn. Where the work has
+    stopped, the one button most likely to put it right is filled. Where it
+    goes on by itself (a turn waiting for its computer), or nothing is held up,
+    every button is outlined. Never two filled.
+  - The glyph alone carries the tone: red for a failure (`CircleAlert`), amber
+    for something the reader can put right, grey for information. One problem
+    has one glyph wherever it shows: a machine that is away is `Unplug`, in
+    amber.
+  - The title says what happened and the words after it what to do, on one line
+    where they fit.
+  - Buttons sit beside the words. In a narrow panel two or more go under them,
+    in line with the words, so the sentence keeps its width. On a phone they all
+    do, across the whole panel.
 - A running turn shows its tool calls on the status line: one line naming the
   current step under the counts of the finished ones, in the same glyphs and
   shimmer. Settings can switch it to a row per call
@@ -197,6 +219,136 @@ classes (`term-label`, `term-caps`, `term-fill`; `term-code` for an identifier
 that stays mono), never from an inline `text-transform`, or the two styles that drop the
 brackets cannot reach it.
 
+## Guide with the interface, not with text
+
+A sentence is the last tool, not the first. Before writing one, take the
+highest rung that does the job:
+
+1. **Prevent it.** Pick the default, disable what cannot work, ask less.
+2. **Show it on the thing itself**: an icon, a dot, a count, a bar. Status may
+   be an icon alone if its shape carries the meaning and not only its color,
+   with a label for a screen reader and a tooltip.
+3. **Offer the action**: a button that names the way out (Reconnect, Choose from
+   Drive). Actions are always visible and always labelled.
+4. **Put the explanation one step away**: a tooltip, `InfoHint`, or a menu.
+5. **A visible sentence**, only when the reader is blocked or could lose work or
+   money. One, beside what it is about.
+
+Say a thing once. A heading, a tag and a description that name the same thing
+are two too many, and so is a breadcrumb that repeats the title under it.
+
+## Layout
+
+- **What was pressed stays put.** Opening, picking or saving never changes the
+  height, padding or wrapping of the control that did it, nor of the row or
+  heading it is in. The change happens below it or over the page.
+- **A state replaces the one before it in place.** Loading, done, failed and
+  offline are drawn in one box of one height; none adds a line.
+- **Never hold blank space for something that might appear.** A held gap reads
+  as a mistake on every day the thing does not appear. Swap the text already
+  there, put the news beside the buttons, or float it over the page.
+- **Load in the final shape.** A skeleton has the rows and heights of what
+  replaces it, and a pane that will scroll has its lane from the start
+  (`scrollbar-gutter: stable`, § Scrollbars).
+- **Expand in place only what is short and already loaded.** A long or fetched
+  detail opens in a side panel, so the list under the pointer does not move.
+- **Design for the worst case first**: the longest name, Chinese, a big number,
+  forty items, the error, a 1280 by 720 laptop. Truncate a name, never a number
+  or an action.
+- **A list has one left edge and one right edge.** Heading, icons, labels, lines
+  and trailing marks keep to them. Only a hover background reaches past, by its
+  own padding. A rounded row takes no underline.
+- **Actions a row shows on hover take no room until then**, so nothing at rest
+  explains an empty right end. They come in over the end of the row's text and
+  never push it.
+- **What arrives late goes last, or has its rows waiting.** A list from a second
+  request that lands above other rows pushes them away from the pointer. Put it
+  under everything else (an organization's pages in the Settings rail), or hold
+  the few rows it is known to bring, only while they are on their way.
+- **A warning waits for everything it depends on.** Drawn from the first of two
+  answers, it shows, moves the page and is taken back.
+- **When two columns stack, the settings come first.** The short choices of the
+  side column go above the long content, or nobody on a narrow window finds them.
+- **A page that can be framed or sit beside a panel measures its container**, not
+  the window (`@container`): the window is wide while the page is not.
+- **A bar that floats over a page has its height kept free at the page's end**,
+  so it never covers the last row.
+- **Pages of one kind share one frame**: the same width, title line, tabs and
+  place for the main button (Drive and a knowledge base).
+- **One spacing scale**: 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48. The gap
+  inside a group is smaller than the gap between groups; when both look the same
+  the grouping is gone.
+
+Two browser checks hold what can be measured. `web/e2e/layout-stability.spec.js`
+has the screens: nothing outside its box, nothing that moves as it is pressed.
+`web/e2e/dialog-gallery.spec.js` has every dialog. Both use `expectFits` and
+`expectStill` (`web/e2e/helpers/layout.js`); a new screen or state adds a case.
+
+## Dialogs
+
+- **The title and the buttons are always on screen.** Only the middle can scroll,
+  and in a form or a confirmation it does not need to: at 1280 by 720, in either
+  language, in its tallest state, a centred one fits whole.
+- **Nothing scrolls inside it either.** A choice among things is one field that
+  opens a menu (`ComputerSelect`), and a list shows a few rows with the rest a
+  press away (`ShortList`). Only two things scroll in place: a folder being
+  browsed, and a box to type or paste into.
+- **It keeps its size from step to step.** The steps of one flow share one body
+  height (a `min-h` on the smallest) and one dimming (`covered` and `stacked`),
+  so asking, working and done do not jump or flash between them.
+- **Dialog or drawer: does the reader still need the page behind it?** If they
+  answer and carry on, it is a centred dialog: a confirmation, a short form,
+  anything risky, since a panel at the side is easy to overlook. If they work
+  beside the page, it is a side drawer: the details of one item in a list, read
+  one after another (an order). The one exception is a form with no limit to its
+  length, as a connector's headers and variables have none, which is a drawer
+  because a centred one would grow with every row and then scroll. A choice
+  about one control is a popover; a long task that needs nothing from the page
+  is a page of its own.
+- **Too tall is no reason for a drawer.** Cut it: put two short choices side by
+  side, put a long list behind a press, say a thing once. A drawer that
+  stands half empty, its buttons far from what they act on, was a dialog.
+- **A drawer** is `ModalShell anchor="side"` or `DialogContent
+  variant="drawer"`. Its middle scrolls under a fixed title and over fixed
+  buttons.
+- **The top edge does not move.** A dialog opens a little above the middle, on a
+  tall window too, and then grows and shrinks from its bottom edge only, its
+  buttons riding on that edge.
+- **A refusal goes beside the buttons**, through the `message` of `ModalShell` or
+  `DialogFooter`, where the reader is already looking. In the body it pushes the
+  form and can land out of sight.
+  A control at the footer's other end (Back, a test) goes in `footerStart`
+  (`start`), so the refusal lands between the two and moves neither.
+- **A dialog keeps the layout it opened in**, a phone's sheet or a centred panel,
+  until it closes: swapped while it is open, a half-typed form was lost.
+- Use one of those two shells, never a hand-built overlay, and `Button` in the
+  footer. Each dialog is in the gallery in its tallest state,
+  `web/src/components/ui/__preview__/dialogCases.tsx`: add yours, and the check
+  above measures it.
+
+## Arrows
+
+An arrow says what a press will do, so it has three meanings and no others:
+
+| Press | Arrow |
+|---|---|
+| Opens something here | `FoldArrow`: right while shut, turned down while open |
+| Opens a menu | down, and it never turns |
+| Goes to a page | right, at the row's end |
+
+`FoldArrow` (`web/src/components/ui/fold-arrow.tsx`) is the one arrow that turns,
+beside the `Disclosure` it opens. It stands beside the words it opens, and last in
+the row only where the whole row opens and has no actions of its own. Turning a
+chevron by hand fails lint.
+
+## Buttons
+
+Controls beside each other share one height, one shape and one text size, and an
+icon lines up with the words of its row. The height is a `size` of `Button`,
+never a class, which fails lint: `default` 40px, `sm` 36px in a form or dialog,
+`compact` 32px beside a page or section title (`HeaderButton` is this size), `xs`
+28px in a row.
+
 ## Motion
 
 Motion says something changed: it arrived, left, opened, closed or was pressed.
@@ -219,7 +371,7 @@ Curves: `EASE_OUT` (`--ease-out`), fast out with a long settle, for nearly
 everything; `EASE_REVEAL` (`--ease-reveal`) for a fade that must not pop, such
 as streamed text, which `EASE_OUT` has at half opacity a tenth of the way in;
 `EASE_COLLAPSE` (`--ease-collapse`) for a tall box closing, so the content
-under it does not leap. Springs: `SPRING_FOLD` (disclosures, chevrons),
+under it does not leap. Springs: `SPRING_FOLD` (disclosures),
 `SPRING_SNAPPY` (live rows), `SPRING_INDICATOR` (knobs, sliding markers) and
 `SPRING_DRAG` (whatever a finger lets go of), each damped to at least 0.85 of
 critical, so nothing overshoots. Tailwind's bare `transition` and
@@ -308,23 +460,35 @@ mirror the inset and keep the thumb visible without the app's listener.
 
 The Computers dialog draws each machine a computer runs on
 (`web/src/pages/ChatAgent/components/machineArt/`), and the New computer form
-draws the one it will add. A machine the user brings is drawn front on from
-its maker's own shots, so a MacBook Pro or a Mac Studio is recognisably that
+draws the one it will add, all of them front on. A Mac is drawn from Apple's
+own shots, so a MacBook Pro, an iMac or a Mac Studio is recognisably that
 machine; a laptop is drawn the way Apple draws its own (the `macbook` SF
 Symbol), its base wider than the lid, since the true elevation, where the two
-are one width, reads as a box on a box. It is kept smaller than a hosted box's
-stage, so the two read at one scale. Until it has been reached and its model
-read, it is the two it could be, a laptop and a Linux desk, in dashed
-outline with no fill or shading, and the corner says it is drawn once
-reached. A hosted computer is a small box of our
-own on a desk, never a maker's product, sized by its spec on one shared scale,
-so a bigger spec is a bigger box. A drawing carries its own shading, from
+are one width, reads as a box on a box. A PC is no maker's product, because
+nothing says which one it is: Windows is a squarer laptop with its camera in a
+lip above the lid, Linux a monitor beside a tower with a slatted front. A
+machine the user brings is kept smaller than a hosted box's stage, so the two
+read at one scale. Until it has been reached and its model read, it is the two
+it could be, a laptop and a Linux desk, in dashed outline with no fill or
+shading, and the corner says it is drawn once reached.
+
+A hosted computer is a plain box of our own with a mesh front, never a maker's
+product, and its spec is its proportions rather than parts to count: the upper
+mesh grows with the processors, the lower one with the memory, and the box
+grows wider with the disk. So any mix is a believable machine, a large one is
+as quiet as a small one, and changing the size is the same box growing. Every
+size up to 16 vCPU, 32 GB and 200 GB stands on one shared scale, and a larger
+one is drawn as that.
+
+A drawing carries its own shading, from
 the `--color-art-*` tokens: lit from the upper left, a top and four side
-shades, hairlines in three weights that stay 0.6px at any scale, and a soft
+shades, hairlines in two weights that stay 0.6px at any scale, and a soft
 contact shadow. No gradients and no glow. The one colour in a drawing is the
 machine's light, which says what its status line says (success while it runs,
 the accent while it gets ready or goes down), and its screen shows the app in
-the reader's theme while it runs. While it gets ready (made, set up or
+the reader's theme while it runs, under its own system's chrome: a Mac's menu
+bar, Windows' taskbar. A Linux desk shows tiled terminal panes instead, dark in
+either theme. While it gets ready (made, set up or
 starting) its light flickers like a disk at work and its screen types a few
 lines of setup at one corner, a line a beat, then waits on a cursor: small and
 faint, to be glanced at rather than read. Both stop as it comes up, the app
@@ -346,12 +510,19 @@ its screen rather than opening.
   rows' badges reach the edge (the computer filter). A menu of choices alone,
   where the labels must not move as the choice does (the sort menu), keeps
   its check column.
+- **A page of only a few buttons is a menu.** An item that has to wait stays in
+  it, dimmed, with why in a line under it (`ComputerMenu`).
+- **Cards side by side say the same kind of thing** on the same line: all give
+  the kind of machine, or none does. A tag never takes that line's place.
 - **Drawings side by side share one floor**: each stands on the bottom of its
   frame (§ Illustrations), so a laptop and a box beside it line up.
 
 ## Empty states
 
-Dot-grid texture is reserved for empty states only — never behind content.
+An empty page starts the job itself: what will be here in a few words, and the
+button that makes the first one. Never instructions for doing it somewhere else.
+
+Dot-grid texture is reserved for empty states only, never behind content.
 
 ## Working rules
 
@@ -368,4 +539,5 @@ Dot-grid texture is reserved for empty states only — never behind content.
 5. When in doubt, remove decoration rather than add it.
 6. Check alignment by looking at it: a screenshot of the real surface, in both
    themes, at the widths it ships at. A reserved column or an edge a few px
-   off reads fine in the markup and wrong on screen.
+   off reads fine in the markup and wrong on screen. Look at every state, not
+   the one that loads first: empty, loading, long, failed, offline, in Chinese.

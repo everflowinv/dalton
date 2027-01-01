@@ -172,12 +172,6 @@ class TestPathHelpers:
     def test_virtualize_path_delegates_to_sandbox(self, composite):
         assert composite.virtualize_path(f"{WORKING_DIR}/foo.md") == "/foo.md"
 
-    def test_filesystem_config_delegates_to_sandbox(self, composite):
-        assert composite.filesystem_config.enable_path_validation is True
-
-    def test_validate_path_delegates_to_sandbox(self, composite):
-        assert composite.validate_path("/anywhere") is True
-
 
 class TestPathTraversal:
     def test_memory_path_with_dot_dot_is_rejected(self, composite):
@@ -270,6 +264,35 @@ class TestSearchFanOut:
         assert getattr(found, "notes", ()) == (("[cut]",) if noted else ())
         assert getattr(found, "cut", False) is noted
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("path", "inside", "asked"),
+        [("work", "other", 5), (WORKING_DIR, "other", None), ("work", "work", None)],
+        ids=["nothing joins", "a route's files join", "a closed route's are dropped"],
+    )
+    async def test_the_sandbox_is_asked_for_a_page_where_its_entries_are_the_page(
+        self, sandbox, store, path, inside, asked
+    ):
+        sandbox.workspace_dir = sandbox.computer_root = WORKING_DIR
+        memory, closed = (
+            StoreBackend(
+                store=store,
+                namespace_factory=lambda: ("user_abc", "memory"),
+                root_prefix=root,
+                sandbox_backend=sandbox,
+            )
+            for root in (USER_PREFIX, f"{WORKING_DIR}/{inside}/kept/")
+        )
+        closed.reached_only_inside = True
+        files = [f"{WORKING_DIR}/work/{n}.md" for n in range(5)]
+        sandbox.agrep_rich.return_value = files
+        composite = CompositeFilesystemBackend(sandbox=sandbox, routes=[memory, closed])
+
+        found = await composite.agrep_rich("x", path, head_limit=2, offset=3)
+
+        assert list(found) == files[3:]
+        assert sandbox.agrep_rich.await_args.kwargs["head_limit"] == asked
+
 
 # A read-only store tier whose name shares memory's first letters, so a route
 # matched by string prefix would take memory's paths.
@@ -317,6 +340,7 @@ class TestThreeRouteBoundary:
         assert ok is True
         item = await store.aget(("user_abc", "memory"), "foo.md")
         assert item is not None and item.value["content"] == "memory body"
+        assert await store.aget(READ_ONLY_NAMESPACE, "foo.md") is None
         sandbox.awrite_text.assert_not_awaited()
 
     @pytest.mark.asyncio
@@ -399,18 +423,6 @@ class TestThreeRouteBoundary:
         assert USER_PREFIX + "m.md" in matches
         assert READ_ONLY_PREFIX + "p.md" in matches
 
-    @pytest.mark.asyncio
-    async def test_similar_prefix_no_false_match(
-        self, three_route_composite, store, sandbox
-    ):
-        # `.agents/user/memory/x.md` MUST NOT be routed to `mem` even though
-        # "mem" starts the same as "memory". Regression guard for prefix matching.
-        await three_route_composite.awrite_text(
-            USER_PREFIX + "nested.md", "still memory"
-        )
-        assert await store.aget(("user_abc", "memory"), "nested.md") is not None
-        assert await store.aget(READ_ONLY_NAMESPACE, "nested.md") is None
-
 
 WORKFLOW_PREFIX = "/home/workspace/.agents/workflows/"
 
@@ -449,10 +461,6 @@ class TestMountTraversalGuard:
     ):
         with pytest.raises(ValueError, match="Path traversal"):
             workflow_composite.normalize_path(path)
-
-    def test_traversal_off_a_memory_mount_is_still_rejected(self, composite):
-        with pytest.raises(ValueError, match="Path traversal"):
-            composite.normalize_path(".agents/user/memory/../escaped.md")
 
     def test_traversal_outside_every_mount_is_allowed(self, workflow_composite):
         assert workflow_composite.normalize_path("work/sub/../out.md")

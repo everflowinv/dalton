@@ -1293,7 +1293,7 @@ async def test_monday_300750_stale_previous_close_does_not_trigger(
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
     assert harness.scheduler.dispatch.call_count == 0
     assert ("300750.SZ", MarketType.STOCK) not in svc._dalton_move_refs
-    assert harness.provider.get_daily.await_count == 0
+    assert harness.provider.get_daily_with_source.await_count == 0
     assert any(
         rec.levelname == "INFO" and "2026-12-03" in rec.message and "2026-12-04" in rec.message
         for rec in caplog.records
@@ -1301,10 +1301,10 @@ async def test_monday_300750_stale_previous_close_does_not_trigger(
 
     # Case B: snapshot has no previous_close_date; daily bars have 12-04 close=205.02 != 211.65
     caplog.clear()
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 3, 0, 0, tzinfo=SH)), "close": 211.65, "volume": 1_000_000},
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 205.02, "volume": 1_100_000},
-    ]
+    ], "yfinance", False)
     harness.set_snapshots(
         [
             {
@@ -1320,7 +1320,7 @@ async def test_monday_300750_stale_previous_close_does_not_trigger(
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
     assert harness.scheduler.dispatch.call_count == 0
     assert ("300750.SZ", MarketType.STOCK) not in svc._dalton_move_refs
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert any(
         rec.levelname == "INFO" and "211.6500" in rec.message and "205.0200" in rec.message
         for rec in caplog.records
@@ -1329,9 +1329,9 @@ async def test_monday_300750_stale_previous_close_does_not_trigger(
     # Case C: snapshot has no previous_close_date and daily bars stop at 12-03 (missing 12-04)
     caplog.clear()
     svc_c = harness.make_service(auto)
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 3, 0, 0, tzinfo=SH)), "close": 211.65, "volume": 1_000_000},
-    ]
+    ], "yfinance", False)
     await svc_c._poll_snapshots(poll_stock=False, poll_index=False)
     assert harness.scheduler.dispatch.call_count == 0
     assert ("300750.SZ", MarketType.STOCK) not in svc_c._dalton_move_refs
@@ -1380,7 +1380,7 @@ async def test_2338_hk_auction_reference_price_does_not_trigger(
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
     assert harness.scheduler.dispatch.call_count == 0
     assert ("2338.HK", MarketType.STOCK) not in svc._dalton_move_refs
-    assert harness.provider.get_daily.await_count == 0
+    assert harness.provider.get_daily_with_source.await_count == 0
     assert any(
         rec.levelname == "INFO" and "before today's continuous open" in rec.message
         for rec in caplog.records
@@ -1508,10 +1508,10 @@ async def test_non_us_valid_continuous_session_move_still_triggers(
 
     # 1. 300750.SZ with explicit previous_close_date="2026-12-04" (-4.40% vs 205.02) -> triggers without get_daily
     # 2. 2338.HK without previous_close_date, confirmed via get_daily for 2026-12-04 (22.30 -> 21.20, -4.93%) -> triggers
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 3, 0, 0, tzinfo=HK)), "close": 21.72, "volume": 900_000},
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=HK)), "close": 22.30, "volume": 1_200_000},
-    ]
+    ], "yfinance", False)
     harness.set_snapshots(
         [
             {
@@ -1541,14 +1541,14 @@ async def test_non_us_valid_continuous_session_move_still_triggers(
         for call in harness.scheduler.dispatch.call_args_list
     ]
     assert dispatched == ["auto-300750-valid-down", "auto-2338-valid-down"]
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert svc._dalton_move_refs[("300750.SZ", MarketType.STOCK)]["previous_close_date"] == "2026-12-04"
     assert svc._dalton_move_refs[("2338.HK", MarketType.STOCK)]["previous_close_date"] == "2026-12-04"
 
     # Subsequent poll on the same trading day with the same confirmed previous_close reuses cache (no extra get_daily)
     harness.set_time(datetime(2026, 12, 7, 9, 40, tzinfo=SH))
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert harness.scheduler.dispatch.call_count == 2
 
 
@@ -1569,9 +1569,9 @@ async def test_hk_cn_confirmed_daily_close_prevents_previous_close_drift(
         timezone_name="Asia/Shanghai",
     )
     svc = harness.make_service(auto)
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 100.00, "volume": 1_500_000},
-    ]
+    ], "yfinance", False)
 
     for idx, drifted_prev in enumerate((100.00, 100.09, 100.18)):
         t = datetime(2026, 12, 7, 9, 35 + idx, tzinfo=SH)
@@ -1592,7 +1592,7 @@ async def test_hk_cn_confirmed_daily_close_prevents_previous_close_drift(
         assert svc._dalton_move_refs[("300750.SZ", MarketType.STOCK)]["previous_close"] == 100.00
         assert harness.scheduler.dispatch.call_count == 0
 
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -1611,9 +1611,9 @@ async def test_hk_cn_failed_prev_close_verification_cached_and_narrowed_window(
         timezone_name="Asia/Shanghai",
     )
     svc = harness.make_service(auto)
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 205.02, "volume": 1_200_000},
-    ]
+    ], "yfinance", False)
 
     # 3 consecutive polls with the same stale previous_close (211.65) -> only 1 get_daily call
     for idx in range(3):
@@ -1634,13 +1634,13 @@ async def test_hk_cn_failed_prev_close_verification_cached_and_narrowed_window(
         await svc._poll_snapshots(poll_stock=False, poll_index=False)
 
     assert harness.scheduler.dispatch.call_count == 0
-    assert harness.provider.get_daily.await_count == 1
-    assert harness.provider.get_daily.await_args.kwargs["from_date"] == "2026-12-03"
-    assert harness.provider.get_daily.await_args.kwargs["to_date"] == "2026-12-04"
+    assert harness.provider.get_daily_with_source.await_count == 1
+    assert harness.provider.get_daily_with_source.await_args.kwargs["from_date"] == "2026-12-03"
+    assert harness.provider.get_daily_with_source.await_args.kwargs["to_date"] == "2026-12-04"
 
     # Exception on a fresh service (no confirmed daily close yet) is cached across repeated polls
     svc_err = harness.make_service(auto)
-    harness.provider.get_daily.side_effect = RuntimeError("daily endpoint timeout")
+    harness.provider.get_daily_with_source.side_effect = RuntimeError("daily endpoint timeout")
     for idx in range(2):
         t = datetime(2026, 12, 7, 9, 40 + idx, tzinfo=SH)
         harness.set_time(t)
@@ -1658,14 +1658,14 @@ async def test_hk_cn_failed_prev_close_verification_cached_and_narrowed_window(
         )
         await svc_err._poll_snapshots(poll_stock=False, poll_index=False)
 
-    assert harness.provider.get_daily.await_count == 2
+    assert harness.provider.get_daily_with_source.await_count == 2
     assert harness.scheduler.dispatch.call_count == 0
 
     # Once snapshot previous_close changes to the real 205.02 and daily endpoint recovers -> re-verifies and triggers
-    harness.provider.get_daily.side_effect = None
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.side_effect = None
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 205.02, "volume": 1_200_000},
-    ]
+    ], "yfinance", False)
     t_recover = datetime(2026, 12, 7, 9, 45, tzinfo=SH)
     harness.set_time(t_recover)
     harness.set_snapshots(
@@ -1681,7 +1681,7 @@ async def test_hk_cn_failed_prev_close_verification_cached_and_narrowed_window(
         ]
     )
     await svc_err._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 3
+    assert harness.provider.get_daily_with_source.await_count == 3
     assert harness.scheduler.dispatch.call_count == 1
 
 
@@ -1704,9 +1704,9 @@ async def test_hk_cn_zero_volume_daily_bar_does_not_confirm_previous_close(
     svc = harness.make_service(auto)
     caplog.set_level("INFO", logger=price_trigger.logger.name)
 
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=HK)), "close": 22.30, "volume": 0},
-    ]
+    ], "yfinance", False)
     harness.set_snapshots(
         [
             {
@@ -1761,7 +1761,7 @@ async def test_other_foreign_market_jp_uses_original_path(
     )
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
 
-    assert harness.provider.get_daily.await_count == 0
+    assert harness.provider.get_daily_with_source.await_count == 0
     assert harness.scheduler.dispatch.call_count == 1
     assert harness.scheduler.dispatch.call_args.args[0]["automation_id"] == "auto-7203t-down"
 
@@ -1805,7 +1805,7 @@ async def test_hk_cn_data_source_switch_keeps_confirmed_daily_close_as_base(
     await svc_a._poll_snapshots(poll_stock=False, poll_index=False)
     assert svc_a._dalton_move_refs[("300750.SZ", MarketType.STOCK)]["previous_close"] == 100.00
     assert harness.scheduler.dispatch.call_count == 0
-    assert harness.provider.get_daily.await_count == 0
+    assert harness.provider.get_daily_with_source.await_count == 0
 
     t2 = datetime(2026, 12, 7, 9, 36, tzinfo=SH)
     harness.set_time(t2)
@@ -1824,7 +1824,7 @@ async def test_hk_cn_data_source_switch_keeps_confirmed_daily_close_as_base(
     await svc_a._poll_snapshots(poll_stock=False, poll_index=False)
     assert svc_a._dalton_move_refs[("300750.SZ", MarketType.STOCK)]["previous_close"] == 100.00
     assert harness.scheduler.dispatch.call_count == 0
-    assert harness.provider.get_daily.await_count == 0
+    assert harness.provider.get_daily_with_source.await_count == 0
 
     t3 = datetime(2026, 12, 7, 9, 37, tzinfo=SH)
     harness.set_time(t3)
@@ -1849,9 +1849,9 @@ async def test_hk_cn_data_source_switch_keeps_confirmed_daily_close_as_base(
     # Part B: Dated snapshot without previous_close_confirmed (unverified 100.09) must never be locked
     svc_b = harness.make_service(auto)
     harness.set_time(t1)
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 100.00, "volume": 1_500_000},
-    ]
+    ], "yfinance", False)
     harness.set_snapshots(
         [
             {
@@ -1884,7 +1884,7 @@ async def test_hk_cn_data_source_switch_keeps_confirmed_daily_close_as_base(
         ]
     )
     await svc_b._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert harness.scheduler.dispatch.call_count == 0
     assert svc_b._dalton_confirmed_daily_closes[("300750.SZ", MarketType.STOCK, "2026-12-07")] == 100.00
 
@@ -1928,7 +1928,7 @@ async def test_hk_cn_confirmed_daily_close_overrides_earlier_failure_cache(
     svc = harness.make_service(auto)
 
     # Poll 1: dateless snapshot fails daily fetch -> failure cached for 205.02
-    harness.provider.get_daily.side_effect = RuntimeError("transient daily error")
+    harness.provider.get_daily_with_source.side_effect = RuntimeError("transient daily error")
     harness.set_snapshots(
         [
             {
@@ -1942,7 +1942,7 @@ async def test_hk_cn_confirmed_daily_close_overrides_earlier_failure_cache(
         ]
     )
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert harness.scheduler.dispatch.call_count == 0
     assert ("300750.SZ", MarketType.STOCK, "2026-12-07", 205.02) in svc._dalton_prev_close_retry_after
 
@@ -1964,7 +1964,7 @@ async def test_hk_cn_confirmed_daily_close_overrides_earlier_failure_cache(
         ]
     )
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert harness.scheduler.dispatch.call_count == 0
 
     # Poll 3: dateless snapshot returns with previous_close=205.02 & -4.40% -> triggers without new get_daily
@@ -1983,7 +1983,7 @@ async def test_hk_cn_confirmed_daily_close_overrides_earlier_failure_cache(
         ]
     )
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
     assert harness.scheduler.dispatch.call_count == 1
     assert harness.scheduler.dispatch.call_args.args[0]["automation_id"] == "auto-300750-fail-then-ok"
 
@@ -2007,7 +2007,7 @@ async def test_hk_cn_failed_daily_lookup_retries_after_pause(
         timezone_name="Asia/Shanghai",
     )
     svc = harness.make_service(auto)
-    harness.provider.get_daily.side_effect = RuntimeError("daily endpoint timeout")
+    harness.provider.get_daily_with_source.side_effect = RuntimeError("daily endpoint timeout")
 
     def _snap(t: datetime, price: float) -> None:
         harness.set_time(t)
@@ -2028,14 +2028,14 @@ async def test_hk_cn_failed_daily_lookup_retries_after_pause(
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
     _snap(datetime(2026, 12, 7, 9, 36, tzinfo=SH), 203.00)
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 1
+    assert harness.provider.get_daily_with_source.await_count == 1
 
-    harness.provider.get_daily.side_effect = None
-    harness.provider.get_daily.return_value = [
+    harness.provider.get_daily_with_source.side_effect = None
+    harness.provider.get_daily_with_source.return_value = ([
         {"time": _ms(datetime(2026, 12, 4, 0, 0, tzinfo=SH)), "close": 205.02, "volume": 1_200_000},
-    ]
+    ], "yfinance", False)
     clock["now"] += pt._DAILY_VERIFY_RETRY_SECONDS + 1
     _snap(datetime(2026, 12, 7, 9, 45, tzinfo=SH), 196.00)
     await svc._poll_snapshots(poll_stock=False, poll_index=False)
-    assert harness.provider.get_daily.await_count == 2
+    assert harness.provider.get_daily_with_source.await_count == 2
     assert harness.scheduler.dispatch.call_count == 1

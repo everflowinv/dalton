@@ -90,9 +90,17 @@ function isUnderneath(el: Element, dialog: HTMLElement) {
   return theirs === ours || !!(theirs.compareDocumentPosition(ours) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
-export function useDialogA11y<T extends HTMLElement>(onClose: () => void) {
+export function useDialogA11y<T extends HTMLElement>(
+  onClose: () => void,
+  returnFocusTo?: HTMLElement | null, // DALTON-HOOK(dialog-focus-return)
+) {
   const ref = useRef<T>(null);
   const close = useEffectEvent(onClose);
+  // DALTON-HOOK(dialog-focus-return): honor an explicit opener over document.activeElement captured at mount
+  const returnFocusRef = useRef<HTMLElement | null | undefined>(returnFocusTo);
+  useEffect(() => {
+    returnFocusRef.current = returnFocusTo;
+  }, [returnFocusTo]);
 
   useEffect(() => {
     const node = ref.current;
@@ -229,7 +237,9 @@ export function useDialogA11y<T extends HTMLElement>(onClose: () => void) {
       // overlay removes the row that opened it, and focusing a detached node
       // silently drops focus to <body>, stranding keyboard users at the top of
       // the page instead of where they were.
-      if (opener?.isConnected && opener !== document.body) opener.focus?.();
+      // DALTON-HOOK(dialog-focus-return): prefer explicit returnFocusTo when connected
+      const target = returnFocusRef.current?.isConnected ? returnFocusRef.current : opener;
+      if (target?.isConnected && target !== document.body) target.focus?.();
       // Focus still nowhere: the opener went with what this dialog did (a
       // removed row), or was in a panel made inert while this one was open
       // over it. A dialog still open underneath takes it back, not <body>.

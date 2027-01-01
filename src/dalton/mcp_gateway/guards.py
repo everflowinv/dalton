@@ -41,7 +41,6 @@ from src.dalton.mcp_gateway.server import (
     current_mcp_principal,
     require_mcp_principal,
 )
-from src.server.database import conversation as conv_db
 from src.server.database.pool import get_db_connection
 from src.server.database.runs import lifecycle as tl_db
 from src.utils.cache.redis_cache import _RELEASE_LOCK_LUA, get_cache_client
@@ -1407,9 +1406,13 @@ async def refused_dispatch(
     """
     if cleanup:
         try:
+            from src.server.database.conversation.threads_write import (
+                delete_unused_thread,
+            )
+
             # Bounded so a slow cleanup cannot turn the refusal into a tool timeout.
             await asyncio.wait_for(
-                conv_db.delete_unused_thread(thread_id, request_key=request_key),
+                delete_unused_thread(thread_id, request_key=request_key),
                 timeout=_REFUSED_THREAD_CLEANUP_TIMEOUT_S,
             )
         except Exception:

@@ -42,14 +42,6 @@ class RowCarrierMiddleware(AgentMiddleware):
         super().__init__()
         self._shared = shared
 
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
-
     async def awrap_model_call(
         self,
         request: ModelRequest,

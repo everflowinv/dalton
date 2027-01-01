@@ -823,8 +823,9 @@ class CompositeFilesystemBackend:
 
         searched: list[tuple[FilesystemRoute, str, str, str]] = []
         told: list[dict[str, Any]] = []
+        below = self._routes_below(normalized)
         if walk is not None:
-            starts = self._grep_starts(normalized, self._routes_below(normalized))
+            starts = self._grep_starts(normalized, below)
             searched = await _matched(functools.partial(reads, starts, walk), glob)
             # No head_limit: which of a route's entries survive rg's own is
             # only known once both have answered — but a paged ask says so
@@ -839,19 +840,20 @@ class CompositeFilesystemBackend:
                 )
                 for route, rel, start, _ in searched
             ]
-        # DALTON-HOOK(grep-content-cap): a paged Grep bounds the sandbox's
-        # collection by its own page (offset+head_limit) instead of None —
-        # the merge below concatenates the sandbox's hits before the routes'
-        # additions, so a page that ends inside the sandbox part is served
-        # whole while the unbounded ask (None) still gets the collection
-        # bound. Without the bound the sandbox's own byte cap would cut the
-        # stream before a deep page begins.
-        page_bound = (
-            max(0, offset) + head_limit if head_limit is not None and head_limit > 0 else None
+        # DALTON-HOOK(grep-content-cap): bound the sandbox collection by the page
+        # end when no route adds entries or drops its own, keeping the sandbox
+        # byte cap from truncating a deep page.
+        # Where no route adds entries or has its own dropped, rg's are the page,
+        # so it needs no more of them than the page's end.
+        inside = f"{normalized.rstrip('/')}/"
+        others = bool(below) or any(
+            getattr(route, "reached_only_inside", False) and route.root_prefix.startswith(inside)
+            for route in self._routes
         )
+        wanted = None if others or (head_limit or 0) <= 0 else max(0, offset) + head_limit
         sandbox_result, *route_results = await asyncio.gather(
             self._sandbox.agrep_rich(
-                pattern, path=normalized, head_limit=page_bound, offset=0, **sandbox_kwargs
+                pattern, path=normalized, head_limit=wanted, offset=0, **sandbox_kwargs
             ),
             *(
                 self._route_grep(

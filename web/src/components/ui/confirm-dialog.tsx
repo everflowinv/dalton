@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from './button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './dialog';
 import { lastInputWasPointer } from '@/lib/inputModality';
 import { cn } from '@/lib/utils';
@@ -37,9 +38,15 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
   // Radix hands focus back to a Dialog.Trigger, and this dialog opens from
   // state without one, so it hands focus back to what held it itself.
   const returnFocusRef = React.useRef<HTMLElement | null>(null);
+  const [pending, setPending] = React.useState(false);
   const handleConfirm = async () => {
-    if (confirmDisabled) return; // DALTON-HOOK(external-share-guard): guard confirm while disabled
-    if (onConfirm) await onConfirm();
+    if (confirmDisabled || pending) return; // DALTON-HOOK(external-share-guard): guard confirm while disabled
+    setPending(true);
+    try {
+      if (onConfirm) await onConfirm();
+    } finally {
+      setPending(false);
+    }
     onOpenChange?.(false);
   };
 
@@ -69,27 +76,19 @@ function ConfirmDialog({ open, title, message, confirmLabel, cancelLabel, confir
           </DialogTitle>
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>{message}</p>
         </DialogHeader>
-        <DialogFooter className="gap-2 pt-4">
-          <button
-            type="button"
+        <DialogFooter>
+          <Button
+            variant="ghost"
             disabled={Boolean(closeDisabled)} // DALTON-HOOK(watchlist-confirm)
             onClick={() => !closeDisabled && onOpenChange?.(false)}
-            className="px-3 py-1.5 rounded text-sm border hover:bg-(--color-border-muted) disabled:opacity-50 disabled:pointer-events-none"
-            style={{ color: 'var(--color-text-primary)', borderColor: 'var(--color-border-default)' }}
           >
             {cancelLabel || t('common.cancel')}
-          </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            // DALTON-HOOK(external-share-guard): disable confirm action when parent permission check is confirming or locked
-            disabled={Boolean(confirmDisabled)}
-            onClick={handleConfirm}
-            className="px-4 py-1.5 rounded text-sm font-medium hover:opacity-90 disabled:opacity-50 disabled:pointer-events-none"
-            style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
-          >
+          </Button>
+          {/* A second press would send what the first is still doing. */}
+          {/* DALTON-HOOK(external-share-guard): disable confirm action when parent permission check is confirming or locked */}
+          <Button ref={confirmRef} onClick={handleConfirm} disabled={Boolean(confirmDisabled) || pending}>
             {confirmLabel || t('common.delete')}
-          </button>
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

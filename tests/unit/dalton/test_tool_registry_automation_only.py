@@ -516,8 +516,8 @@ async def _run_ptc_with_real_origin_classification(
         stack.enter_context(
             patch.object(
                 automation_settlement,
-                "take_over_firing",
-                create_autospec(automation_settlement.take_over_firing, return_value=None),
+                "link_run",
+                create_autospec(automation_settlement.link_run, return_value=True),
             )
         )
         stack.enter_context(
@@ -559,6 +559,12 @@ async def _run_ptc_with_real_origin_classification(
                 turn_mod,
                 "get_user_profile_for_prompt",
                 create_autospec(turn_mod.get_user_profile_for_prompt, return_value=None),
+            )
+        )
+        stack.enter_context(
+            patch(
+                f"{_PTC}.moving_with_computer",
+                create_autospec(ptc_run.moving_with_computer, return_value=False),
             )
         )
         stack.enter_context(

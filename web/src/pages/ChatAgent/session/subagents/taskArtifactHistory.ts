@@ -5,6 +5,7 @@
  * tool-call index, the run's facts) with what this returns.
  */
 import { readSubagentErrorFrame } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
+import { normalizeAction } from '../../hooks/utils/eventUtils';
 import type { SSEEvent, SubagentHistoryData } from '../types';
 
 export interface FoldedTaskArtifact {
@@ -18,13 +19,6 @@ export interface FoldedTaskArtifact {
   status?: string;
 }
 
-function cardAction(raw: string | undefined): string {
-  if (raw === 'spawned') return 'init';
-  if (raw === 'steering_accepted') return 'update';
-  if (raw === 'resumed') return 'resume';
-  return raw || 'init';
-}
-
 /** Fold `event` into `byTaskId`; null when it names no task. */
 export function foldTaskArtifact(
   byTaskId: Map<string, SubagentHistoryData>,
@@ -32,7 +26,7 @@ export function foldTaskArtifact(
 ): FoldedTaskArtifact | null {
   const payload = event.payload || {};
   const taskId = payload.task_id as string | undefined;
-  const action = cardAction(payload.action as string | undefined);
+  const action = normalizeAction(payload.action as string | undefined);
   if (!taskId) return null;
   const description = payload.description as string | undefined;
   const prompt = payload.prompt as string | undefined;

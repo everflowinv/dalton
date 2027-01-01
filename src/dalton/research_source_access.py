@@ -1977,16 +1977,6 @@ class _FilteredMCPRegistry:
             out[name] = list(tools)
         return out
 
-    def get_tool_info(self, server_name: str, tool_name: str) -> Any:
-        if server_name in self._hidden_servers:
-            return None
-        if server_name == "dalton_research_all":
-            for tool in self.get_all_tools().get(server_name, ()):
-                if getattr(tool, "name", None) == tool_name:
-                    return tool
-            return None
-        return self._inner.get_tool_info(server_name, tool_name)
-
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 

@@ -9,7 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders, createTestQueryClient } from '@/test/utils';
+import { deferred, type Deferred, renderHookWithProviders, createTestQueryClient } from '@/test/utils';
 import { queryKeys } from '@/lib/queryKeys';
 import type { Speed } from '@/types/api';
 
@@ -53,20 +53,6 @@ const mockCancelWorkflow = cancelWorkflow as Mock;
 
 type OnEvent = (e: Record<string, unknown>) => void;
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-}
-
-/** A promise whose resolution we control, to keep a turn "running". */
-function deferred<T>(): Deferred<T> {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
-}
-
 /**
  * First send() hangs (emitting thread_id so history-load short-circuits) so
  * isLoading stays true; later sends (the steering POST) resolve immediately.
@@ -91,20 +77,6 @@ function mockHangFirstStream(threadId: string): Deferred<{ disconnected: boolean
   return firstHang;
 }
 
-/** Resolve the SSE stream immediately with no events. */
-function mockEmptyStream() {
-  mockSendStream.mockImplementation(
-    async (
-      _msg: string,
-      _ws: string,
-      _tid: string | null,
-            _onEvent: (e: Record<string, unknown>) => void,
-    ) => {
-      return { disconnected: false };
-    },
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -112,7 +84,7 @@ function mockEmptyStream() {
 describe('useChatMessages – queued send during compaction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockEmptyStream();
+    mockSendStream.mockResolvedValue({ disconnected: false });
     // DALTON-HOOK(antigravity-series): reset brand build flag between tests
     brandMock.isDaltonBuild = false;
   });

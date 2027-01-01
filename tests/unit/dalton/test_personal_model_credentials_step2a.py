@@ -1548,7 +1548,7 @@ async def test_read_route_oauth_connection_marks_personal_needs_reauth_on_team_f
     assert row_with_team["source"] == "team"
     assert row_with_team["personal_needs_reauth"] is True
     assert row_with_team["email"] is None  # redacted for non-admin
-    status_with_team = OAuthStatus.from_row(row_with_team)
+    status_with_team = OAuthStatus.from_row(row_with_team, "codex-oauth")
     assert status_with_team.state == "connected"
     assert status_with_team.source == "team"
     assert status_with_team.personal_needs_reauth is True
@@ -1567,6 +1567,6 @@ async def test_read_route_oauth_connection_marks_personal_needs_reauth_on_team_f
     assert row_no_team is not None
     assert row_no_team.get("source") is None
     assert row_no_team.get("personal_needs_reauth") is None
-    status_no_team = OAuthStatus.from_row(row_no_team)
+    status_no_team = OAuthStatus.from_row(row_no_team, "codex-oauth")
     assert status_no_team.state == "needs_reauth"
     assert status_no_team.personal_needs_reauth is None

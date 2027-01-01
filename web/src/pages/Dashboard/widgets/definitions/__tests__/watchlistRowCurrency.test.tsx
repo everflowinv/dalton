@@ -20,6 +20,10 @@ vi.mock('../../framework/DashboardDataContext', () => ({
   useDashboardContext: () => mockDashboardCtx,
 }));
 
+vi.mock('@/components/orders/valuesHidden', () => ({
+  useValuesHidden: () => [false, vi.fn()],
+}));
+
 import { WatchlistRowItem, PortfolioRowItem } from '../_holdingsPrimitives';
 import WatchlistWidget from '../WatchlistWidget';
 import PortfolioWidget from '../PortfolioWidget';

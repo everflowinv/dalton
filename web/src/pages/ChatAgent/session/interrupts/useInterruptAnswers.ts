@@ -10,7 +10,7 @@ import type { HandoffOverrides, HitlResponseBody, HitlResumeEntry } from '@/type
 import type { AssistantMessage, AnalystProposalState, ToolApprovalPosition } from '@/types/chat';
 import type { ReportBackWatch } from '../../hooks/useReportBackWatch';
 import type { PendingInterrupt, SetMessages } from '../types';
-import type { AnswerBoard, ToolApprovalDecisionExtra } from './answerBoard'; // DALTON-HOOK(personal-integrations)
+import type { AnswerBoard, ApprovalClick, ToolApprovalDecisionExtra } from './answerBoard'; // DALTON-HOOK(personal-integrations)
 import { PROPOSAL_DATA_KEY_MAP, setCardFields, setCardStatus } from './buckets';
 // DALTON-HOOK(watchlist): unified proposal interrupt target & status resolution
 import { resolveProposalAnswerTarget } from '@/lib/dalton/interruptProposalTarget';
@@ -174,7 +174,7 @@ export function useInterruptAnswers({
     approvalId: string,
     interruptId: string,
     position: ToolApprovalPosition,
-    click: { approved: boolean; message?: string } & ToolApprovalDecisionExtra,
+    click: ApprovalClick,
     attemptId?: string,
   ) => {
     if (!approvalId || !interruptId) return;
@@ -187,7 +187,7 @@ export function useInterruptAnswers({
     interruptId: string,
     position: ToolApprovalPosition,
     attemptId?: string,
-    extra?: ToolApprovalDecisionExtra, // DALTON-HOOK(personal-integrations)
+    extra?: ToolApprovalDecisionExtra & { terms?: Record<string, unknown> }, // DALTON-HOOK(personal-integrations)
   ) => {
     settleToolApproval(approvalId, interruptId, position, { approved: true, ...extra }, attemptId);
   }, [settleToolApproval]);

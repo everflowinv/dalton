@@ -139,6 +139,22 @@ async def get_slices_at(
             return [_stored(r) for r in await cur.fetchall()]
 
 
+async def get_turn_spans(thread_id: str) -> dict[str, str]:
+    """A thread's settled turns as last checkpoint to first, whatever code cut
+    them: the branch walk steps over a turn by its span."""
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "SELECT tail_checkpoint_id, input_checkpoint_id FROM turn_slices "
+                "WHERE conversation_thread_id = %s::uuid",
+                (thread_id,),
+            )
+            return {
+                r["tail_checkpoint_id"]: r["input_checkpoint_id"]
+                for r in await cur.fetchall()
+            }
+
+
 async def _write_many(sql: str, params: list[tuple[Any, ...]], what: str, *, thread_id: str | None = None, expected_purge_gen: int | None = None) -> None:  # DALTON-HOOK(personal-integrations)
     if thread_id is not None and expected_purge_gen is not None:  # DALTON-HOOK(personal-integrations)
         from src.dalton.services.purge_fence import write_many_fenced

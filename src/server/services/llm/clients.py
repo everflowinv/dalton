@@ -114,29 +114,19 @@ async def _resolve_custom_model_byok(
         saved = raw.strip() if isinstance(raw, str) and raw.strip() else None
         return saved or mc.get_provider_info(fallback_provider).get("base_url")
 
-    # 1. Model name is itself a custom sub-provider with a key
-    cp_by_name = await user_models.get_custom_provider_config(
-        cp_owner_id, model_name, _pref_cache=cp_pref_cache
-    )
-    if cp_by_name:
-        byok_config = await stored_key(user_id, model_name, _byok_cache=_byok_cache)
+    # 1. and 2. The model name, then the provider field, as a custom sub-provider
+    for slug in (model_name, provider):
+        custom_provider = await user_models.get_custom_provider_config(
+            cp_owner_id, slug, _pref_cache=cp_pref_cache
+        )
+        if not custom_provider:
+            continue
+        byok_config = await stored_key(user_id, slug, _byok_cache=_byok_cache)
         if byok_config:
-            parent = cp_by_name["parent_provider"]
-            base_url = _effective_base_url(byok_config, parent)
-            custom_config = user_models.route_custom_entry(custom_config, cp_by_name, mc)
-            return byok_config, base_url, custom_config, model_name
-
-    # 2. Provider field is a custom sub-provider (DALTON-HOOK(team-credentials): read from cp_owner_id)
-    cp_by_provider = await user_models.get_custom_provider_config(
-        cp_owner_id, provider, _pref_cache=cp_pref_cache
-    )
-    if cp_by_provider:
-        byok_config = await stored_key(user_id, provider, _byok_cache=_byok_cache)
-        if byok_config:
-            parent = cp_by_provider["parent_provider"]
+            parent = custom_provider["parent_provider"]
             base_url = _effective_base_url(byok_config, parent)  # DALTON-HOOK(team-credentials)
-            custom_config = user_models.route_custom_entry(custom_config, cp_by_provider, mc)
-            return byok_config, base_url, custom_config, provider
+            custom_config = user_models.route_custom_entry(custom_config, custom_provider, mc)
+            return byok_config, base_url, custom_config, slug
 
     # 3. System provider — walk [provider → parent → sibling variants] for a
     #    stored key. The sibling step covers the mirror case where a custom
@@ -1214,11 +1204,6 @@ async def _resolve_fallback_clients(
     price, so a fallback runs it only where its own settings say Fast too.
     """
     fallback_models = config.llm.fallback or []
-    if not fallback_models:
-        config.fallback_llm_clients = []
-        config.fallback_llm_names = []
-        return
-
     platform_ok = not is_own_key_turn(config)
     # Persistent is the main model's mode on this thread, never a fallback's:
     # a fallback serves subagents too, and a hosted thread runs it only from

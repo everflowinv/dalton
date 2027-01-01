@@ -943,16 +943,16 @@ async def test_long_window_preserves_warm_420d_builtins_and_fetch_guards(
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (to_date, is_index, user_id)
         daily_calls.append((symbol, from_date))
         # Distinguish 420-day vs >420-day lookback request
         if from_date and (date.today() - date.fromisoformat(from_date)).days > 450:
-            return bars_850
-        return bars_420
+            return bars_850, "yfinance", False
+        return bars_420, "yfinance", False
 
     mkt_prov.get_snapshots.side_effect = _snaps
-    mkt_prov.get_daily.side_effect = _daily
+    mkt_prov.get_daily_with_source.side_effect = _daily
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -1427,12 +1427,12 @@ async def test_watchlist_chat_tools_validation_range52w_and_mounting_gate(
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
-        return {"NVDA": nvda_bars, "AAPL": aapl_bars, "TLT": tlt_bars}.get(symbol, [])
+        return {"NVDA": nvda_bars, "AAPL": aapl_bars, "TLT": tlt_bars}.get(symbol, []), "yfinance", False
 
     mkt_prov.get_snapshots.side_effect = _snaps
-    mkt_prov.get_daily.side_effect = _daily
+    mkt_prov.get_daily_with_source.side_effect = _daily
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -1584,18 +1584,18 @@ async def test_300_symbols_hot_cold_and_429_rate_limit_with_custom_columns(
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
         active_bar_fetches["cur"] += 1
         active_bar_fetches["peak"] = max(active_bar_fetches["peak"], active_bar_fetches["cur"])
         try:
             await asyncio.sleep(0.002)
-            return tlt_bars if symbol == "TLT" else bars_map.get(symbol, [])
+            return (tlt_bars if symbol == "TLT" else bars_map.get(symbol, [])), "yfinance", False
         finally:
             active_bar_fetches["cur"] -= 1
 
     mkt_cold.get_snapshots.side_effect = _cold_snaps
-    mkt_cold.get_daily.side_effect = _cold_daily
+    mkt_cold.get_daily_with_source.side_effect = _cold_daily
     orig_resolve_provider = metrics_mod._resolve_provider_and_key
     monkeypatch.setattr(
         metrics_mod,
@@ -1634,7 +1634,7 @@ async def test_300_symbols_hot_cold_and_429_rate_limit_with_custom_columns(
 
     # --- Scenario B: Hot cache (zero upstream calls) ---
     mkt_cold.get_snapshots.reset_mock()
-    mkt_cold.get_daily.reset_mock()
+    mkt_cold.get_daily_with_source.reset_mock()
     t0_hot = time.perf_counter()
     res_hot = await svc.get_metrics_for_user(
         "bench_user",
@@ -1646,7 +1646,7 @@ async def test_300_symbols_hot_cold_and_429_rate_limit_with_custom_columns(
     assert len(res_hot["items"]) == 300
     assert res_hot["pending_symbols"] == []
     assert mkt_cold.get_snapshots.call_count == 0
-    assert mkt_cold.get_daily.call_count == 0
+    assert mkt_cold.get_daily_with_source.call_count == 0
     assert all(
         res_hot["items"][s]["custom_columns"]["corr_tlt_252d"] is not None
         for s in tickers
@@ -1674,14 +1674,14 @@ async def test_300_symbols_hot_cold_and_429_rate_limit_with_custom_columns(
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
         if symbol in throttled:
             raise RuntimeError("HTTP 429 Too Many Requests")
-        return tlt_bars if symbol == "TLT" else bars_map.get(symbol, [])
+        return (tlt_bars if symbol == "TLT" else bars_map.get(symbol, [])), "yfinance", False
 
     mkt_429.get_snapshots.side_effect = _snaps_429
-    mkt_429.get_daily.side_effect = _daily_429
+    mkt_429.get_daily_with_source.side_effect = _daily_429
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -1978,12 +1978,12 @@ async def test_r3_item7_wait_for_cold_false_long_bars_and_benchmark_cold_to_warm
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
         await warmup_gate.wait()
-        return tlt_long if symbol == "TLT" else bars_long
+        return (tlt_long if symbol == "TLT" else bars_long), "yfinance", False
 
-    mkt_prov.get_daily.side_effect = _daily_gated
+    mkt_prov.get_daily_with_source.side_effect = _daily_gated
     mkt_prov.get_snapshots.return_value = []
     monkeypatch.setattr(
         metrics_mod,
@@ -2388,12 +2388,12 @@ async def test_r4_item5_timeout_during_benchmark_warmup_populates_pending_and_re
         to_date: str | None = None,
         is_index: bool = False,
         user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
         await warmup_gate.wait()
-        return tlt_bars if symbol == "TLT" else nvda_bars
+        return (tlt_bars if symbol == "TLT" else nvda_bars), "yfinance", False
 
-    mkt_prov.get_daily.side_effect = _daily_gated
+    mkt_prov.get_daily_with_source.side_effect = _daily_gated
     mkt_prov.get_snapshots.return_value = []
     monkeypatch.setattr(
         metrics_mod,

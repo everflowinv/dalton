@@ -40,7 +40,7 @@ _VENDOR_DIRS = {f".{d}-plugin": d for d in _VENDOR_DIALECTS}
 
 # A plugin root deeper than this is noise (the example marketplaces nest at
 # most two levels); the candidate cap is a runaway guard, not a real limit —
-# the archive layer already caps members at 2000.
+# the archive layer already caps members (``archive.MAX_MEMBERS``).
 MAX_ROOT_DEPTH = 6
 MAX_CANDIDATES = 200
 
@@ -77,7 +77,7 @@ class PluginCandidate:
     source_url: str | None = None
 
 
-def _read_json(raw: bytes) -> Any:
+def read_json(raw: bytes) -> Any:
     """A document someone else wrote, or None when it does not read.
 
     Past malformed text, the parser gives up on a number too long to convert
@@ -112,7 +112,7 @@ def _encodable(value: Any) -> Any:
 def _manifest_preview(raw: bytes) -> tuple[str | None, str | None, str | None]:
     """(name, description, version), best-effort — a broken manifest still
     lists, and fails properly only once actually selected."""
-    doc = _read_json(raw)
+    doc = read_json(raw)
     if not isinstance(doc, dict):
         return None, None, None
 
@@ -134,7 +134,7 @@ def read_marketplace_index(files: dict[str, bytes]) -> dict[str, Any] | None:
         raw = files.get(path)
         if raw is None:
             continue
-        doc = _read_json(raw)
+        doc = read_json(raw)
         if isinstance(doc, dict) and isinstance(doc.get("plugins"), list):
             return {
                 **doc,

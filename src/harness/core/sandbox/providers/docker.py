@@ -6,7 +6,8 @@ supported:
 * **tar mode** (default) -- files are transferred via the Docker
   ``put_archive`` / ``get_archive`` API.
 * **bind-mount mode** (``dev_mode=True``) -- a host directory is mounted
-  into the container so the host filesystem can be used directly. Each
+  into the container so the host filesystem can be used directly, for paths
+  under the working directory; the rest go as in tar mode. Each
   container gets a folder of its own under ``host_work_dir``, and the server
   never follows a link the sandbox made out of it. Only an open-source server
   runs it: a sandbox shares that folder with the server's own host.
@@ -38,6 +39,7 @@ from harness.core.sandbox._defaults import sandbox_thread_env
 from harness.core.sandbox.providers._docker_host_files import (
     _host_open,
     _host_write,
+    _in_host_folder,
     make_work_folder,
 )
 from harness.core.sandbox.providers._docker_image import ensure_image
@@ -338,7 +340,6 @@ class DockerRuntime(ExecSessionRuntime):
         self._server_address = server_address
         self._server_port_map: dict[int, int] = server_port_map or {}
         self._port_map: dict[int, int] = {}  # agent port → container proxy port
-        self._forwarder_pids: dict[int, str] = {}  # container proxy port → socat PID
         # agent port → its setup in flight, so a second ask for the target
         # waits for that setup's verdict instead of taking its reservation.
         self._port_pending: dict[int, asyncio.Future[int]] = {}
@@ -377,7 +378,6 @@ class DockerRuntime(ExecSessionRuntime):
             info, self._proxy_ports, self._server_address
         )
         self._port_map.clear()
-        self._forwarder_pids.clear()
         self._port_pending.clear()
         self._ports_generation += 1
 
@@ -545,24 +545,29 @@ class DockerRuntime(ExecSessionRuntime):
 
     # -- File I/O --
 
+    def _host_folder_for(self, path: str) -> str | None:
+        """The host folder *path* is read and written in, or None where it is
+        the container's alone."""
+        if self._dev_mode and self._host_work_dir and _in_host_folder(self._working_dir, path):
+            return self._host_work_dir
+        return None
+
     async def upload_file(self, content: bytes, dest_path: str) -> None:
-        if self._dev_mode and self._host_work_dir:
-            _host_write(self._host_work_dir, self._working_dir, dest_path, content)
+        if (host_folder := self._host_folder_for(dest_path)) is not None:
+            _host_write(host_folder, self._working_dir, dest_path, content)
         else:
             await self._tar_upload(dest_path, content)
 
     async def upload_files(self, files: list[tuple[bytes | str, str]]) -> None:
-        if self._dev_mode and self._host_work_dir:
-            for source, dest in files:
-                data = _read_source(source)
-                _host_write(self._host_work_dir, self._working_dir, dest, data)
-            return
-
-        # Tar mode: batch all files into a single tar + one put_archive call.
+        # Outside the host folder: batch all files into a single tar + one
+        # put_archive call.
         prepared: list[tuple[bytes, str]] = []
         parent_dirs: set[str] = set()
         for source, dest in files:
             data = _read_source(source)
+            if (host_folder := self._host_folder_for(dest)) is not None:
+                _host_write(host_folder, self._working_dir, dest, data)
+                continue
             prepared.append((data, dest))
             parent = os.path.dirname(dest)
             if parent:
@@ -583,11 +588,11 @@ class DockerRuntime(ExecSessionRuntime):
         await self._container.put_archive("/", _upload_tar(prepared, uid, gid))
 
     async def download_file_stream(self, path: str) -> AsyncIterator[bytes]:
-        if not (self._dev_mode and self._host_work_dir):
+        if (host_folder := self._host_folder_for(path)) is None:
             async for chunk in super().download_file_stream(path):
                 yield chunk
             return
-        fd = _host_open(self._host_work_dir, self._working_dir, path, os.O_RDONLY)
+        fd = _host_open(host_folder, self._working_dir, path, os.O_RDONLY)
         with os.fdopen(fd, "rb") as f:
             while chunk := await asyncio.to_thread(f.read, STREAM_CHUNK_BYTES):
                 yield chunk
@@ -748,7 +753,6 @@ class DockerRuntime(ExecSessionRuntime):
         for port, (state, target) in rows.items():
             if state == "listen" and target == target_port and port not in used:
                 self._port_map[target_port] = port
-                self._forwarder_pids[port] = ""
                 logger.info(
                     "Proxy port adopted", target_port=target_port, proxy_port=port
                 )
@@ -773,7 +777,6 @@ class DockerRuntime(ExecSessionRuntime):
         # Reserve immediately to prevent concurrent coroutines from picking
         # the same proxy port (multiple awaits follow).
         self._port_map[target_port] = proxy_port
-        self._forwarder_pids[proxy_port] = ""  # mark in-progress
 
         try:
             # Write a minimal Python TCP proxy as fallback when socat is unavailable
@@ -830,15 +833,12 @@ class DockerRuntime(ExecSessionRuntime):
                 raise _PortTakenError(
                     f"Preview port {proxy_port} was taken by another forwarder"
                 )
-
-            self._forwarder_pids[proxy_port] = pid
         except BaseException:
             # On a cancel too: a reservation left behind hands every later ask
             # a port nothing listens on. Unless a start reset the maps, which
             # took this one with them and may have let another take the port.
             if self._ports_generation == generation:
                 del self._port_map[target_port]
-                del self._forwarder_pids[proxy_port]
             raise
 
         logger.info(
@@ -896,8 +896,6 @@ class DockerRuntime(ExecSessionRuntime):
         """
         if cls._server_side_host is not None:
             return cls._server_side_host
-
-        import asyncio
 
         loop = asyncio.get_running_loop()
         try:
@@ -974,9 +972,6 @@ class DockerRuntime(ExecSessionRuntime):
         await self._container.put_archive(
             "/", _upload_tar([(content, dest_path)], uid, gid)
         )
-
-    # -- Internal: bind-mount file I/O --
-
 
 
 # ---------------------------------------------------------------------------
@@ -1690,11 +1685,6 @@ def _upload_tar(entries: Sequence[tuple[bytes, str]], uid: int, gid: int) -> byt
             finally:
                 reader.close()
     return buf.getvalue()
-
-
-def _shell_escape(value: str) -> str:
-    """Shell-escape a value for use in an export command."""
-    return "'" + value.replace("'", "'\\''") + "'"
 
 
 def _is_container_gone(exc: Exception) -> bool:

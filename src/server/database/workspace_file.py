@@ -14,6 +14,7 @@ from psycopg.errors import LockNotAvailable
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.database.home_workspace import excluding_stand_in
 from src.server.database.pool import get_db_connection
 from src.server.database.session_lock import release_session_lock
 from src.server.database.sql_fences import FENCE_LIVE_WORKSPACE
@@ -31,6 +32,20 @@ _SYNC_LOCK_NS = "WSFILES_SYNC"
 # wedged; a bounded wait keeps a stuck holder from pinning every later sync's
 # pool slot behind it.
 SYNC_LOCK_WAIT = "120s"
+
+_CONTENT_COLUMNS = """
+    workspace_file_id, workspace_id, file_path, file_name,
+    file_size, content_hash, content_text, content_binary,
+    blob_sha256, pack_sha256, pack_offset, mime_type, is_binary, permissions,
+    sandbox_modified_at, created_at, updated_at,
+    kind, symlink_target
+"""
+_METADATA_COLUMNS = """
+    workspace_file_id, workspace_id, file_path, file_name,
+    file_size, content_hash, mime_type, is_binary, permissions,
+    sandbox_modified_at, created_at, updated_at,
+    kind, symlink_target
+"""
 
 
 # ``file_path`` is VARCHAR(1024), and the unique (workspace_id, file_path) index
@@ -155,21 +170,13 @@ async def bulk_upsert_files(
     count = 0
 
     try:
-
-        async def _execute(c):
-            nonlocal count
+        async with get_db_connection(conn) as c:
             async with c.transaction():
                 async with c.cursor() as cur:
                     for i in range(0, len(params_list), sub_batch_size):
                         batch = params_list[i : i + sub_batch_size]
                         await cur.executemany(sql, batch)
                         count += len(batch)
-
-        if conn:
-            await _execute(conn)
-        else:
-            async with get_db_connection() as c:
-                await _execute(c)
 
         logger.debug(
             f"Bulk upserted {count} files for workspace {workspace_id}"
@@ -218,21 +225,7 @@ async def get_files_for_workspace(
         List of file records as dicts, ordered by file_path ASC
     """
     try:
-        if include_content:
-            columns = """
-                workspace_file_id, workspace_id, file_path, file_name,
-                file_size, content_hash, content_text, content_binary,
-                blob_sha256, pack_sha256, pack_offset, mime_type, is_binary, permissions,
-                sandbox_modified_at, created_at, updated_at,
-                kind, symlink_target
-            """
-        else:
-            columns = """
-                workspace_file_id, workspace_id, file_path, file_name,
-                file_size, content_hash, mime_type, is_binary, permissions,
-                sandbox_modified_at, created_at, updated_at,
-                kind, symlink_target
-            """
+        columns = _CONTENT_COLUMNS if include_content else _METADATA_COLUMNS
 
         filters = "" if all_kinds else "AND kind = 'file'"
         params: list[Any] = [workspace_id]
@@ -248,7 +241,7 @@ async def get_files_for_workspace(
             filters += " AND file_path = ANY(%s)"
             params.append(list(paths))
 
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 SELECT {columns}
@@ -260,14 +253,6 @@ async def get_files_for_workspace(
             )
             results = await cur.fetchall()
             return [dict(r) for r in results]
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                return await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    return await _execute(cur)
 
     except Exception as e:
         logger.error(f"Error getting files for workspace {workspace_id}: {e}")
@@ -294,23 +279,9 @@ async def get_file(
         File record as dict, or None if not found
     """
     try:
-        if include_content:
-            columns = """
-                workspace_file_id, workspace_id, file_path, file_name,
-                file_size, content_hash, content_text, content_binary,
-                blob_sha256, pack_sha256, pack_offset, mime_type, is_binary, permissions,
-                sandbox_modified_at, created_at, updated_at,
-                kind, symlink_target
-            """
-        else:
-            columns = """
-                workspace_file_id, workspace_id, file_path, file_name,
-                file_size, content_hash, mime_type, is_binary, permissions,
-                sandbox_modified_at, created_at, updated_at,
-                kind, symlink_target
-            """
+        columns = _CONTENT_COLUMNS if include_content else _METADATA_COLUMNS
 
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""
                 SELECT {columns}
@@ -319,15 +290,7 @@ async def get_file(
                 """,
                 (workspace_id, file_path),
             )
-            return await cur.fetchone()
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                result = await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    result = await _execute(cur)
+            result = await cur.fetchone()
 
         if result:
             return dict(result)
@@ -350,7 +313,7 @@ async def get_file_locator(
     them. ``mtime_ns`` matches ``get_file_metadata_for_sync``.
     """
 
-    async def _execute(cur):
+    async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
             SELECT file_name, file_size, content_hash, blob_sha256, pack_sha256,
@@ -367,13 +330,6 @@ async def get_file_locator(
         micros = datetime_to_micros(out.pop("sandbox_modified_at"))
         out["mtime_ns"] = micros * 1000 if micros is not None else None
         return out
-
-    if conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            return await _execute(cur)
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            return await _execute(cur)
 
 
 async def get_file_metadata_for_sync(
@@ -396,8 +352,7 @@ async def get_file_metadata_for_sync(
     no finer precision. Either way an exact match means unchanged.
     """
     try:
-
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 SELECT file_path, content_hash, file_size, kind, permissions,
@@ -431,14 +386,6 @@ async def get_file_metadata_for_sync(
                     "mime_type": row["mime_type"],
                 }
             return out
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                return await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    return await _execute(cur)
 
     except Exception as e:
         logger.error(f"Error getting file metadata for workspace {workspace_id}: {e}")
@@ -476,16 +423,10 @@ async def bulk_update_file_stamps(
         for fpath, mtime, permissions in updates
     ]
 
-    async def _execute(c):
+    async with get_db_connection(conn) as c:
         async with c.transaction():
             async with c.cursor() as cur:
                 await cur.executemany(sql, params_list)
-
-    if conn:
-        await _execute(conn)
-    else:
-        async with get_db_connection() as c:
-            await _execute(c)
 
     logger.debug(
         f"Bulk updated mtimes for {len(updates)} files in workspace {workspace_id}"
@@ -584,7 +525,7 @@ async def delete_removed_files(
     try:
         paths_list = list(active_paths)
 
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 DELETE FROM workspace_files f
@@ -593,10 +534,7 @@ async def delete_removed_files(
                   AND f.workspace_id = %(workspace_id)s
                   AND COALESCE(w.dir_name, '') = %(walked_dir_name)s
                   AND NOT (f.file_path = ANY(%(active_paths)s::text[]))
-                  AND (
-                        %(untouched_since)s::timestamptz IS NULL
-                        OR f.updated_at < %(untouched_since)s::timestamptz
-                      )
+                  AND f.updated_at < %(untouched_since)s::timestamptz
                 """,
                 {
                     "workspace_id": workspace_id,
@@ -610,15 +548,7 @@ async def delete_removed_files(
                 # measured 19.6 s against 0.15 s planned with the values.
                 prepare=False,
             )
-            return cur.rowcount
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                deleted = await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    deleted = await _execute(cur)
+            deleted = cur.rowcount
 
         if deleted:
             logger.info(f"Deleted {deleted} removed files for workspace {workspace_id}")
@@ -672,7 +602,7 @@ async def delete_file_rows(
     if not paths:
         return 0
 
-    async def _execute(cur):
+    async with get_db_connection(conn) as conn, conn.cursor() as cur:
         await cur.execute(
             """
             DELETE FROM workspace_files
@@ -682,25 +612,13 @@ async def delete_file_rows(
         )
         return cur.rowcount
 
-    if conn:
-        async with conn.cursor() as cur:
-            return await _execute(cur)
-    async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            return await _execute(cur)
-
 
 async def set_files_scan_mark(
     workspace_id: str, mark: dict[str, Any], *, conn=None
 ) -> None:
     sql = "UPDATE workspaces SET files_scan_mark = %s WHERE workspace_id = %s"
-    if conn:
-        async with conn.cursor() as cur:
-            await cur.execute(sql, (Json(mark), workspace_id))
-        return
-    async with get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(sql, (Json(mark), workspace_id))
+    async with get_db_connection(conn) as conn, conn.cursor() as cur:
+        await cur.execute(sql, (Json(mark), workspace_id))
 
 
 async def mark_files_backed_up(workspace_id: str, *, conn) -> None:
@@ -802,8 +720,7 @@ async def copy_workspace_files(
         Number of rows inserted
     """
     try:
-
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
                 INSERT INTO workspace_files (
@@ -822,15 +739,7 @@ async def copy_workspace_files(
                 """,
                 (dest_id, source_id),
             )
-            return cur.rowcount
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                copied = await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    copied = await _execute(cur)
+            copied = cur.rowcount
 
         if copied:
             logger.info(
@@ -861,8 +770,7 @@ async def get_workspace_total_size(
         Total size in bytes
     """
     try:
-
-        async def _execute(cur):
+        async with get_db_connection(conn) as conn, conn.cursor(row_factory=dict_row) as cur:
             # SUM over a bigint is numeric, which arrives as a Decimal and
             # serializes as a string.
             await cur.execute(
@@ -875,14 +783,6 @@ async def get_workspace_total_size(
             )
             result = await cur.fetchone()
             return result["total_size"]
-
-        if conn:
-            async with conn.cursor(row_factory=dict_row) as cur:
-                return await _execute(cur)
-        else:
-            async with get_db_connection() as conn:
-                async with conn.cursor(row_factory=dict_row) as cur:
-                    return await _execute(cur)
 
     except Exception as e:
         logger.error(f"Error getting total size for workspace {workspace_id}: {e}")
@@ -903,9 +803,60 @@ async def list_files_over(workspace_id: str, max_bytes: int) -> List[tuple[str, 
         return [(r["file_path"], r["file_size"]) for r in await cur.fetchall()]
 
 
-async def get_live_project_sizes_for_computer(computer_id: str) -> List[int]:
-    """Backed-up bytes of each live project on a computer, one entry per project."""
+async def get_backed_up_sizes(workspace_ids: List[str]) -> List[int]:
+    """Backed-up bytes of each of these workspaces, nothing for one with none."""
     async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT SUM(file_size)::bigint AS total_size FROM workspace_files
+                WHERE workspace_id = ANY(%s::uuid[]) GROUP BY workspace_id
+                """,
+                ([str(i) for i in workspace_ids],),
+            )
+            return [r["total_size"] or 0 for r in await cur.fetchall()]
+
+
+async def last_backup_at(computer_id: str) -> Optional[datetime]:
+    """The time every workspace on the computer has a backup from or since."""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT MIN(files_backed_up_at) AS at FROM workspaces
+                WHERE computer_id = %s AND {FENCE_LIVE_WORKSPACE}
+                """,
+                (computer_id,),
+            )
+            return (await cur.fetchone())["at"]
+
+
+async def workspace_never_backed_up(
+    computer_id: str, *, exclude_stand_in: bool = False
+) -> Optional[str]:
+    """The name of a workspace on the computer no backup was ever made of."""
+    stand_in = f"AND {excluding_stand_in('w')}" if exclude_stand_in else ""
+    async with get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                f"""
+                SELECT name FROM workspaces w
+                WHERE w.computer_id = %s AND w.{FENCE_LIVE_WORKSPACE} {stand_in}
+                  AND w.files_backed_up_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM workspace_files f WHERE f.workspace_id = w.workspace_id
+                  )
+                ORDER BY w.created_at LIMIT 1
+                """,
+                (computer_id,),
+            )
+            row = await cur.fetchone()
+            return row["name"] if row else None
+
+
+async def get_live_project_sizes_for_computer(computer_id: str, *, conn=None) -> List[int]:
+    """Backed-up bytes of each live project on a computer, one entry per project."""
+    async with get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 f"""

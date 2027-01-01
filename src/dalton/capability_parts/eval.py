@@ -214,13 +214,6 @@ def is_langsmith_tracing_active(
                 return True
         except Exception:
             pass
-        try:
-            from src.config.settings import is_langsmith_tracing_enabled
-
-            if is_langsmith_tracing_enabled():
-                return True
-        except Exception:
-            pass
     return False
 
 

@@ -44,6 +44,7 @@ src.packs.ServerPart.outbox_alerts: field Callable[[], Mapping[str, OutboxAlert]
 src.packs.ServerPart.outbox_executors: field tuple[Callable[[], None], ...] = ()
 src.packs.ServerPart.pending_work: field Callable[[], PendingWork] | None = None
 src.packs.ServerPart.private_artifact_keys: field tuple[str, ...] = ()
+src.packs.ServerPart.private_tools: field tuple[str, ...] = ()
 src.packs.ServerPart.profile_files: field tuple[str, ...] = ()
 src.packs.ServerPart.services: field tuple[Callable[[], AbstractAsyncContextManager[None]], ...] = ()
 src.packs.ServerPart.settings_changed: field Callable[[frozenset[str]], Awaitable[None]] | None = None
@@ -57,6 +58,7 @@ src.packs.ServerPart.wakeup_handlers: field Callable[[], Mapping[str, WakeupKind
 src.packs.ServerPart.wakeup_kinds: field tuple[str, ...] = ()
 src.packs.TurnIds: dataclass frozen
 src.packs.TurnIds.run_id: required field #4 str
+src.packs.TurnIds.runs_in: field #6 str | None = None
 src.packs.TurnIds.thread_id: required field #3 str
 src.packs.TurnIds.turn_index: required field #5 int
 src.packs.TurnIds.user_id: required field #1 str | None
@@ -73,6 +75,7 @@ src.packs.owner_words: def (*names: str) -> str
 src.packs.pack_tables: def () -> Mapping[str, tuple[str, ...]]
 src.packs.packs_listed: def (config: Mapping[str, Any]) -> tuple[str, ...]
 src.packs.private_artifact_keys: def () -> frozenset[str]
+src.packs.private_tools: def () -> frozenset[str]
 src.packs.refuse_clashes: def (declared_as: Callable[[str], Declared]) -> None
 src.packs.settings_changed: async def (changed: frozenset[str]) -> None
 src.packs.stored_name_problem: def (name: str, width: int) -> str | None
@@ -353,6 +356,8 @@ src.server.pack_api.connectors.Group.rule_gated: field #5 bool = False
 src.server.pack_api.connectors.Group.words: field #4 str = ''
 src.server.pack_api.connectors.Level: protocol
 src.server.pack_api.connectors.Level.value: implement property str
+src.server.pack_api.connectors.PreapprovalScheme: protocol
+src.server.pack_api.connectors.PreapprovalScheme.preapproval_modes: implement method def (self, stored: object, level: Level) -> frozenset[str]
 src.server.pack_api.connectors.Preset: dataclass frozen
 src.server.pack_api.connectors.Preset.description: required field #4 str
 src.server.pack_api.connectors.Preset.exclusive_connection: field #5 bool = False
@@ -378,13 +383,31 @@ src.server.pack_api.db.strip_pg_nul_str: def (value: str | None) -> str | None
 src.server.pack_api.db.try_session_lock: async context manager def (key: str | int) -> AsyncIterator[bool]
 src.server.pack_api.feed: module
 src.server.pack_api.feed.publish_pack_event: async def (user_id: str, pack: str, name: str, /, **fields: Any) -> None
+src.server.pack_api.files: module
+src.server.pack_api.files.DriveNow: dataclass frozen
+src.server.pack_api.files.DriveNow.path: required field #1 Optional[str]
+src.server.pack_api.files.DriveNow.seq: required field #2 Optional[int]
+src.server.pack_api.files.FileCopy: dataclass frozen
+src.server.pack_api.files.FileCopy.drive: field #3 Optional[DriveVersion] = None
+src.server.pack_api.files.FileCopy.file: required field #1 ReadFile
+src.server.pack_api.files.FileCopy.shared: required field #2 bool
+src.server.pack_api.files.NotRead: exception
+src.server.pack_api.files.StoreUnreachable: exception
+src.server.pack_api.files.copies_for: async def (user_id: str, workspace_id: str, paths: Sequence[str], *, each_max: int, total_max: int) -> list[FileCopy]
+src.server.pack_api.files.drive_now: async def (user_id: str, space_id: str, entry_id: str) -> Optional[DriveNow]
+src.server.pack_api.files.keep_file: async def (pack: str, user_id: str, content: bytes, mime_type: str) -> str
+src.server.pack_api.files.keeps_files: def () -> bool
+src.server.pack_api.files.kept_file: async def (pack: str, user_id: str, sha256: str, *, name: str, mime_type: str, download: bool) -> Response
+src.server.pack_api.files.still_reaches: async def (user_id: str, *, space_id: Optional[str] = None, workspace_id: Optional[str] = None) -> bool
 src.server.pack_api.home_fold: module
 src.server.pack_api.home_fold.PackFold: dataclass frozen
 src.server.pack_api.home_fold.PackFold.moves: field #1 Mapping[str, str] = ...
 src.server.pack_api.home_fold.PackFold.prepare: field #3 Callable[[Any, Mapping[str, str]], Awaitable[None]] | None = None
 src.server.pack_api.home_fold.PackFold.stays: field #2 Mapping[str, str] = ...
 src.server.pack_api.http: module
+src.server.pack_api.http.CallWorkspaceId: alias Annotated[str | None, ...]
 src.server.pack_api.http.CurrentUserId: alias Annotated[str, ...]
+src.server.pack_api.http.FromComputer: alias Annotated[bool, ...]
 src.server.pack_api.http.PersonalAgentUserId: alias Annotated[str, ...]
 src.server.pack_api.http.Refusal: exception
 src.server.pack_api.http.pack_refusal: def (pack: str, name: str, message: str, /, *, status_code: int = 409, **fields: Any) -> Refusal
@@ -822,11 +845,14 @@ harness.config.core: module
 harness.config.core.ConfigRefused
 harness.config.core.CoreConfig
 harness.config.core.CredentialedSandboxConfig
+harness.config.core.CustomSizes
 harness.config.core.DaytonaConfig
 harness.config.core.DaytonaV2Config
 harness.config.core.DockerConfig
 harness.config.core.E2BConfig
 harness.config.core.FilesystemConfig
+harness.config.core.IdleStays
+harness.config.core.IdleStopConfig
 harness.config.core.KindsInReach
 harness.config.core.LocalConfig
 harness.config.core.LoggingConfig
@@ -851,6 +877,7 @@ harness.config.core.host_arguments_refusal
 harness.config.core.identity_headers_refusal
 harness.config.core.kind_availability
 harness.config.core.kind_refusals
+harness.config.core.tier_size
 harness.config.core.validate_sandbox_api_keys
 harness.config.ensure_config_dir
 harness.config.expand_headers
@@ -972,6 +999,7 @@ harness.core.sandbox.SandboxGoneError
 harness.core.sandbox.SandboxTransientError
 harness.core.sandbox.SkillDelivery
 harness.core.sandbox.SyncResult
+harness.core.sandbox.TranscriptSearch
 harness.core.sandbox._DaytonaRetryPolicy
 harness.core.sandbox._hash_dict
 harness.core.sandbox._resolve_local_path
@@ -1064,6 +1092,7 @@ harness.core.sandbox.providers.ssh_errors.connect_failure
 harness.core.sandbox.providers.ssh_errors.not_connected_reason
 harness.core.sandbox.providers.ssh_errors.unreachable_computer_id
 harness.core.sandbox.runtime: module
+harness.core.sandbox.runtime.DiskCopyTooLarge
 harness.core.sandbox.runtime.ExecResult
 harness.core.sandbox.runtime.HostUnavailablePolicy
 harness.core.sandbox.runtime.MetricSample
@@ -1071,6 +1100,7 @@ harness.core.sandbox.runtime.PreviewInfo
 harness.core.sandbox.runtime.PreviewPortInUse
 harness.core.sandbox.runtime.RuntimeState
 harness.core.sandbox.runtime.SandboxAllocation
+harness.core.sandbox.runtime.SandboxCostHour
 harness.core.sandbox.runtime.SandboxFailureKind
 harness.core.sandbox.runtime.SandboxGoneError
 harness.core.sandbox.runtime.SandboxHostLostError
@@ -1083,6 +1113,7 @@ harness.core.sandbox.runtime.SandboxTransientError
 harness.core.sandbox.runtime.SessionCommandResult
 harness.core.sandbox.runtime.SessionState
 harness.core.sandbox.runtime.StreamProcess
+harness.core.sandbox.unanswered_code
 harness.core.session: module
 harness.core.session.EgressBinding
 harness.core.session.Session
@@ -1124,6 +1155,7 @@ src.packs.owner_words
 src.packs.pack_tables
 src.packs.packs_listed
 src.packs.private_artifact_keys
+src.packs.private_tools
 src.packs.refuse_clashes
 src.packs.settings_changed
 src.packs.stored_name_problem

@@ -6,8 +6,9 @@ import { usePreferences } from '@/hooks/usePreferences';
 import { PREFERENCE_MUTATION_KEY } from '@/hooks/useUpdatePreferences';
 import { useTranslation } from 'react-i18next';
 import { useToast } from '@/components/ui/use-toast';
+import { PREFERENCES_CHANNEL } from '@/lib/preferencesChannel';
 import { queryKeys } from '@/lib/queryKeys';
-import { BROADCAST_CHANNEL, useDashboardPrefsWriter } from './dashboardPrefsWriter';
+import { useDashboardPrefsWriter } from './dashboardPrefsWriter';
 import { migrateDashboardPrefs } from './migrations';
 import { defaultLayout, getPreset, type PresetId } from '../presets';
 import type { DashboardPrefs } from '../types';
@@ -28,7 +29,7 @@ function isDashboardWrite(variables: unknown): boolean {
 }
 
 export function useDashboardPrefs() {
-  const { preferences, isLoading, isLoaded } = usePreferences();
+  const { preferences, isLoaded } = usePreferences();
   const { writeDashboardPrefs, isPending } = useDashboardPrefsWriter();
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -40,12 +41,14 @@ export function useDashboardPrefs() {
   const stored = useMemo(() => saved ?? (user ? initialGrid() : defaultLayout()), [saved, user]);
 
   const [local, setLocal] = useState<DashboardPrefs>(stored);
-  const storedRef = useRef<DashboardPrefs>(stored);
   const pendingTimer = useRef<number | null>(null);
   // An adjustment made while a write is saving, kept on the page until that
   // write lands (see `update`).
   const heldAdjust = useRef(false);
-  const bcRef = useRef<BroadcastChannel | null>(null);
+  // The last write was rejected, so an adjustment is not sent on its own until
+  // one lands. The grid makes it again on the layout a rejected write is rolled
+  // back to, and sent each time it would go round for as long as writes fail.
+  const lastRejected = useRef(false);
   // Whether a dashboard write is saving. The observer's `isPending` reaches a
   // render a beat after the write starts (TanStack batches its notifications),
   // and the grid can adjust a layout in between; the mutation cache knows at
@@ -87,8 +90,7 @@ export function useDashboardPrefs() {
   // refetchOnWindowFocus already covers the alt-tab case for those.
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const chan = new BroadcastChannel(BROADCAST_CHANNEL);
-    bcRef.current = chan;
+    const chan = new BroadcastChannel(PREFERENCES_CHANNEL);
     chan.onmessage = (e: MessageEvent) => {
       if ((e.data as { type?: string } | null)?.type !== 'updated') return;
       if (pendingTimer.current === null && !writingNow()) {
@@ -99,10 +101,7 @@ export function useDashboardPrefs() {
         replayPendingRef.current = true;
       }
     };
-    return () => {
-      chan.close();
-      bcRef.current = null;
-    };
+    return () => chan.close();
   }, [queryClient]);
 
   const flush = useCallback(
@@ -129,13 +128,17 @@ export function useDashboardPrefs() {
         fallbackOther: preferences === null
           ? undefined
           : ((preferences as { other_preference?: Record<string, unknown> }).other_preference ?? null),
-        onSuccess: runReplay,
+        onSuccess: () => {
+          lastRejected.current = false;
+          runReplay();
+        },
         onError: () => {
           // Server rejected the write. The refetch after it settles brings the
           // server copy back over local; tell the user their change didn't stick.
           // An adjustment held for it goes too: the grid makes it again on
           // the layout it is given back.
           heldAdjust.current = false;
+          lastRejected.current = true;
           toast({
             variant: 'destructive',
             title: t('dashboard:saveFailed'),
@@ -158,7 +161,6 @@ export function useDashboardPrefs() {
   // copy, need not change `stored` again.
   const saveLocal = useEffectEvent(() => flush(local));
   useEffect(() => {
-    storedRef.current = stored;
     if (pendingTimer.current !== null || writing()) return;
     // A held adjustment still standing means the write landed (a rejected one
     // drops it), so it is saved now, on top of that write.
@@ -175,7 +177,8 @@ export function useDashboardPrefs() {
    * its widgets' bounds, a cell fitted to its content) rather than one the
    * reader made. On a saved layout it saves like any other; on the unsaved
    * default it stays on the page, so viewing the default never writes it, and
-   * the reader's first edit saves it whole.
+   * the reader's first edit saves it whole. After a rejected write it stays
+   * there too, until the next edit that lands.
    */
   const update = useCallback(
     (
@@ -196,11 +199,12 @@ export function useDashboardPrefs() {
       // An adjustment joins an edit waiting to save. With none waiting, it
       // is not saved on its own while a write is saving: it waits for that
       // write and is saved if it lands, so a rejected write is never sent
-      // again under it. On the unsaved default it stays on the page.
+      // again under it. On the unsaved default, or after a rejected write, it
+      // stays on the page.
       if (opts?.adjust && pendingTimer.current === null) {
         const held = writing();
         if (held) heldAdjust.current = true;
-        if (held || !saved) {
+        if (held || !saved || lastRejected.current) {
           setLocal(apply);
           return;
         }
@@ -270,8 +274,6 @@ export function useDashboardPrefs() {
   return {
     prefs: local,
     isDefault: !saved,
-    stored: storedRef.current,
-    isLoading,
     /** Whether the saved copy has been read, so an edit can be saved. */
     editable: isLoaded,
     update,

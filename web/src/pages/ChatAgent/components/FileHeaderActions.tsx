@@ -24,6 +24,7 @@ import { exportServedPdf, isWeChatBrowser } from './viewers/html/useHtmlActions'
 import { isShareDownloadHandled } from '@/lib/dalton/shareFileGuard'; // DALTON-HOOK(share-redaction)
 import { useServedHtml } from './viewers/html/useServedHtml';
 import { artifactPathKey, useArtifactBinding, useArtifactRecord } from '@/hooks/useArtifact'; // DALTON-HOOK(mobile-web)
+import { useCopied } from '@/hooks/useCopied';
 import { targetFor as artifactTargetFor } from '@/lib/artifactTarget';
 // DALTON-HOOK(monitors): inspect bound monitor visibility so historical public monitors show stop-share entry
 import { queryKeys } from '@/lib/queryKeys';
@@ -47,9 +48,6 @@ const FALLBACK_MONITOR_QUERY_CLIENT = new QueryClient({
 
 // --- File type detection helpers ---
 
-/** The one extension and HTML readers; re-exported so this module's callers keep one import. */
-export { fileExtension as getFileExtension, isHtmlFile };
-
 export function isMarkdownFile(filePath: string, mime: string | null): boolean {
   return fileExtension(filePath) === 'md' || (mime?.includes('markdown') ?? false);
 }
@@ -68,7 +66,6 @@ interface FileHeaderActionsProps {
   selectedFile: string | null;
   isEditing: boolean;
   workspaceId: string;
-  fileContent: string | null;
   fileMime: string | null;
   canEdit: boolean;
   onStartEdit: () => void;
@@ -201,7 +198,6 @@ function FileHeaderActions({
   selectedFile,
   isEditing,
   workspaceId,
-  fileContent: _fileContent,
   fileMime,
   canEdit,
   onStartEdit,
@@ -235,7 +231,7 @@ function FileHeaderActions({
   const downloadPending = useDownloadState(
     selectedFile ? workspaceDownloadKey(workspaceId, selectedFile) : null,
   ) !== 'idle';
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied(2000);
   // Server PDF renders take seconds; ignore re-entry while one is in flight.
   const pdfInFlight = useRef(false);
   const [pdfScale, setPdfScale] = useState(1);
@@ -282,8 +278,7 @@ function FileHeaderActions({
       // Fetch full content to avoid copying truncated text for large files
       const { content } = await readFileFullFn(workspaceId, selectedFile);
       await copyText(content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      markCopied();
     } catch {
       toast({ description: t('filePanel:copyFailed'), variant: 'destructive' });
     }

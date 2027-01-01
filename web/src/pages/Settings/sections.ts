@@ -115,7 +115,7 @@ interface SettingsGroup<S extends Section = Section> {
   labelKey: string;
   sections: readonly S[];
   /** Where the account portal's pages for the account itself join the
-   *  group, and the portal's other groups follow it. */
+   *  group. The portal's other groups come after every group here. */
   portalAfter?: S;
   /** Base's own place for them, where a pack moved them after a section of its own. */
   basePortalAfter?: S;
@@ -288,7 +288,7 @@ export function sectionOffered(
 }
 
 /** The rail's groups. `portalAfter` is where the account portal's pages for
- *  the account itself join the group, and the portal's other groups follow it. */
+ *  the account itself join the group; its other groups are the rail's last. */
 export const GROUPS: readonly SettingsGroup[] = merged.groups;
 
 /**
@@ -393,6 +393,7 @@ const BASE_SETTINGS = {
       'computers:computer.rename',
     ],
   },
+  computerReadiness: { section: 'computers', anchor: 'computer-readiness', labelKey: 'settings:computers.readiness.title', descKey: 'settings:computers.readiness.desc', alsoKeys: ['settings:computers.readiness.saver', 'settings:computers.readiness.ready'] },
   newComputer: { section: 'computers', anchor: 'new-computer', labelKey: 'computer.newComputer' },
   modelAccess: { section: 'model', anchor: 'model-access', labelKey: 'modelAccess.title', descKey: 'models:modelAccess.description' },
   defaultModels: { section: 'model', anchor: 'default-models', labelKey: 'settings:defaultModels', descKey: 'settings:defaultModelsDesc', keywords: '系统默认模型 默认模型 default models' },

@@ -71,7 +71,6 @@ import {
   routeStopAction,
   compactionErrorCode,
   isUserStoppedCompaction,
-  shouldClearCompactingFlag,
   isManualCompactionInFlight,
 } from '../utils/compactionControl';
 import './FilePanel.css';
@@ -153,21 +152,27 @@ import { ErrorBanner } from '@/components/ui/error-banner';
 import { motion, AnimatePresence } from '@/lib/framer';
 import { DURATION, EASE_COLLAPSE, SPRING_FOLD, TWEEN } from '@/lib/motion';
 import { MobileBottomSheet } from '@/components/ui/mobile-bottom-sheet';
-import { preloadableLazy } from '@/lib/lazyWithMotion';
+import { importAgain } from '@/lib/importAgain';
+import { lazyView, preloadableLazy, useViewLoaded } from '@/lib/lazyWithMotion';
 
 
 
 // Preloadable: a lazy panel suspends on its first render even with its code
 // in, and its boundary's 300ms reveal throttle left a preloaded panel blank.
 // DALTON-HOOK(monitors): FilePanel reaches PublishDialog ('monitors')
-const FilePanel = preloadableLazy(withCopy(() => import('./FilePanel'), ['monitors', 'publish', ...__PACK_COPY_FILE_PANEL__]));
+const FilePanel = preloadableLazy(withCopy(importAgain(() => import('./FilePanel')), ['monitors', 'publish', ...__PACK_COPY_FILE_PANEL__]));
 const loadFilePanel = FilePanel.preload;
+/** The panel once its code is in, and `loading` until then. Hovering its button
+ *  loads it ahead, but an agent that opens it mid-reply comes with no hover. */
+function PanelOnceLoaded({ loading = null, children }: { loading?: React.ReactNode; children: React.ReactNode }): React.ReactNode {
+  return useViewLoaded(FilePanel) ? children : loading;
+}
 // The panel opens on the fold spring, which leaves the chat's edge almost
 // where it was for the first frames, and shuts on the collapse curve, as a
 // fold does, the fade outrunning it.
 const PANEL_OPEN = { width: SPRING_FOLD, opacity: TWEEN.quick };
 const PANEL_EXIT = { width: 0, opacity: 0, transition: { width: { duration: DURATION.fold, ease: EASE_COLLAPSE }, opacity: TWEEN.exit } };
-const DetailPanel = React.lazy(() => import('./DetailPanel'));
+const DetailPanel = lazyView(importAgain(() => import('./DetailPanel')));
 const PreviewViewer = React.lazy(() => import('./viewers/PreviewViewer'));
 
 import type { SendOptions } from '../session/types';
@@ -190,6 +195,7 @@ import { ChatRestoreOffer } from './chatView/ChatRestoreOffer';
 import { useToolCallAnnouncer } from './chatView/useToolCallAnnouncer';
 import { MobileNavDrawer } from './chatView/MobileNavDrawer';
 import { useChatScroll } from './chatView/useChatScroll';
+import { resolveScrollViewport } from '../utils/scrollDom';
 import { useThreadOpenShown } from './chatView/useThreadOpenShown';
 import { useStreamFollow } from './chatView/transcriptFollow';
 import { OlderHistoryRow } from './chatView/OlderHistoryRow';
@@ -709,7 +715,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     subagentScrollRoot,
     subagentPane,
     takeTabPlace,
-    getScrollContainer,
     pinToBottom,
     saveScrollPosition,
     jumpPill,
@@ -740,12 +745,12 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const { handleSendMessage, handleEditMessage, handleRegenerate, handleRetry } = useTranscriptFollow(
     { ...chat, ...summarized },
     scroll.follow,
-    () => getScrollContainer(scrollAreaRef),
+    () => resolveScrollViewport(scrollAreaRef.current),
     replyScroll,
   );
   // Older turns of a paged thread, asked for as the reader nears the top and
   // landed under a hold on what they are reading.
-  const getMainScrollRoot = useCallback(() => getScrollContainer(scrollAreaRef), [getScrollContainer, scrollAreaRef]);
+  const getMainScrollRoot = useCallback(() => resolveScrollViewport(scrollAreaRef.current), [scrollAreaRef]);
   // The jump pill carries the running turn's mark while its end is out of sight.
   const composerElRef = useRef<HTMLDivElement | null>(null);
   const getComposer = useCallback(() => composerElRef.current, []);
@@ -1242,7 +1247,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     // Snapshot the generation BEFORE the await so a superseded compaction's late
     // settlement leaves the active one's isCompacting flag alone (RT#2).
     const clearIfCurrent = (myGeneration: number) => {
-      if (shouldClearCompactingFlag(myGeneration, compactionGenerationRef.current)) {
+      if (myGeneration === compactionGenerationRef.current) {
         setIsCompacting(false);
       }
     };
@@ -1306,7 +1311,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
     }
   }, [currentThreadId, threadId, setIsCompacting, forThread, isCompacting, isLoading, t, planReader, queryClient]);
 
-  // Show sidebar at the start of each backend response (streaming)
   // Auto-refresh workspace files when agent finishes (isLoading transitions true→false)
   const prevLoadingRef = useRef(false);
   useEffect(() => {
@@ -1726,9 +1730,6 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   const handleAddPanelContext = usePanelContext(handleAddContext, { otherId: filePanelWorkspaceId, folders: chatFolders });
 
   const msgAreaRef = useRef<HTMLDivElement>(null);
-  // Collapse avatars when the messages column is too narrow to comfortably
-  // accommodate them (mobile, side panels, etc.). 640px matches the visual
-  // breakpoint where avatar gutters start crowding the message bubble.
 
   const scrollThreadToTop = useCallback(() => {
     if (activeAgentId === 'main') toTop();
@@ -1920,7 +1921,7 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
       });
     }
     prevIsActiveRef.current = isActive;
-  }, [isActive, getScrollContainer, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
+  }, [isActive, currentThreadId, threadId, pinToBottom, handleNavMinimize, isNearBottomRef, restoredForThreadRef]);
 
   const feedThreadId = currentThreadId || threadId;
   const computerHold = useComputerHold({
@@ -1999,6 +2000,47 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
   }
 
   // DALTON-HOOK(channel-deep-links): pass active/workspaceId/onOpenPackTab so pack providers can consume deep links
+  // One panel, laid out as a mobile sheet or beside the chat.
+  const filePanelProps = {
+    workspaceId: panelWorkspaceId,
+    threadId: panelThreadId,
+    chatKey: panelChatKey,
+    isActive,
+    onClose: () => { setRightPanelType(null); popPanelHistory(); },
+    onLeaveGuardChange: handleFilesLeaveGuardChange,
+    onActiveTabKindChange: handleActiveTabKindChange,
+    target: panelTarget,
+    onTargetHandled: handleTargetHandled,
+    onTargetMemoryHandled: handleTargetMemoryHandled,
+    onOpenPage: handleOpenPage,
+    onOpenSubagentTask: handleOpenSubagentTask,
+    transcript,
+    onOpenFile: handleOpenFileFromChat,
+    getRecentWritePaths,
+    files: workspaceFiles,
+    filesTruncated,
+    filesLoading,
+    filesError,
+    onRefreshFiles: refreshFiles,
+    onFileArtifact: handleFileArtifact,
+    onAddContext: !isThreadReadOnly && !readOnly && activeAgentId === 'main' ? handleAddPanelContext : null, // DALTON-HOOK(workspace-sharing-settings)
+    // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
+    threadReadOnly: isThreadReadOnly,
+    readOnly: filePanelAccess.readOnly,
+    teamReadOnly: filePanelAccess.teamReadOnly,
+    callerTier: filePanelAccess.callerTier,
+    singleFileMode: filePanelAccess.singleFileMode,
+    pending: filePanelAccess.pending,
+    agentName,
+    showSystemFiles,
+    onToggleSystemFiles: () => {
+      setShowSystemFiles((v) => {
+        localStorage.setItem('filePanel.showSystemFiles', String(!v));
+        return !v;
+      });
+    },
+    ...panelOrigin,
+  } satisfies React.ComponentProps<typeof FilePanel>;
   return (
     <PackChatProviders composer={chatInputRef} sendContext={sendContext} active={isActive} workspaceId={workspaceId} onOpenPackTab={handleOpenPackTab}>
     <ThreadStatusContext value={threadStatus}>
@@ -2659,49 +2701,11 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
           >
             <div className="shrink-0 h-full" style={{ width: '100%' }}>
               <Suspense fallback={null}>
+                <PanelOnceLoaded>
                 <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
-                <FilePanel
-                  workspaceId={panelWorkspaceId}
-                  threadId={panelThreadId}
-                  chatKey={panelChatKey}
-                  isActive={isActive}
-                  onClose={() => { setRightPanelType(null); popPanelHistory(); }}
-                  onLeaveGuardChange={handleFilesLeaveGuardChange}
-                  onActiveTabKindChange={handleActiveTabKindChange}
-                  target={panelTarget}
-                  onTargetHandled={handleTargetHandled}
-                  onTargetMemoryHandled={handleTargetMemoryHandled}
-                  onOpenPage={handleOpenPage}
-                  onOpenSubagentTask={handleOpenSubagentTask}
-                  transcript={transcript}
-                  onOpenFile={handleOpenFileFromChat}
-                  getRecentWritePaths={getRecentWritePaths}
-                  files={workspaceFiles}
-                  filesTruncated={filesTruncated}
-                  filesLoading={filesLoading}
-                  filesError={filesError}
-                  onRefreshFiles={refreshFiles}
-                  onFileArtifact={handleFileArtifact}
-                  onAddContext={!isThreadReadOnly && !readOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
-                  // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
-                  threadReadOnly={isThreadReadOnly}
-                  readOnly={filePanelAccess.readOnly}
-                  teamReadOnly={filePanelAccess.teamReadOnly}
-                  callerTier={filePanelAccess.callerTier}
-                  singleFileMode={filePanelAccess.singleFileMode}
-                  pending={filePanelAccess.pending}
-                  agentName={agentName}
-                  showSystemFiles={showSystemFiles}
-                  onToggleSystemFiles={() => {
-                    setShowSystemFiles((v) => {
-                      localStorage.setItem('filePanel.showSystemFiles', String(!v));
-                      return !v;
-                    });
-                  }}
-                  {...panelOrigin}
-                  browserView={browserViewFor(panelWorkspaceId)}
-                />
+                <FilePanel {...filePanelProps} browserView={browserViewFor(panelWorkspaceId)} />
                 </WorkspaceProvider>
+                </PanelOnceLoaded>
               </Suspense>
             </div>
           </motion.div>
@@ -2740,52 +2744,17 @@ function ChatView({ workspaceId, threadId, initialTaskId, onBack, workspaceName:
               >
                 <Suspense fallback={rightPanelType === 'file' ? <PanelLoadingStrip onClose={() => { setRightPanelType(null); popPanelHistory(); }} /> : null}>
                   {rightPanelType === 'file' ? (
+                    <PanelOnceLoaded loading={<PanelLoadingStrip onClose={() => { setRightPanelType(null); popPanelHistory(); }} />}>
                     <WorkspaceProvider workspaceId={panelWorkspaceId} downloadFile={null} folders={panelFolders}>
                     <FilePanel
-                      workspaceId={panelWorkspaceId}
-                      threadId={panelThreadId}
-                      chatKey={panelChatKey}
-                      isActive={isActive}
-                      onClose={() => { setRightPanelType(null); popPanelHistory(); }}
+                      {...filePanelProps}
                       expanded={panelExpanded}
                       onToggleExpanded={handleTogglePanelExpanded}
                       panelToggle
-                      onLeaveGuardChange={handleFilesLeaveGuardChange}
-                      onActiveTabKindChange={handleActiveTabKindChange}
-                      target={panelTarget}
-                      onTargetHandled={handleTargetHandled}
-                      onTargetMemoryHandled={handleTargetMemoryHandled}
-                      onOpenPage={handleOpenPage}
-                      onOpenSubagentTask={handleOpenSubagentTask}
-                      transcript={transcript}
-                      onOpenFile={handleOpenFileFromChat}
-                      getRecentWritePaths={getRecentWritePaths}
-                      files={workspaceFiles}
-                      filesTruncated={filesTruncated}
-                      filesLoading={filesLoading}
-                      filesError={filesError}
-                      onRefreshFiles={refreshFiles}
-                      onFileArtifact={handleFileArtifact}
-                      onAddContext={!isThreadReadOnly && !readOnly && activeAgentId === 'main' ? handleAddPanelContext : null} // DALTON-HOOK(workspace-sharing-settings)
-                      // DALTON-HOOK(team-sharing): no comment layer/docked comment box on a read-only thread
-                      threadReadOnly={isThreadReadOnly}
-                      readOnly={filePanelAccess.readOnly}
-                      teamReadOnly={filePanelAccess.teamReadOnly}
-                      callerTier={filePanelAccess.callerTier}
-                      singleFileMode={filePanelAccess.singleFileMode}
-                      pending={filePanelAccess.pending}
-                      agentName={agentName}
-                      showSystemFiles={showSystemFiles}
-                      onToggleSystemFiles={() => {
-                        setShowSystemFiles((v) => {
-                          localStorage.setItem('filePanel.showSystemFiles', String(!v));
-                          return !v;
-                        });
-                      }}
-                      {...panelOrigin}
                       browserView={browserViewFor(panelWorkspaceId)}
                     />
                     </WorkspaceProvider>
+                    </PanelOnceLoaded>
                   ) : null}
                 </Suspense>
               </div>

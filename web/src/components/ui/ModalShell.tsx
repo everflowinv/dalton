@@ -3,16 +3,19 @@ import { useTranslation } from 'react-i18next';
 import { animate, motion, useMotionValue, useReducedMotion } from '@/lib/framer';
 import { X } from 'lucide-react';
 import { useBackdropDismiss, useDialogA11y } from '@/hooks/useDialogA11y';
+import { heldTop } from '@/hooks/useHeldTop';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 import { DURATION, TWEEN } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { FooterMessage, type MessageTone } from './footer-message';
 import { modalShellKeyboardLayout } from '@/lib/dalton/modalShellKeyboard'; // DALTON-HOOK(mobile-web)
 
 /**
  * The one shell for a form dialog: a centred panel that enters and leaves
  * with motion, whose height follows its content smoothly rather than jumping
- * when a section folds open or a result lands. Header is pinned, the body
+ * when a section folds open or a result lands. It opens centred and then keeps
+ * its top edge (`heldTop`), so only the bottom moves. Header is pinned, the body
  * scrolls, the footer is pinned. On a phone it is a bottom sheet that can be
  * swiped away. Exit animations need an `AnimatePresence` around the call
  * site's conditional render.
@@ -35,11 +38,22 @@ const WIDTH = {
   table: 'max-w-3xl',
 } as const;
 
+/**
+ * Where a `top` panel is held: where one of `height` would be centred, and a
+ * tenth down at least. Of no fixed height, it is held for a tall one, so a
+ * small one sits a little above the middle with room to grow.
+ */
+const topEdge = (height = 640) => ({
+  paddingTop: `max(10vh, 50vh - ${height / 2}px)`,
+  maxHeight: `min(85vh, 50vh + ${height / 2 - 16}px)`,
+});
+
 /** Where the panel sits, and how it comes in from there. */
 const RISE = { initial: { opacity: 0, y: 12, scale: 0.98 }, animate: { opacity: 1, y: 0, scale: 1 }, exit: { opacity: 0, y: 6, scale: 0.98 } };
 const PLACEMENT = {
-  center: { backdrop: 'items-center justify-center p-4', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
-  top: { backdrop: 'items-start justify-center p-4 pt-[min(10vh,96px)]', corners: 'rounded-lg', maxHeight: '85vh', motion: RISE },
+  center: { backdrop: 'items-start justify-center px-4', corners: 'rounded-lg', maxHeight: 'calc(100dvh - 3rem)', motion: RISE },
+  /** Its top edge and the room under it are `topEdge`'s. */
+  top: { backdrop: 'items-start justify-center p-4', corners: 'rounded-lg', maxHeight: undefined, motion: RISE },
   /** A phone's, whichever is asked for. */
   sheet: {
     backdrop: 'items-end justify-center',
@@ -75,6 +89,13 @@ const DENSITY = {
   reading: {
     x: 'px-6',
     body: 'pt-5 pb-5 gap-5',
+    footer: 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
+  },
+  /** One document, edge to edge: the viewer drawn as the body has its own
+   *  padding and scroll. At the side the panel widens to a page's width. */
+  page: {
+    x: 'px-6',
+    body: 'px-0',
     footer: 'pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]',
   },
 } as const;
@@ -119,7 +140,12 @@ export function ModalShell({
   fixedHeight,
   // DALTON-HOOK(mobile-web): opt-in mobile keyboard offset & whole-panel scroll fallback for form dialogs
   keyboardAware = false,
+  returnFocusTo, // DALTON-HOOK(dialog-focus-return)
   footer,
+  footerStart,
+  message,
+  messageTone,
+  messageId,
   children,
 }: {
   labelId: string;
@@ -139,7 +165,7 @@ export function ModalShell({
   /** Defaults to the shell layer, one step higher when `stacked`, so a shell
    *  opened over another sits on top of it without saying so. */
   zIndex?: number;
-  /** How roomy the panel sits: a form, or a detail overlay's reading rhythm. */
+  /** How roomy the panel sits: a form, a detail overlay's reading rhythm, or a document. */
   density?: keyof typeof DENSITY;
   /**
    * Another shell is open over this one. The panel fades out and goes inert
@@ -153,12 +179,11 @@ export function ModalShell({
    */
   stacked?: boolean;
   /**
-   * Where the panel sits on a desktop screen. `top` holds its top edge in
-   * place, so a body that changes height as what it shows changes moves only
-   * the panel's bottom; centred, every change slides the whole panel.
-   * `side` is a full-height panel on the right edge, for one item of a list:
-   * it covers the list's end rather than its middle, and `width` does not
-   * apply. A phone gets the bottom sheet whichever is asked.
+   * Where the panel sits on a desktop screen. `center` opens in the middle,
+   * `top` where a tall one would (`topEdge`), for one that opens small and fills. `side`
+   * is a full-height panel on the right edge, for one item of a list or for a
+   * form with no limit to its length (DESIGN.md § Dialogs): 26rem, 32 when
+   * `width` is `wide`, or a page's 56 at `density` `page`. A phone gets the bottom sheet whichever is asked.
    */
   anchor?: 'center' | 'top' | 'side';
   /**
@@ -173,19 +198,33 @@ export function ModalShell({
   fixedHeight?: number;
   /** DALTON-HOOK(mobile-web): adapt mobile sheet to visualViewport keyboard insets and allow whole-panel scroll when space is tight. */
   keyboardAware?: boolean;
+  /** DALTON-HOOK(dialog-focus-return): explicit element to focus on close instead of the element active at mount. */
+  returnFocusTo?: HTMLElement | null;
   /** Pinned under the scroll body; lay the buttons out yourself. */
   footer?: React.ReactNode;
+  /** A control at the footer's other end (Back, a test), which stays there as
+   *  a message lands between it and the buttons. */
+  footerStart?: React.ReactNode;
+  /** What stopped the last press, said beside the buttons rather than in the
+   *  body, where it would push the form and could land out of sight. */
+  message?: React.ReactNode;
+  /** `status` where the message is what the press waits for, not a refusal. */
+  messageTone?: MessageTone;
+  /** Names the message, for a field it is about to be described by it. */
+  messageId?: string;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const close = dismissable && !closeDisabled ? onClose : NOOP;
-  const dialogRef = useDialogA11y<HTMLDivElement>(close);
+  const dialogRef = useDialogA11y<HTMLDivElement>(close, returnFocusTo); // DALTON-HOOK(dialog-focus-return)
   const backdrop = useBackdropDismiss<HTMLDivElement>(close);
   const reducedMotion = useReducedMotion();
   const isMobile = useIsMobile();
   const kb = modalShellKeyboardLayout(isMobile, keyboardAware); // DALTON-HOOK(mobile-web)
   const place = PLACEMENT[isMobile ? 'sheet' : anchor];
   const side = place === PLACEMENT.side;
+  const centred = place === PLACEMENT.center;
+  const held = place === PLACEMENT.top ? topEdge(fixedHeight) : undefined;
   const space = DENSITY[density];
   const layer = zIndex ?? (stacked ? 1020 : 1010);
   // The subtitle says what the dialog is for, a warning at times, so it is
@@ -198,24 +237,74 @@ export function ModalShell({
   // where it is the screen's.
   const height = useMotionValue<number | 'auto'>('auto');
   const measuredRef = useRef<HTMLDivElement>(null);
+  // A centred one is centred by its margins until it is measured, and held by
+  // its top edge from there (`heldTop`).
+  const top = useMotionValue<number | 'auto'>('auto');
+  const heldRef = useRef<number | null>(null);
   const settledRef = useRef(false);
+  // While the panel grows or shrinks to its content, the footer keeps to the
+  // panel's bottom edge. Written straight to its style: a motion value lands a
+  // frame late, and for that frame the buttons would hop.
+  const footerRef = useRef<HTMLDivElement>(null);
+  // Out of sight, and for the moment it takes to come back, it has no height to follow in view.
+  const unseenRef = useRef(covered);
+  useEffect(() => {
+    if (covered) {
+      unseenRef.current = true;
+      return;
+    }
+    const seen = setTimeout(() => { unseenRef.current = false; }, DURATION.quick * 1000);
+    return () => clearTimeout(seen);
+  }, [covered]);
   useLayoutEffect(() => {
     const el = measuredRef.current;
+    if (side) {
+      // A sheet widened into a side panel mid-move: nothing follows its height
+      // there, so the footer drops the offset it was riding on.
+      footerRef.current?.style.removeProperty('translate');
+      settledRef.current = false;
+      return;
+    }
     if (!el || typeof ResizeObserver === 'undefined') return;
+    const hold = (next: number) => heldTop(heldRef.current, next, window.innerHeight);
+    const ride = () => {
+      const panel = height.get();
+      if (footerRef.current && typeof panel === 'number') footerRef.current.style.translate = `0 ${panel - el.offsetHeight}px`;
+    };
+    const unride = height.on('change', ride);
     const ro = new ResizeObserver(() => {
       const next = el.offsetHeight;
       if (!next) return;
-      if (!settledRef.current) {
+      const nextTop = hold(next);
+      heldRef.current = nextTop;
+      if (!settledRef.current || unseenRef.current) {
         settledRef.current = true;
-        height.set(next);
+        height.jump(next);
+        top.jump(nextTop);
+        ride();
         return;
       }
-      if (height.get() === next) return;
-      animate(height, next, reducedMotion ? { duration: 0 } : TWEEN.fold);
+      ride();
+      const leg = reducedMotion ? { duration: 0 } : TWEEN.fold;
+      if (height.get() !== next) animate(height, next, leg);
+      if (top.get() !== nextTop) animate(top, nextTop, leg);
     });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [height, reducedMotion]);
+    // The window's own size changed, so the middle did.
+    const recentre = () => {
+      heldRef.current = null;
+      const next = el.offsetHeight;
+      if (!next) return;
+      heldRef.current = hold(next);
+      top.jump(heldRef.current);
+    };
+    window.addEventListener('resize', recentre);
+    return () => {
+      ro.disconnect();
+      unride();
+      window.removeEventListener('resize', recentre);
+    };
+  }, [height, top, reducedMotion, side]);
 
   const { contentRef, handleRef, dragY } = useSwipeToDismiss({
     onDismiss: close,
@@ -251,7 +340,7 @@ export function ModalShell({
         'fixed inset-0 flex',
         isMobile ? cn('items-end justify-center', kb.backdropClass) : place.backdrop, // DALTON-HOOK(mobile-web)
       )}
-      style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer }}
+      style={{ backgroundColor: stacked ? 'transparent' : 'var(--color-bg-overlay-strong)', zIndex: layer, paddingTop: held?.paddingTop }}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: DURATION.exit } }}
@@ -273,7 +362,12 @@ export function ModalShell({
         className={cn(
           'relative w-full flex flex-col',
           kb.panelClass, // DALTON-HOOK(mobile-web)
-          side ? 'max-w-[26rem]' : WIDTH[width],
+          side
+            ? cn(
+                'transition-[max-width] duration-enter motion-reduce:transition-none',
+                density === 'page' ? 'max-w-[56rem]' : width === 'wide' ? 'max-w-[32rem]' : 'max-w-[26rem]',
+              )
+            : WIDTH[width],
           place.corners,
         )}
         // The open card styles float it on the page's ground inside their
@@ -285,6 +379,7 @@ export function ModalShell({
           borderWidth: side ? '0 0 0 1px' : 1,
           boxShadow: 'var(--cs-float-shadow, var(--shadow-card))',
           height: side ? '100%' : height,
+          ...(centred ? { marginTop: top, marginBottom: 'auto' } : {}),
           ...kb.panelStyle, // DALTON-HOOK(mobile-web)
         }}
         {...panelMotion}
@@ -296,7 +391,9 @@ export function ModalShell({
           ref={measuredRef}
           className={cn('flex flex-col', side && 'h-full')}
           style={{
-            maxHeight: isMobile ? kb.measuredMaxHeight : place.maxHeight, // DALTON-HOOK(mobile-web)
+            maxHeight: isMobile ? kb.measuredMaxHeight : (held?.maxHeight ?? place.maxHeight), // DALTON-HOOK(mobile-web)
+            // A viewer fills the box it is given, so it is given the tallest.
+            ...(density === 'page' && !side ? { height: place.maxHeight } : {}),
             // Not shrunk to the panel, whose height is read off this box:
             // as a flex item it would settle wherever the panel was.
             ...(fixedHeight ? { height: fixedHeight, flexShrink: 0 } : {}),
@@ -351,10 +448,22 @@ export function ModalShell({
           </div>
           {footer && (
             <div
+              ref={footerRef}
               data-slot="dialog-footer"
               className={cn('rule-t shrink-0', space.x, space.footer)}
+              // Its own ground, for the body it passes over while the panel grows.
+              style={{ backgroundColor: 'var(--color-shell-float, var(--color-bg-elevated))' }}
             >
-              {footer}
+              {/* One tree with or without a message, so the button just pressed keeps focus as one lands. */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {footerStart && <div className="shrink-0">{footerStart}</div>}
+                {message ? (
+                  <FooterMessage id={messageId} tone={messageTone} className={cn('order-first basis-full', typeof message === 'string' && 'sm:order-none')}>
+                    {message}
+                  </FooterMessage>
+                ) : null}
+                <div className="grow">{footer}</div>
+              </div>
             </div>
           )}
         </div>

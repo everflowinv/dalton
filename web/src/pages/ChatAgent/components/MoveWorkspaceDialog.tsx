@@ -20,10 +20,10 @@ import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { AnimatePresence } from '@/lib/framer';
-import type { Computer, WorkspaceMove, WorkspaceMoveError } from '@/types/api';
+import type { WorkspaceMove, WorkspaceMoveError } from '@/types/api';
 
 import { apiErrorReason, moveRefusal } from '../utils/api';
-import { computerStatusUi, liveComputers, takesWorkspaces } from '../utils/computerStatus';
+import { liveComputers } from '../utils/computerStatus';
 import { useComputers } from '../hooks/useComputers';
 import { useComputerSource } from '../hooks/useComputerSource';
 import {
@@ -39,10 +39,9 @@ import {
 } from '../hooks/useWorkspaceMove';
 import { backupAge } from './backupAge';
 import { backupRestoreOffer, type MoveAttempt } from './moveFromBackup';
-import { RadioCardGroup, type RadioCardOption } from './radioCardGroup';
-import { effectiveTier } from './specChangeUi';
-import { specErrorFiles } from './specErrors';
-import { tierLabel } from './tierUi';
+import { computerOption } from './computerOption';
+import { ComputerSelect } from './ComputerSelect';
+import { UnsavedFiles } from './UnsavedFiles';
 import { providerManagesSpec } from './providerUi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -59,18 +58,20 @@ interface MoveWorkspaceDialogProps {
   /** Opens on the question whether to restore the workspace from its backup
    *  on this computer, for a machine already known not to answer. */
   restoreOn?: string | null;
+  /** Opened over another dialog. */
+  stacked?: boolean;
   onClose: () => void;
 }
 
-function MoveWorkspaceDialog({ target, restoreOn = null, onClose }: MoveWorkspaceDialogProps) {
+function MoveWorkspaceDialog({ target, restoreOn = null, stacked = false, onClose }: MoveWorkspaceDialogProps) {
   return (
     <AnimatePresence>
-      {target && <MovePanel key={target.workspace_id} workspace={target} restoreOn={restoreOn} onClose={onClose} />}
+      {target && <MovePanel key={target.workspace_id} workspace={target} restoreOn={restoreOn} stacked={stacked} onClose={onClose} />}
     </AnimatePresence>
   );
 }
 
-function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspaceTarget; restoreOn: string | null; onClose: () => void }) {
+function MovePanel({ workspace, restoreOn, stacked, onClose }: { workspace: MoveWorkspaceTarget; restoreOn: string | null; stacked: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const locale = useLocale();
   const titleId = useId();
@@ -236,6 +237,44 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
     </div>
   );
 
+  const message = view === 'progress' ? !cancelRequest.isPending && cancelError
+    : view !== 'form' ? null
+      // Says what failed itself, so it stands in for the failure's sentence.
+      : restoreOffer ? (
+        <div className="flex flex-col items-start gap-2 text-(--color-text-primary)">
+          <p>
+            {backupTime
+              ? t('workspace.move.fromBackup.offer', {
+                computer: nameOf(restoreOffer.sourceId),
+                target: nameOf(restoreOffer.targetId),
+                time: backupTime,
+                defaultValue:
+                  "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
+              })
+              : t('workspace.move.fromBackup.offerUndated', {
+                computer: nameOf(restoreOffer.sourceId),
+                target: nameOf(restoreOffer.targetId),
+                defaultValue:
+                  "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
+              })}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => setRestoreTargetId(restoreOffer.targetId)}
+            disabled={busy}
+          >
+            {t('workspace.move.fromBackup.button', 'Restore from backup')}
+          </Button>
+        </div>
+      ) : formError && (formError.files?.length ? (
+        <>
+          <p>{formError.message}</p>
+          <div className="mt-1.5"><UnsavedFiles files={formError.files} shows={4} /></div>
+        </>
+      ) : formError.message);
+
   return (
     <ModalShell
       labelId={titleId}
@@ -246,9 +285,11 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
       })}
       onClose={close}
       closeDisabled={busy}
+      stacked={stacked}
       width="standard"
       density="form"
       footer={footer}
+      message={message}
     >
       {view === 'loading' && (
         <div className="flex items-center justify-center py-4">
@@ -271,11 +312,6 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
               </span>
             </div>
           </div>
-          {cancelError && !cancelRequest.isPending && (
-            <p className="text-sm" role="alert" style={{ color: 'var(--color-icon-danger)' }}>
-              {cancelError}
-            </p>
-          )}
         </>
       )}
       {view === 'done' && ended && (
@@ -305,14 +341,14 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {t('workspace.move.fromBackup.caveats', {
               computer: nameOf(currentId),
-              defaultValue: "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it answers again.",
+              defaultValue: "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it connects again.",
             })}
           </p>
         </div>
       )}
       {view === 'form' && (
         <>
-          <RadioCardGroup
+          <ComputerSelect
             options={options}
             value={selected}
             onChange={setPicked}
@@ -332,77 +368,10 @@ function MovePanel({ workspace, restoreOn, onClose }: { workspace: MoveWorkspace
                     "Installed dependencies, caches and .git history aren't copied. They stay on {{source}} for 7 days, then are removed.",
                 })}
           </p>
-          {restoreOffer ? (
-            // Says what failed itself, so it stands in for the failure's sentence.
-            <div
-              role="alert"
-              className="flex flex-col items-start gap-2 rounded-md px-3 py-2.5 text-sm"
-              style={{ backgroundColor: 'var(--color-bg-card)', color: 'var(--color-text-primary)' }}
-            >
-              <p>
-                {backupTime
-                  ? t('workspace.move.fromBackup.offer', {
-                    computer: nameOf(restoreOffer.sourceId),
-                    target: nameOf(restoreOffer.targetId),
-                    time: backupTime,
-                    defaultValue:
-                      "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup taken {{time}}.",
-                  })
-                  : t('workspace.move.fromBackup.offerUndated', {
-                    computer: nameOf(restoreOffer.sourceId),
-                    target: nameOf(restoreOffer.targetId),
-                    defaultValue:
-                      "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup.",
-                  })}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-7 px-2.5 text-xs"
-                onClick={() => setRestoreTargetId(restoreOffer.targetId)}
-                disabled={busy}
-              >
-                {t('workspace.move.fromBackup.button', 'Restore from backup')}
-              </Button>
-            </div>
-          ) : formError && (
-            <div
-              role="alert"
-              className="rounded-md px-3 py-2 text-sm"
-              style={{ backgroundColor: 'var(--color-loss-soft)', color: 'var(--color-text-primary)' }}
-            >
-              <p>{formError.message}</p>
-              <UnsavedFileList error={formError} t={t} locale={locale} />
-            </div>
-          )}
         </>
       )}
     </ModalShell>
   );
-}
-
-/**
- * A picker card for one computer, described as the Computers dialog describes
- * it: `source` where that tells it apart, a tier only where the app sizes it.
- * Disabled while it cannot take a workspace.
- */
-function computerOption(t: Translate, computer: Computer, source: string | null): RadioCardOption<string> {
-  const status = computerStatusUi(computer);
-  return {
-    value: computer.computer_id,
-    title: computer.name,
-    facts: [
-      t(status.labelKey, status.fallback),
-      ...(source ? [source] : []),
-      ...(providerManagesSpec(computer.kind) ? [tierLabel(t, effectiveTier(computer))] : []),
-      ...(typeof computer.workspace_count === 'number'
-        ? [t('computer.workspaceCount', { count: computer.workspace_count })]
-        : []),
-    ],
-    note: computer.is_primary ? t('computer.primaryBadge', 'Primary') : null,
-    disabled: !takesWorkspaces(computer),
-  };
 }
 
 /** Copying runs until the folder is set aside; past that the move is finishing on its own. */
@@ -416,17 +385,6 @@ function moveProgressLabel(t: Translate, move: WorkspaceMove): string {
 /** A refused or failed request, in the server's words when it gave some. */
 function requestErrorMessage(err: unknown, t: Translate): string {
   return moveRefusal(err)?.message ?? apiErrorReason(err, t) ?? t('workspace.move.failed', "Couldn't move this workspace. Try again.");
-}
-
-/** The files a backup could not save, one per line, the way a spec change lists them. */
-function UnsavedFileList({ error, t, locale }: { error: WorkspaceMoveError; t: Translate; locale: string }) {
-  const lines = specErrorFiles(error.files, t, locale);
-  if (lines.length === 0) return null;
-  return (
-    <ul className="mt-1.5 list-disc pl-5 text-xs font-mono break-all" style={{ color: 'var(--color-text-secondary)' }}>
-      {lines.map((line) => <li key={line}>{line}</li>)}
-    </ul>
-  );
 }
 
 export default MoveWorkspaceDialog;

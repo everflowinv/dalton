@@ -7,7 +7,13 @@
 
 import type { AssistantMessage } from '@/types/chat';
 import { updateMessage } from '../../hooks/utils/messageHelpers';
-import { interruptCardType, setCardStatus } from './buckets';
+import { interruptCardType, setCardStatus, withCards, type DrawCards } from './buckets';
+import { startQuestionCard, userQuestionCard } from './requestCards';
+import {
+  buildCosSecretaryActionCard,
+  buildCosWorkspaceCard,
+  isLegacyMissingToolCallId,
+} from '@/lib/dalton/cosActionCards'; // DALTON-HOOK(cos-settings-tools)
 import {
   isWatchlistInterruptType,
   projectLiveWatchlistInterrupt,
@@ -37,13 +43,13 @@ export function projectLiveInterrupt(
     ? rt.renderedInterruptIdsRef.current.has(event.interrupt_id)
     : false;
   if (event.interrupt_id) rt.renderedInterruptIdsRef.current.add(event.interrupt_id);
-  // Every branch below MUST push its card segment through this helper so
-  // the re-raise suppression can't be forgotten on a future interrupt type.
-  const appendCardSegment = (
-    segs: AssistantMessage['contentSegments'] | undefined,
-    seg: AssistantMessage['contentSegments'][number],
-  ): AssistantMessage['contentSegments'] =>
-    interruptAlreadyRendered ? (segs || []) : [...(segs || []), seg];
+  // Every branch below draws through this, so the re-raise suppression can't be
+  // forgotten on a future interrupt type.
+  const drawCards: DrawCards = (bucket, cards, segments) => {
+    rt.setMessages((prev) => withCards(
+      prev, assistantMessageId, bucket, cards, interruptAlreadyRendered ? [] : segments, { isStreaming: false },
+    ));
+  };
   // The run streaming now raised the pause.
   const arm = (pending: PendingInterrupt): void => {
     rt.pause.arm({ ...pending, runId: rt.currentRunIdRef.current }, [event.interrupt_id]);
@@ -55,23 +61,10 @@ export function projectLiveInterrupt(
     const questionData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'user_question', questionId, order }),
-        userQuestions: {
-          ...(msg.userQuestions || {}),
-          [questionId]: {
-            question: questionData.question,
-            options: questionData.options || [],
-            allow_multiple: questionData.allow_multiple || false,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-            answer: null,
-          },
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'userQuestions',
+      { [questionId]: userQuestionCard(questionData, event.interrupt_id) },
+      [{ type: 'user_question', questionId, order }],
     );
 
     arm({
@@ -86,51 +79,24 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
     // DALTON-HOOK(cos-settings-tools): pre-upgrade create_workspace cards without tool_call_id settle directly as scope_changed
-    const hasToolCallId = typeof proposalData.tool_call_id === 'string' && proposalData.tool_call_id.length > 0;
+    const legacyMissingToolCallId = isLegacyMissingToolCallId('create_workspace', proposalData);
 
-    // --- DALTON-HOOK(cos-settings-tools): begin ---
     // A re-raised create_workspace interrupt (e.g. failed resume + /retry)
     // means the pause was never consumed while the original card is stuck in
     // `submitting`. Restore the originally rendered card by interrupt_id back
     // to `pending` and continue suppressing duplicate rendering on this bubble.
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered
-        ? (hasToolCallId ? setCardStatus(prev, 'workspaceProposals', proposalId, 'pending') : prev)
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: appendCardSegment(msg.contentSegments, { type: 'create_workspace', proposalId, order }),
-            workspaceProposals: {
-              ...(msg.workspaceProposals || {}),
-              [proposalId]: {
-                workspace_name: proposalData.workspace_name,
-                workspace_description: proposalData.workspace_description,
-                // DALTON-HOOK(workspace-duplicate-guard): name the workspace this create would duplicate
-                duplicate_workspace_id: proposalData.duplicate_workspace_id,
-                duplicate_workspace_name: proposalData.duplicate_workspace_name,
-                duplicate_check_unavailable: proposalData.duplicate_check_unavailable,
-                // DALTON-HOOK(cos-settings-tools): confirmation snapshot fields, tool_call_id, and legacy scope_changed terminal state
-                computer_id: proposalData.computer_id,
-                computer_name: proposalData.computer_name,
-                computer_is_own_machine: proposalData.computer_is_own_machine,
-                bootstrap_cloud_primary: proposalData.bootstrap_cloud_primary,
-                tool_call_id: proposalData.tool_call_id,
-                interruptId: event.interrupt_id,
-                status: hasToolCallId ? 'pending' : 'failed',
-                ...(hasToolCallId
-                  ? {}
-                  : {
-                      failure_code: 'scope_changed',
-                      failure_error: '情况已变化，请重新发起',
-                    }),
-              },
-            },
-            isStreaming: false,
-          }; })
-    );
-    // --- DALTON-HOOK(cos-settings-tools): end ---
+    if (interruptAlreadyRendered) {
+      if (!legacyMissingToolCallId) rt.setMessages((prev) => setCardStatus(prev, 'workspaceProposals', proposalId, 'pending'));
+    } else {
+      drawCards(
+        'workspaceProposals',
+        { [proposalId]: buildCosWorkspaceCard(proposalData, event.interrupt_id) }, // DALTON-HOOK(cos-settings-tools)
+        [{ type: 'create_workspace', proposalId, order }],
+      );
+    }
 
     // DALTON-HOOK(cos-settings-tools): do not arm legacy cards lacking tool_call_id
-    if (hasToolCallId) {
+    if (!legacyMissingToolCallId) {
       arm({
         type: 'create_workspace',
         interruptId: event.interrupt_id,
@@ -145,21 +111,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'start_question', proposalId, order }),
-        questionProposals: {
-          ...(msg.questionProposals || {}),
-          [proposalId]: {
-            workspace_id: proposalData.workspace_id,
-            question: proposalData.question,
-            interruptId: event.interrupt_id,
-            status: 'pending',
-          },
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'questionProposals',
+      { [proposalId]: startQuestionCard(proposalData, event.interrupt_id) },
+      [{ type: 'start_question', proposalId, order }],
     );
 
     arm({
@@ -174,16 +129,10 @@ export function projectLiveInterrupt(
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
 
-    rt.setMessages((prev) =>
-      updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-        ...msg,
-        contentSegments: appendCardSegment(msg.contentSegments, { type: 'delegate_to_analyst' as const, proposalId, order }),
-        analystProposals: {
-          ...(msg.analystProposals || {}),
-          [proposalId]: handoffCard(proposalData, event.interrupt_id),
-        },
-        isStreaming: false,
-      }; })
+    drawCards(
+      'analystProposals',
+      { [proposalId]: handoffCard(proposalData, event.interrupt_id) },
+      [{ type: 'delegate_to_analyst', proposalId, order }],
     );
 
     arm({
@@ -198,43 +147,19 @@ export function projectLiveInterrupt(
     const proposalId = event.interrupt_id || `secretary-${actionType}-${Date.now()}`;
     const proposalData = actionRequests[0];
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
-    // --- DALTON-HOOK(cos-settings-tools): begin ---
+    // DALTON-HOOK(cos-settings-tools): delegate archive snapshot fields, tool_call_id, and legacy scope_changed state
     const isArchive = actionType === 'archive_workspace';
-    const hasToolCallId = typeof proposalData.tool_call_id === 'string' && proposalData.tool_call_id.length > 0;
-    const legacyMissingToolCallId = isArchive && !hasToolCallId;
+    const legacyMissingToolCallId = isLegacyMissingToolCallId(actionType, proposalData);
 
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered && isArchive
-        ? (hasToolCallId ? setCardStatus(prev, 'secretaryActionProposals', proposalId, 'pending') : prev)
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: appendCardSegment(msg.contentSegments, { type: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread' | 'archive_workspace', proposalId, order }),
-            secretaryActionProposals: {
-              ...(msg.secretaryActionProposals || {}),
-              [proposalId]: {
-                actionType: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread' | 'archive_workspace',
-                workspace_id: proposalData.workspace_id,
-                workspace_name: proposalData.workspace_name,
-                thread_id: proposalData.thread_id,
-                computer_id: proposalData.computer_id,
-                computer_name: proposalData.computer_name,
-                expected_workspaces: Array.isArray(proposalData.expected_workspaces)
-                  ? proposalData.expected_workspaces
-                  : undefined,
-                tool_call_id: proposalData.tool_call_id,
-                interruptId: event.interrupt_id,
-                status: legacyMissingToolCallId ? 'failed' : 'pending',
-                ...(legacyMissingToolCallId
-                  ? {
-                      failure_code: 'scope_changed',
-                      failure_error: '情况已变化，请重新发起',
-                    }
-                  : {}),
-              },
-            },
-            isStreaming: false,
-          }; })
-    );
+    if (interruptAlreadyRendered && isArchive) {
+      if (!legacyMissingToolCallId) rt.setMessages((prev) => setCardStatus(prev, 'secretaryActionProposals', proposalId, 'pending'));
+    } else {
+      drawCards(
+        'secretaryActionProposals',
+        { [proposalId]: buildCosSecretaryActionCard(actionType, proposalData, event.interrupt_id) }, // DALTON-HOOK(cos-settings-tools)
+        [{ type: actionType, proposalId, order }],
+      );
+    }
 
     if (!legacyMissingToolCallId) {
       arm({
@@ -245,10 +170,13 @@ export function projectLiveInterrupt(
         toolCallId: proposalData.tool_call_id,
       });
     }
-    // --- DALTON-HOOK(cos-settings-tools): end ---
   // DALTON-HOOK(watchlist): project live personal watchlist confirmation interrupt via Dalton helper
   } else if (isWatchlistInterruptType(actionType)) {
     const order = eventOrder(event, () => ++refs.contentOrderCounterRef.current);
+    const appendCardSegment = (
+      segments: AssistantMessage['contentSegments'],
+      seg: NonNullable<AssistantMessage['contentSegments']>[number],
+    ) => (interruptAlreadyRendered ? (segments || []) : [...(segments || []), seg]);
     projectLiveWatchlistInterrupt({ actionType, interruptId: event.interrupt_id, proposalData: actionRequests[0] as Record<string, unknown>, assistantMessageId, order, interruptAlreadyRendered, setMessages: rt.setMessages, updateMessage, setCardStatus, appendCardSegment, arm });
   } else if (actionType === 'credit_pause') {
     // --- Credit pause interrupt ---
@@ -262,16 +190,11 @@ export function projectLiveInterrupt(
     // pending entry onto this bubble, which the suppression above leaves with no
     // segment to render it — the pause would otherwise sit unanswerable, and the
     // status is what history replays.
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered
-        ? setCardStatus(prev, 'creditPauses', proposalId, 'pending')
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: appendCardSegment(msg.contentSegments, { type: 'credit_pause', proposalId, order }),
-            creditPauses: { ...(msg.creditPauses || {}), [proposalId]: pauseState },
-            isStreaming: false,
-          }; })
-    );
+    if (interruptAlreadyRendered) {
+      rt.setMessages((prev) => setCardStatus(prev, 'creditPauses', proposalId, 'pending'));
+    } else {
+      drawCards('creditPauses', { [proposalId]: pauseState }, [{ type: 'credit_pause', proposalId, order }]);
+    }
 
     arm({
       type: 'credit_pause',
@@ -294,23 +217,16 @@ export function projectLiveInterrupt(
     // entries onto this bubble, which the suppression above leaves with no
     // segment to render them: the calls would otherwise sit unanswerable, and
     // the status is what history replays.
-    rt.setMessages((prev) =>
-      interruptAlreadyRendered
-        ? cards.reduce((msgs, card) => setCardStatus(msgs, 'toolApprovals', card.proposalId, 'pending'), prev)
-        : updateMessage(prev,assistantMessageId, (m) => { if (m.role !== 'assistant') return m; const msg = m as AssistantMessage; return {
-            ...msg,
-            contentSegments: cards.reduce(
-              (segments, card, i) =>
-                appendCardSegment(segments, { type: 'tool_approval', proposalId: card.proposalId, order: order + i }),
-              msg.contentSegments,
-            ),
-            toolApprovals: {
-              ...(msg.toolApprovals || {}),
-              ...Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
-            },
-            isStreaming: false,
-          }; })
-    );
+    if (interruptAlreadyRendered) {
+      rt.setMessages((prev) =>
+        cards.reduce((msgs, card) => setCardStatus(msgs, 'toolApprovals', card.proposalId, 'pending'), prev));
+    } else {
+      drawCards(
+        'toolApprovals',
+        Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
+        cards.map((card, i) => ({ type: 'tool_approval', proposalId: card.proposalId, order: order + i })),
+      );
+    }
 
     arm({
       type: 'tool_approval',

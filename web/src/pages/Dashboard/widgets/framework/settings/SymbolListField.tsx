@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import '@/pages/Dashboard/components/dashForms.css';
+import { isImeComposing } from '@/lib/ime';
 
 // Split incoming text on whitespace, comma, semicolon, or newline so a paste
 // of `NVDA, AAPL MSFT;TSLA` becomes 4 chips instead of 1 bad symbol that the
@@ -73,22 +74,13 @@ export function SymbolListField({
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
       add();
     } else if (e.key === 'Backspace' && draft === '' && value.length > 0) {
       onChange(value.slice(0, -1));
     }
-  };
-
-  // Click-outside without Enter shouldn't drop the half-typed symbol, but
-  // also shouldn't blindly commit. Commit only when there's a non-whitespace
-  // draft AND we're under the cap. The schema layer (Zod regex on consumer
-  // widgets) enforces the symbol grammar at sanitize-on-load time.
-  const onBlur = () => {
-    if (atCap) return;
-    if (!draft.trim()) return;
-    add();
   };
 
   const remove = (sym: string) => onChange(value.filter((s) => s !== sym));
@@ -132,7 +124,8 @@ export function SymbolListField({
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKey}
           onPaste={onPaste}
-          onBlur={onBlur}
+          // Click-outside without Enter shouldn't drop the half-typed symbol.
+          onBlur={add}
           disabled={atCap}
           placeholder={
             atCap

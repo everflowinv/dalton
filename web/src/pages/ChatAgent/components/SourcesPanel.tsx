@@ -21,12 +21,14 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
-import { buildGroups, domainFromUrl, queryText, type SourceRowData, type SourceGroup } from '../utils/sourceGroups';
+import { buildGroups, queryText, type SourceRowData, type SourceGroup } from '../utils/sourceGroups';
+import { hostOf } from './charts/cardReaders';
 import { countDedupedSources, type ProvenanceRecord } from '@/types/chat';
 import type { ProvenanceSourceType } from '@/types/sse';
 import { formatBytes, formatCredits, formatTimestamp } from '@/lib/format';
 import { useLocale } from '@/hooks/useLocale';
 import { AnimatedTabs } from '@/components/ui/animated-tabs';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { workspaceRelativePath } from '@/pages/ChatAgent/utils/agentPaths';
 import { useWorkspaceFolders } from '@/pages/ChatAgent/contexts/WorkspaceContext';
 import { isTaskAgentId } from '@/pages/ChatAgent/utils/agentId';
@@ -60,7 +62,7 @@ const GEOMETRY: DeckGeometry = {
 const CARD_CHROME =
   'flex items-center gap-2.5 rounded-[var(--cs-radius-box,var(--radius-lg))] border px-2.5 text-left outline-hidden cursor-pointer ' +
   'border-[color:var(--color-shell-edge,var(--color-border-muted))] bg-[color:var(--color-shell-float,var(--color-bg-card))] ' +
-  'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-default))] hover:bg-[color:var(--color-shell-float,var(--color-bg-elevated))] ' +
+  'hover:border-[color:var(--color-shell-edge-hover,var(--color-border-strong))] ' +
   'focus-visible:ring-2 focus-visible:ring-ring';
 
 const TERTIARY = { color: 'var(--color-text-tertiary)' as const };
@@ -95,7 +97,7 @@ function SourceThumb({
   record: ProvenanceRecord;
   size?: number;
 }): React.ReactElement {
-  const domain = URL_SOURCE_TYPES.has(record.source_type) ? domainFromUrl(record.identifier) : record.site;
+  const domain = URL_SOURCE_TYPES.has(record.source_type) ? hostOf(record.identifier) : record.site;
   // Inner glyph tracks the tile so the larger dialog tile doesn't look hollow;
   // row/deck thumbs (≤28) keep their original 14px icon.
   const inner = size <= 28 ? 14 : Math.round(size * 0.5);
@@ -132,11 +134,6 @@ function urlPath(url: string): string {
   }
 }
 
-function shortSha(sha?: string): string {
-  if (!sha) return '';
-  return sha.length > 12 ? sha.slice(0, 12) : sha;
-}
-
 /** "mcp_tool" → "Mcp Tool": humanize an unmapped enum for the i18n fallback. */
 function humanizeType(type: string): string {
   return type
@@ -170,10 +167,9 @@ function argsSummary(a?: Record<string, unknown> | null, omit?: Set<string>): st
  *  than repeating the URL. */
 const URL_REDUNDANT_ARGS = new Set(['url']);
 
-/** Compact display for an args value: redaction sentinel verbatim, strings as
+/** Compact display for an args value: strings (the redaction sentinel too) as
  *  themselves, everything else JSON-stringified. */
 function argValueText(value: unknown): string {
-  if (value === REDACTED) return REDACTED;
   if (typeof value === 'string') return value;
   return JSON.stringify(value);
 }
@@ -343,11 +339,7 @@ export default function SourcesPanel({
                 aria-label={`${groupLabel} — ${t(collapsed ? 'chatView:chat.sources.expand' : 'chatView:chat.sources.collapse')}`}
                 className="pf-sources-group-head mb-1.5 flex w-full items-center gap-2 rounded-md px-1 py-0.5 text-left outline-hidden transition-colors hover:bg-(--color-bg-subtle) focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {collapsed ? (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0" style={TERTIARY} />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" style={TERTIARY} />
-                )}
+                <FoldArrow open={!collapsed} className="text-(--color-text-tertiary)" />
                 <span className="text-xs font-semibold uppercase tracking-wide open-style:label-text" style={TERTIARY}>
                   {groupLabel}
                 </span>
@@ -512,7 +504,7 @@ function SourceRow({
   const frontLabel = isWebSearch
     ? queryText(record) || t('chatView:chat.sources.groups.web_search')
     : isWebFetch
-      ? domainFromUrl(record.identifier) || title
+      ? hostOf(record.identifier) || title
       : title;
 
   return (
@@ -615,7 +607,7 @@ function SourceDeck({
         // a page's fetch prompt still shows even though the path is the title.
         const cardLabel =
           variant === 'query'
-            ? domainFromUrl(r.identifier)
+            ? hostOf(r.identifier)
             : variant === 'domain'
               ? (argsSummary(r.args, URL_REDUNDANT_ARGS) ?? '')
               : (argsSummary(r.args) ?? kind);
@@ -827,7 +819,7 @@ function FingerprintRows({ record }: { record: ProvenanceRecord }): React.ReactE
   if (record.result_sha256)
     meta.push({
       label: t('chatView:chat.sources.fingerprint.checksum'),
-      value: shortSha(record.result_sha256),
+      value: record.result_sha256.slice(0, 12),
       mono: true,
       icon: <Fingerprint className="h-3 w-3 shrink-0" style={TERTIARY} />,
     });

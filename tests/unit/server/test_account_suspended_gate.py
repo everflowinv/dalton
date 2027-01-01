@@ -82,6 +82,9 @@ OPEN_TO_A_SUSPENDED_ACCOUNT = {
     ("DELETE", "/api/v1/dalton/web-push/subscriptions"),  # DALTON-HOOK(native-clients)
     # A service on no user's behalf.
     ("GET", "/api/v1/activity"),
+    ("GET", "/api/v1/features/{key}/grants"),
+    ("PUT", "/api/v1/features/{key}/grants/{user_id}"),
+    ("DELETE", "/api/v1/features/{key}/grants/{user_id}"),
     ("GET", "/api/v1/org-library/service"),
     ("DELETE", "/api/v1/org-library/service/{item_id}"),
     ("DELETE", "/api/v1/knowledge/service/{publication_root}"),

@@ -777,7 +777,7 @@ async def test_clients_egress_pins_saved_team_address_class_and_disables_redirec
     assert exc_member_param.value.status_code == 400
 
     # 4. Even platform/default model with no custom base_url gets egress_transport in local mode
-    #    so LLM._hold_params_to_egress enforces follow_redirects=False on all model requests.
+    #    so LLM._set_connections enforces follow_redirects=False on all model requests.
     kwargs_default = await clients._egress_kwargs("gpt-4o", None)
     assert "egress_transport" in kwargs_default and callable(kwargs_default["egress_transport"])
 

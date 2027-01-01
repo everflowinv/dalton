@@ -17,7 +17,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.packs.finance.market_clock import get_market_calendar
+from src.packs.finance.market_clock import MARKET_CLOCK
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ def last_completed_trading_day(market: str, now: datetime) -> str | None:
     the weekday table. ``None`` only when the market has no calendar at all —
     callers then leave the parameter untouched rather than guess.
     """
-    calendar = get_market_calendar(market)
+    calendar = MARKET_CLOCK.calendar(market)
     if calendar is None:
         return None
     instant = now.astimezone(UTC)

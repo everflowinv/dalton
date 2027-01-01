@@ -261,7 +261,8 @@ class TestFallbackIdentity:
         ) in seen_texts[1]
         assert "Main Model" not in seen_texts[1]
 
-    def test_sync_fallback_request_names_fallback_and_primary_model(self, events):
+    @pytest.mark.asyncio
+    async def test_sync_fallback_request_names_fallback_and_primary_model(self, events):
         from langchain.agents.middleware.types import ModelRequest
         from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -276,7 +277,7 @@ class TestFallbackIdentity:
         )
         seen_texts: list[str] = []
 
-        def handler(req: ModelRequest) -> ModelResponse:
+        async def handler(req: ModelRequest) -> ModelResponse:
             seen_texts.append(self._system_text(req))
             if req.model is primary:
                 raise _status_error("bad request", status=400)
@@ -287,7 +288,7 @@ class TestFallbackIdentity:
             messages=[HumanMessage("hi")],
             system_message=SystemMessage(content="Sync prompt."),
         )
-        mw.wrap_model_call(request, handler)
+        await mw.awrap_model_call(request, handler)
 
         assert len(seen_texts) == 2
         assert "[Fallback call]" not in seen_texts[0]

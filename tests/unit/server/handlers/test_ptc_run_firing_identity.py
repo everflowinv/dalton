@@ -196,8 +196,8 @@ async def _capture_graph_config(
         stack.enter_context(
             patch.object(
                 automation_settlement,
-                "take_over_firing",
-                create_autospec(automation_settlement.take_over_firing, return_value=None),
+                "link_run",
+                create_autospec(automation_settlement.link_run, return_value=True),
             )
         )
         stack.enter_context(

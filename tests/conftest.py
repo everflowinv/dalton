@@ -381,7 +381,7 @@ def create_test_app(*routers) -> FastAPI:
 
     - No real DB/Redis/Daytona init (avoids the app's lifespan)
     - Auth bypassed: get_current_user_id returns "test-user-123"
-    - Rate limits bypassed: ComputerLimitCheck passthrough, and every turn
+    - Rate limits bypassed: enforce_computer_limit passthrough, and every turn
       admitted (``pin_chat_limit``)
     """
     from src.server.dependencies.usage_limits import (
@@ -494,7 +494,14 @@ def mock_computer_manager():
     The router imports the manager inside each handler, so a test patches
     ``src.server.app.computers._computer_manager`` to return this.
     """
+    from harness.config.core import DaytonaConfig
+
     manager = AsyncMock()
+    # Plain methods on the manager, which an AsyncMock would make coroutines.
+    manager.settings_of = MagicMock(return_value=DaytonaConfig())
+    manager.named_tier = MagicMock(
+        side_effect=lambda c: (c or {}).get("resource_tier")
+    )
     manager.get_session_for_computer = AsyncMock()
     manager.start_computer = AsyncMock()
     manager.stop_computer = AsyncMock()

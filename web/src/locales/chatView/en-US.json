@@ -363,6 +363,11 @@
     "errorUpstreamHeadline": "The model provider returned an error",
     "errorUpstreamHeadlineStatus": "The model provider returned an error ({{status}})",
     "errorInternalHeadline": "Something went wrong on our end",
+    "computerNotReady": {
+      "titleMac": "Your Mac couldn't start",
+      "titleNamed": "{{name}} couldn't start",
+      "title": "This workspace's computer couldn't start"
+    },
     "computerUnreachable": {
       "titleMac": "Couldn't reach your Mac",
       "titleNamed": "Couldn't reach {{name}}",
@@ -867,7 +872,8 @@
       "handoff": "Waiting for the previous model to write out its summary...",
       "brief": "Handing off context to {{model}}...",
       "briefNoModel": "Handing off context to the new model...",
-      "other": "Waiting for the current operation on this conversation to finish..."
+      "other": "Waiting for the current operation on this conversation to finish...",
+      "move": "Waiting for this computer's move to finish..."
     },
     "cliQueue": {
       "waiting_one": "Waiting for Claude Code on {{name}}: {{count}} agent already running there.",

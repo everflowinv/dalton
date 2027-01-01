@@ -4,7 +4,7 @@ import { isTurnModel, readTurnModel } from '../../utils/runModel';
 import { pinCapturedImagesBySegment } from '@/lib/dalton/capturedImagesBySegment';
 import type { SSEEvent } from '../types';
 
-/** A steer or reconnect can split the reply. Apply the reply's stamps
+/** A steer can split the reply. Apply the reply's stamps
  *  to all its bubbles together, including any hidden by the split. */
 export function stampReplyTurn(messages: MessageRecord[], bubbleId: string, event: SSEEvent): MessageRecord[] {
   const bubble = messages.find((m) => m.id === bubbleId);

@@ -112,13 +112,13 @@ async def test_list_and_detail_bind_reach_before_the_existing_predicates(db):
         _assert_reached_probe(page_sql, alias, "automations")
     assert count_params == ("user-1", "active", home_id, "comp-b")
     assert page_params == (
-        *expected_reach,
         "user-1",
         "active",
         home_id,
         "comp-b",
         2,
         4,
+        *expected_reach,
     )
 
     db.execute.reset_mock()

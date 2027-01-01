@@ -34,6 +34,7 @@ BACKGROUND_LOOP_REGISTRY: Mapping[str, CapabilityId | None] = MappingProxyType(
         # Filtered by filter_reconnectable_builtin_mcp (skips disabled servers like researchdata)
         "mcp-builtin-reconnect": CORE_CAPABILITY,
         # Upstream core platform background tasks & services
+        "prebuild-calendars": CORE_CAPABILITY,
         "warm-brokerage-marks": CORE_CAPABILITY,
         "heap-settle": CORE_CAPABILITY,
         "PlatformSecretSweeper": CORE_CAPABILITY,
@@ -350,6 +351,7 @@ DALTON_ROUTE_CAPABILITY_REGISTRY: Mapping[
         ("team_credentials_router.py", "team_oauth_claude_initiate_endpoint"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("team_credentials_router.py", "team_oauth_claude_callback_endpoint"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("team_credentials_router.py", "team_oauth_status_endpoint"): CapabilityId.NATIVE_OAUTH_SYNC,
+        ("team_credentials_router.py", "team_oauth_usage_endpoint"): CapabilityId.NATIVE_OAUTH_SYNC,
         ("team_credentials_router.py", "team_oauth_disconnect_endpoint"): CapabilityId.NATIVE_OAUTH_SYNC,
         # --- internal_llm_router.py / internal_model_availability_router.py / internal_usage_router.py ---
         ("internal_llm_router.py", "internal_llm_complete"): CapabilityId.DATA_JOBS,

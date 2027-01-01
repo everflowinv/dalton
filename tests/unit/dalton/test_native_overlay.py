@@ -3171,7 +3171,6 @@ async def test_muse_task_alias_real_background_subagent_middleware_graph():
                     "tools": [bash_tool],
                 }
             ],
-            general_purpose_agent=False,
             registry=registry,
         )
         graph = create_agent(

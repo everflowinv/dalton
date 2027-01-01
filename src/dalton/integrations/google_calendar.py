@@ -26,8 +26,8 @@ from src.dalton.integrations.constants import (
 from src.dalton.integrations.lock_guard import assert_no_advisory_lock_held
 from src.dalton.web_search.redaction import clean_log_field
 from src.server.services.egress.jsonrpc import (
-    _messages as _parse_mcp_messages,
     is_response as _is_jsonrpc_response,
+    messages as _parse_mcp_messages,
 )
 
 logger = logging.getLogger(__name__)

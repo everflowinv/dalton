@@ -703,7 +703,9 @@ class TestWebChannelEndpoints:
         fake_sandbox.execute_bash_command.return_value = {"success": True}
 
         @asynccontextmanager
-        async def _fake_acquire(workspace_id: str, user_id: str, _cause: str = "files"):
+        async def _fake_acquire(
+            workspace_id: str, user_id: str, _cause: str = "files", *, reading: bool = False
+        ):
             acquired_for_users.append(user_id)
             yield fake_sandbox, ws
 

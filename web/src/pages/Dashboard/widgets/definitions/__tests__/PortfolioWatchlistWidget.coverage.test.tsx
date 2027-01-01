@@ -43,6 +43,10 @@ vi.mock('@/components/ui/use-toast', () => ({
   useToast: () => ({ toast: mocks.toastMock }),
 }));
 
+vi.mock('@/components/orders/valuesHidden', () => ({
+  useValuesHidden: () => [false, vi.fn()],
+}));
+
 vi.mock('@/lib/dalton/watchlist', async (importActual) => {
   const actual = await importActual<typeof import('@/lib/dalton/watchlist')>();
   return {

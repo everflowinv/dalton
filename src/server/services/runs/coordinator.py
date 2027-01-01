@@ -18,8 +18,8 @@ from typing import Any, Awaitable, Callable, Coroutine, Dict, Optional
 from uuid import uuid4
 
 from src.server.contracts.msg_types import AGENT_MSG_TYPE
-from src.server.contracts.status import run_end_stopper, unreachable_facts
-from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin
+from src.server.contracts.status import COMPUTER_KINDS, computer_facts, run_end_stopper
+from src.server.contracts.turn_kinds import RUN_ORIGIN_META, classify_origin, run_origin
 from src.server.database.runs import lifecycle as tl_db
 from src.server.database.runs.lifecycle import (  # re-exported for callers
     AttemptConflictError,
@@ -32,6 +32,7 @@ from src.server.database.runs.lifecycle import (  # re-exported for callers
     RunSlotBusyError,
     StaleForkError,
 )
+from src.server.ports.outbox import nudge
 from src.server.services.runs.pending_input import (
     untaken_input_metadata,
     untaken_input_stamp,
@@ -171,10 +172,10 @@ def _with_detached_failure_kind(outcome: RunOutcome) -> RunOutcome:
     kind = sent.get("error_kind") if sent else "internal"
     if kind:
         outcome.metadata = {**(outcome.metadata or {}), "error_kind": kind}
-        # An unreachable machine's code and name, which the row's own replay
+        # The code and name of the user's machine, which the row's own replay
         # words it by.
-        if kind == "computer_unreachable" and sent:
-            outcome.metadata.update(unreachable_facts(sent))
+        if kind in COMPUTER_KINDS and sent:
+            outcome.metadata.update(computer_facts(sent))
     return outcome
 
 
@@ -514,9 +515,9 @@ class RunCoordinator:
     ) -> Optional[FinalizeResult]:
         """Guarantee-finalize for paths that die between START and execution.
 
-        Phase 1 has no recovery scanner: any code path that STARTed a run and
-        cannot hand it to the executor MUST call this, or the slot leaks until
-        operator intervention. Death paths run on the client-stream task, so
+        Any code path that STARTed a run and cannot hand it to the executor
+        MUST call this, or the thread stays busy until the recovery scanner
+        reclaims the row. Death paths run on the client-stream task, so
         the finalize is internally shielded (protected_finalize) — callers
         never need to wrap it. Never raises, except propagating the caller's
         own cancellation after the detached finalize is underway.
@@ -860,17 +861,7 @@ class RunCoordinator:
         self._schedule_activity_stamp(run)
         self._schedule_archive_prune(thread_id)
         self._schedule_bot_notes(thread_id, run)
-        self._nudge_hook_drainer()
-
-    def _nudge_hook_drainer(self) -> None:
-        """Post-commit hint only — the drainer's poll is the delivery
-        guarantee, so a failed nudge is never an error."""
-        try:
-            from src.server.ports.outbox import nudge
-
-            nudge()
-        except Exception:
-            logger.warning("[RunCoordinator] hook drainer nudge failed", exc_info=True)
+        nudge()
 
     def _schedule_replay_refresh(self, thread_id: str) -> None:
         try:
@@ -984,9 +975,12 @@ class RunCoordinator:
             return
         try:
             from src.server.database.workspace import update_workspace_activity
+            from src.server.services.idle_policy import use_of
 
             spawn_protected(
-                update_workspace_activity(str(workspace_id)),
+                update_workspace_activity(
+                    str(workspace_id), use=use_of(run_origin(meta, None))
+                ),
                 f"turn-end-activity-{workspace_id}",
             )
         except Exception:

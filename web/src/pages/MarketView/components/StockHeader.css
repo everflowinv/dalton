@@ -276,6 +276,8 @@
   color: var(--color-text-primary);
   font-weight: 500;
 }
+.metric-value.positive { color: var(--color-profit); }
+.metric-value.negative { color: var(--color-loss); }
 
 /* The open card styles set the stats as the data cards do: labels in the
    words' face, figures in mono. The labels keep their capitals: the copy
@@ -388,15 +390,6 @@
     font-size: 0.6875rem;
     color: var(--color-text-secondary);
     cursor: pointer;
-  }
-
-  .stock-metrics-toggle-icon {
-    transition: transform var(--motion-fold) var(--ease-out);
-    transform: rotate(0deg);
-  }
-
-  .stock-metrics-toggle-icon--open {
-    transform: rotate(180deg);
   }
 
   /* Remove the border-top from metrics since the toggle row now has it */

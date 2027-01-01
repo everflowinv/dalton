@@ -8,8 +8,7 @@ from typing import Any
 
 from src.data_client.base import FetchResult, IntervalNotSupported
 from src.data_client.instrument_clock import clock_for
-from src.data_client.normalize import build_series, change_from
-from market_protocol import InstrumentRef, Series
+from src.data_client.normalize import change_from
 from market_protocol import display_spelling, index_families, to_legacy_api
 
 from .client import LangAlphaDataClient
@@ -52,13 +51,6 @@ def _index_quote(ticker: str, session: dict[str, Any], as_of: int | None) -> tup
         return (*change_from(close, previous), as_of)
     return session.get("change"), session.get("change_percent"), as_of
 
-
-def normalize_series(rows: list[dict], *, ref: InstrumentRef, schema: str) -> Series:
-    """Normalize LangAlpha Data bars (epoch-ms ``time`` already UTC) to a Series."""
-    return build_series(
-        rows, ref=ref, schema=schema, publisher="langalpha-data",
-        ts_of=lambda row: int(row["time"]) if row.get("time") else 0,
-    )
 
 # FMP-style interval → LangAlpha Data (timespan, multiplier). Second bars are
 # WS-only (forming-bar stream) — deliberately absent here.
@@ -114,11 +106,6 @@ class LangAlphaDataSource:
     def __init__(self, client: LangAlphaDataClient) -> None:
         self.client = client
 
-    @classmethod
-    def lookback_days_for(cls, interval: str) -> int:
-        """Return the default lookback window in calendar days for *interval*."""
-        return cls._LOOKBACK_BY_INTERVAL.get(interval, 7)
-
     @staticmethod
     def _default_dates(
         from_date: str | None,
@@ -133,16 +120,18 @@ class LangAlphaDataSource:
         trading dates, and a US trading date starts at the overnight open the
         evening before, so a window reaching the venue's today must reach the
         trading date in progress: ``to=<Monday>`` asked at 22:00 Monday would
-        leave out the night's bars, which are Tuesday's.
+        leave out the night's bars, which are Tuesday's. The lookback ends at
+        ``to`` when that is already past.
         """
         clock = clock_for(symbol, is_index)
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         today = datetime.fromtimestamp(now_ms / 1000, clock.tz).date().isoformat()
         trading = clock.trading_date_of(now_ms)
+        end = min(to_date[:10], today) if to_date else today
         if to_date is None or to_date[:10] >= today:
             to_date = max(to_date or trading, trading)
         if from_date is None:
-            from_date = (date.fromisoformat(today) - timedelta(days=lookback_days)).isoformat()
+            from_date = (date.fromisoformat(end) - timedelta(days=lookback_days)).isoformat()
         return from_date, to_date
 
     async def get_intraday(
@@ -180,7 +169,6 @@ class LangAlphaDataSource:
             user_id=user_id,
         )
         bars = [self._normalize(r) for r in raw]
-        bars.sort(key=lambda b: b.get("time", 0))  # ensure ascending for cache watermark/merge
         first_t = bars[0].get("time") if bars else None
         last_t = bars[-1].get("time") if bars else None
         logger.info(
@@ -318,7 +306,3 @@ class LangAlphaDataSource:
 
     async def close(self) -> None:
         await self.client.close()
-
-
-# Backward-compatible alias
-LangAlphaDataPriceProvider = LangAlphaDataSource

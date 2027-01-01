@@ -852,7 +852,6 @@ async def test_coordinator_teardown_runs_pending_handoff_after_guard_release():
     coord = RunCoordinator()
     coord._schedule_replay_refresh = lambda *_a: None
     coord._schedule_search_index = lambda *_a: None
-    coord._nudge_hook_drainer = lambda *_a: None
 
     async def fake_newest(_tid):
         return NewestCheckpoint("cp-1", "run-defer-1")
@@ -1664,7 +1663,6 @@ async def test_coordinator_detached_finalize_triggers_pending_handoff_only_when_
     coord = RunCoordinator()
     coord._schedule_replay_refresh = lambda *_a: None
     coord._schedule_search_index = lambda *_a: None
-    coord._nudge_hook_drainer = lambda *_a: None
     from src.server.database.runs import lifecycle as tl_db
     from src.server.services.report_back import steer as rb_steer
     from src.server.services.runs.executor import LocalRunExecutor
@@ -2113,6 +2111,7 @@ async def test_retry_of_automation_turn_is_refused_by_tool():
         patch("src.server.services.wakeups.cancel_notice.ThreadCancelNotices"),
         patch.object(ptc_run, "waited_already", new=AsyncMock(return_value=__import__("datetime").timedelta(0))),
         patch.object(ptc_run, "acquire_session", acq_mock),
+        patch.object(ptc_run, "moving_with_computer", create_autospec(ptc_run.moving_with_computer, return_value=False)),
     )
 
     with ExitStack() as stack:

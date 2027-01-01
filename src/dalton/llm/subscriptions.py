@@ -99,6 +99,47 @@ async def _muse_not_refreshable(_refresh_token: str) -> TokenSet:
     raise RuntimeError("the Muse line has no refresh token; its token_getter is the protocol")
 
 
+_CLAUDE_PLAN_NAMES: dict[str, str] = {
+    "claude": "Claude",
+    "pro": "Pro",
+    "max": "Max",
+    "team": "Team",
+    "enterprise": "Enterprise",
+}
+
+_XAI_PLAN_NAMES: dict[str, str] = {
+    "supergrok": "SuperGrok",
+}
+
+
+def _claude_plan_name(code: Optional[str]) -> Optional[str]:
+    normalized = (code or "").strip().lower()
+    if not normalized:
+        return "Claude"
+    return _CLAUDE_PLAN_NAMES.get(normalized, (code or "").strip())
+
+
+def _antigravity_plan_name(code: Optional[str]) -> Optional[str]:
+    normalized = (code or "").strip().lower()
+    if not normalized or normalized == "antigravity":
+        return "Google Antigravity"
+    return (code or "").strip()
+
+
+def _muse_plan_name(code: Optional[str]) -> Optional[str]:
+    normalized = (code or "").strip().lower()
+    if not normalized or normalized == "muse":
+        return "Muse Code"
+    return (code or "").strip()
+
+
+def _xai_plan_name(code: Optional[str]) -> Optional[str]:
+    normalized = (code or "").strip().lower()
+    if not normalized:
+        return "SuperGrok"
+    return _XAI_PLAN_NAMES.get(normalized, (code or "").strip())
+
+
 def dalton_subscription_providers() -> list[SubscriptionProvider]:
     """The Dalton-owned OAuth lines, as registry entries."""
     from .providers.antigravity.oauth import ANTIGRAVITY_PROVIDER
@@ -118,11 +159,13 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             id=CLAUDE_PROVIDER,
             account_name="Claude",
             refresh=claude_refresh_tokens,
+            plan_name=_claude_plan_name,
         ),
         SubscriptionProvider(
             id=ANTIGRAVITY_PROVIDER,
             account_name="Google Antigravity",
             refresh=_antigravity_refresh,
+            plan_name=_antigravity_plan_name,
         ),
         SubscriptionProvider(
             id=MUSE_PROVIDER,
@@ -130,6 +173,7 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             # No refresh callable: the delegate below is the whole protocol.
             refresh=_muse_not_refreshable,
             token_getter=_muse_valid_token,
+            plan_name=_muse_plan_name,
         ),
         SubscriptionProvider(
             id=XAI_PROVIDER,
@@ -137,6 +181,7 @@ def dalton_subscription_providers() -> list[SubscriptionProvider]:
             refresh=_xai_refresh,
             refresh_deadline_s=float(XAI_REFRESH_HARD_TIMEOUT_S),
             lock_ttl_ms=int(XAI_REFRESH_LOCK_TTL_MS),
+            plan_name=_xai_plan_name,
         ),
     ]
 

@@ -21,7 +21,9 @@ from src.dalton.publish import language as language_mod
 from src.dalton.publish.language import run_check_language
 from harness.agent.backends.sandbox import SandboxBackend
 from harness.core.path_fold import resolve_agent_path
-from harness.core.paths import DEFAULT_LAYOUT
+from harness.core.paths import SandboxLayout
+
+DEFAULT_LAYOUT = SandboxLayout.default()
 
 WORKSPACE_DIR = DEFAULT_LAYOUT.root
 DRAFT = "drafts/2026-10-23-call-META.md"

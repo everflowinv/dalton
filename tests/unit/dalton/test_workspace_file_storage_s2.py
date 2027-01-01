@@ -1049,12 +1049,12 @@ class TestDownloadTicket:
             size=(8 << 20) + 100,
             version=None,
             head=b"\x00",
-            content=b"\x00",
+            parts=[(0, b"\x00")],
         )
         with patch.object(
             download_ticket,
-            "read_contained_sandbox_range",
-            create_autospec(containment.read_contained_sandbox_range, return_value=big_slice),
+            "read_contained_sandbox_ranges",
+            create_autospec(containment.read_contained_sandbox_ranges, return_value=big_slice),
         ):
             out_live = await download_ticket.maybe_attach_live_download_ticket(
                 {"url": None},
@@ -1070,9 +1070,9 @@ class TestDownloadTicket:
 
         with patch.object(
             download_ticket,
-            "read_contained_sandbox_range",
+            "read_contained_sandbox_ranges",
             create_autospec(
-                containment.read_contained_sandbox_range,
+                containment.read_contained_sandbox_ranges,
                 side_effect=RuntimeError("stat failed"),
             ),
         ):

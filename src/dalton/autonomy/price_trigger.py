@@ -979,7 +979,7 @@ async def _resolve_hk_cn_prev_close_date(
         from_date = (
             expected_prev_date - timedelta(days=_DAILY_VERIFY_PAD_DAYS)
         ).isoformat()
-        bars = await provider.get_daily(
+        bars, _, _ = await provider.get_daily_with_source(
             symbol=bare_symbol,
             from_date=from_date,
             to_date=expected_prev_iso,

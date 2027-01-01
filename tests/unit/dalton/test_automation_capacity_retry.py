@@ -283,6 +283,16 @@ def _bind_executor_mocks(
     begin_mock = create_autospec(
         exec_db_mod.begin_execution_if_not_deleted, side_effect=_begin_exec
     )
+    async def _take_over_exec(execution_id: str, run_id: str, *, conn: Any = None) -> bool:
+        _ = (execution_id, conn)
+        if row_state["status"] != "running":
+            return False
+        row_state["conversation_response_id"] = run_id
+        return True
+
+    take_over_mock = create_autospec(
+        exec_db_mod.take_over_execution_run, side_effect=_take_over_exec
+    )
     trans_mock = create_autospec(
         exec_db_mod.transition_execution, side_effect=_transition_exec
     )
@@ -333,6 +343,7 @@ def _bind_executor_mocks(
     patches = [
         patch.object(exec_mod.exec_db, "begin_execution_if_not_deleted", new=begin_mock),
         patch.object(exec_mod.exec_db, "transition_execution", new=trans_mock),
+        patch.object(settle_mod.exec_db, "take_over_execution_run", new=take_over_mock),
         patch.object(exec_mod.exec_db, "get_execution_for_settlement", new=get_exec_mock),
         patch.object(cr.exec_db, "get_execution_for_settlement", new=get_exec_mock),
         patch.object(exec_mod.exec_db, "stamp_delivery", new=stamp_mock),

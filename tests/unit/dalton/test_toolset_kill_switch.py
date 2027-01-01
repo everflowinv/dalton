@@ -250,7 +250,7 @@ async def test_kind_served_and_provisioning_still_converge_toolset_with_browser_
 async def test_converge_and_stamp_filters_browser_units_when_browser_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    full_target = units.version(units.load())
+    full_target = units.load().version
     _set_browser_enabled(monkeypatch, False)
     filtered_target = toolset.target()
     assert filtered_target != full_target

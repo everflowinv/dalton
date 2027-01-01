@@ -1312,10 +1312,12 @@ class TestRunCompanyModel:
                 side_effect=_capture_thread,
             ),
         )
+        from src.server.database.conversation import threads_write
+
         delete_mock = create_autospec(
-            agent_tools_more.conv_db.delete_unused_thread, spec_set=True, return_value=True
+            threads_write.delete_unused_thread, spec_set=True, return_value=True
         )
-        monkeypatch.setattr(agent_tools_more.conv_db, "delete_unused_thread", delete_mock)
+        monkeypatch.setattr(threads_write, "delete_unused_thread", delete_mock)
         monkeypatch.setattr(
             agent_tools_more,
             "_dispatch_thread_message_asgi",

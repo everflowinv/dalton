@@ -78,10 +78,11 @@ from src.server.database.workspace import (
 )
 from src.server.models.computer import CLAIMABLE_FOR_START, ComputerStatus
 from src.server.services.computer_start_failure import describe_start_failure
-from src.server.services import activity
+from src.server.services import activity, computer_allowance
 from src.server.services.activity import Action
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_usage.events import note_start_failure, note_start_path
+from src.server.services.idle_policy import use_now
 from src.server.contracts.computer_errors import (
     ApprovalScopeChangedError,  # DALTON-HOOK(cos-settings-tools)
     MachineLockTimeout,
@@ -102,7 +103,6 @@ from src.server.services.computer_manager._types import (
     _MACHINE_DECISION_LOCK_TIMEOUT_MS,
     ComputerBinding,
 )
-from src.server.database.shared_workspaces import is_holder
 
 logger = logging.getLogger(__name__)
 
@@ -158,10 +158,6 @@ async def settle_claim(
         )
         return None
     return task.result()
-
-
-def default_computer_name(kind: str) -> str:
-    return provider_class(kind).default_computer_name
 
 
 def _record_added(
@@ -350,7 +346,7 @@ class MachineLifecycleMixin:
             raise ProviderNotOffered("Provider not offered")
         if resource_tier is not None or provider_config:
             settings = self._provider_settings(kind, provider_config)
-            if resource_tier is not None and resource_tier not in settings.resource_tiers:
+            if resource_tier is not None and not settings.offers(resource_tier):
                 raise UnknownResourceTier("Unknown resource tier")
 
         async def roots_of_kind() -> list[str]:
@@ -376,7 +372,7 @@ class MachineLifecycleMixin:
         if name:
             computer = await insert(name)
         else:
-            base = (default_name or "").strip() or default_computer_name(kind)
+            base = (default_name or "").strip() or provider_class(kind).default_computer_name
             computer = await insert_under_free_name(user_id, base, insert)
         if record:
             _record_added(user_id, computer)
@@ -747,7 +743,9 @@ class MachineLifecycleMixin:
             # Named after the project, which nobody typed for a computer, so
             # one of the user's computers holding it numbers it instead.
             computer = await insert_under_free_name(
-                user_id, workspace.get("name") or default_computer_name(kind), insert
+                user_id,
+                workspace.get("name") or provider_class(kind).default_computer_name,
+                insert,
             )
             if adopt_ref:
                 minted_here = str(computer.get("computer_id")) == candidate_id
@@ -1078,16 +1076,19 @@ class MachineLifecycleMixin:
             self._binding_from_computer("", computer), start_claim=start_claim
         )
         # A bare start is a (re)provision like any other: the persisted tier and
-        # always-on are what the plan granted once, not what it grants now.
-        tier = await self._entitled_tier(binding, user_id)
+        # always-on are what the plan granted once, not what it grants now. The
+        # size of one with a sandbox is judged once that is up, as its files
+        # are saved from it before a smaller one takes its place.
+        previous_ref = binding.provider_ref
+        reconnected = previous_ref is not None
+        tier = (
+            binding.resource_tier or "standard"
+            if reconnected
+            else await self._entitled_tier(binding, user_id)
+        )
         always_on = await self._entitled_always_on(binding, user_id)
         binding = replace(binding, resource_tier=tier, is_always_on=always_on)
         core_config = self._core_config_for(binding)
-        previous_ref = binding.provider_ref
-        reconnected = previous_ref is not None
-        tier_lapsed = (
-            reconnected and (computer.get("resource_tier") or tier) != tier
-        )
 
         session = await self._start_handle(binding, core_config)
         outage_since = None
@@ -1095,18 +1096,8 @@ class MachineLifecycleMixin:
         bind_sent = False
         published = None
         try:
-            if tier_lapsed:
-                # The sandbox was sized for a tier the plan no longer grants;
-                # it is rebuilt at the entitled size from the backed-up files.
-                logger.info(
-                    f"Computer {computer_id} lost its tier entitlement; "
-                    f"replacing sandbox {previous_ref} at tier {tier!r}"
-                )
-                await self._fold_usage_before_delete(computer_id)
-                await self._destroy_sandbox(previous_ref, binding=binding)
-                await self._end_replaced_usage_run(computer_id, previous_ref)
-                reconnected = False
             if reconnected:
+                moved: ComputerBinding | None = None
                 try:
                     await session.initialize(
                         sandbox_id=previous_ref,
@@ -1119,9 +1110,35 @@ class MachineLifecycleMixin:
                     )
                     outage_since = host_outage_of(e)
                     await self._clear_session(computer_id, evict_session=session)
-                    session = self._session_handle(binding, core_config)
                     reconnected = False
+                    moved = binding
+                    if outage_since is None and start_claim is not None:
+                        # Not one an outage hides, which may still come back
+                        # at the size the row names.
+                        moved = replace(
+                            binding, resource_tier=await self._entitled_tier(binding, user_id)
+                        )
                 else:
+                    # A row already running may have other workers on it, so
+                    # its size waits for its next start.
+                    if start_claim is not None and user_id:
+                        moved = await self._reclaim_attached(
+                            binding, user_id, session,
+                            origin_workspace_id=computer.get("origin_workspace_id"),
+                        )
+                        # A copy is a stopped computer to reconnect to.
+                        reconnected = moved is None or moved.provider.copies_disk
+                if moved is not None:
+                    binding, tier = moved, moved.resource_tier
+                    previous_ref = binding.provider_ref
+                    core_config = self._core_config_for(binding)
+                    session = self._session_handle(binding, core_config)
+                    if reconnected:
+                        await session.initialize(
+                            sandbox_id=previous_ref,
+                            on_state_observed=on_state_observed,
+                        )
+                if reconnected:
                     # Whatever runs on the sandbox reads market data from here
                     # (a paused sandbox resumes with its processes), and its
                     # file still holds the token the stop revoked. The row
@@ -1282,7 +1299,7 @@ class MachineLifecycleMixin:
                 # data before any acquire writes a token. A built sandbox takes
                 # one only now, as the save is fenced on the row naming it.
                 await self._keep_computer_tokens(computer_id, user_id, session.sandbox)
-            await update_computer_activity(computer_id)
+            await update_computer_activity(computer_id, use=use_now())
             logger.info(
                 f"Computer {computer_id} is running on sandbox {sandbox_id} "
                 f"({'reconnected' if reconnected else 'built'})"
@@ -1390,42 +1407,21 @@ class MachineLifecycleMixin:
                 note_start_failure(computer_id, recorded["code"])
             return
 
-    async def _claim_start_with_capacity(
+    async def _claim_start(
         self, computer_id: str, *, from_status: str, guard: Any = None,
     ) -> Optional[Dict[str, Any]]:
+        """Claim the start, once the platform lets its owner start one. What a
+        plan holds was asked when the computer was made or resized."""
         from src.server.services.platform_client import platform_gating_active
-        from src.server.dependencies.usage_limits import enforce_computer_limit
 
-        # Creating already consumes capacity; running replacements consume no
-        # additional slot. Stopped -> starting is the allocation boundary.
-        if from_status != "stopped" or not platform_gating_active():
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        computer = await get_computer(computer_id)
-        if computer is None:
-            return None
-        if not provider_class(computer["kind"]).metered:
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        if is_holder(computer["user_id"]):
-            # A shared workspace's computer counts for nobody's limit: its
-            # owner is no account of the auth service's, and the
-            # organization's cap on shared workspaces bounds them instead.
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard
-            )
-        async with computer_capacity_lock(computer["user_id"]) as conn:
-            current = await get_computer(computer_id, conn=conn)
-            if current is None or current["status"] != from_status:
+        if from_status == "stopped" and platform_gating_active():
+            computer = await get_computer(computer_id)
+            if computer is None:
                 return None
-            await enforce_computer_limit(current["user_id"])
-            # Autocommit publishes starting before the next admission can
-            # ask the platform, whose active count includes this claim.
-            return await try_claim_computer_for_start(
-                computer_id, from_status=from_status, guard=guard, conn=conn,
-            )
+            await computer_allowance.admit_start(computer)
+        return await try_claim_computer_for_start(
+            computer_id, from_status=from_status, guard=guard
+        )
 
     def _read_machine_facts_soon(self, computer_id: str, kind: str, runtime: Any) -> None:
         """Read what a whole machine (``MACHINE_KINDS``) says of itself (its
@@ -1497,7 +1493,7 @@ class MachineLifecycleMixin:
             # --- DALTON-HOOK(cos-settings-tools): end ---
 
             if status in CLAIMABLE_FOR_START:
-                claimed = await self._claim_start_with_capacity(
+                claimed = await self._claim_start(
                     computer_id, from_status=status, guard=claim_guard
                 )
                 if claimed is None:

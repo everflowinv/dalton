@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ArrowUpRight, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronRight } from 'lucide-react';
 import { isDesktopShell } from '@/lib/desktop';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useDaltonTaskNavigate } from '@/lib/dalton/onboardingMarket'; // DALTON-HOOK(onboarding-market)
 import { useHereT } from '@/lib/hereT';
 import { cn, safeLocalStorage } from '@/lib/utils';
@@ -144,7 +145,7 @@ export function GettingStartedSection({
         <span className="sidebar-guide-count">
           {doneCount}/{visibleTasks.length}
         </span>
-        <ChevronDown className="sidebar-guide-chevron" aria-hidden />
+        <FoldArrow open={open} className="text-(--color-text-tertiary)" />
       </button>
 
       <div

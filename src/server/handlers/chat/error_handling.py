@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import psycopg
 from fastapi import HTTPException
+from harness.core.sandbox.providers.ssh_errors import connect_failure
 from harness.core.sandbox.runtime import (
     SandboxGoneError,
     SandboxHostUnavailableError,
@@ -29,9 +30,10 @@ from src.dalton.llm.run_model import adopted_run_llm_model  # DALTON-HOOK(antigr
 from src.llms.provider_errors import is_terminal_refusal
 from src.server.contracts.computer_errors import ComputerUnavailableError
 from src.server.database import conversation as qr_db
+from src.server.services.platform_client import PLAN_LIMIT_ERROR_TYPE
 from src.server.services.runs.stream_errors import (
     classify_stream_exception,
-    unreachable_failure,
+    computer_failure,
     unreachable_kind,
 )
 from src.server.services.runs.pending_input import (
@@ -93,6 +95,13 @@ def _error_text(e: Exception, prefix: str = "") -> str:
     return f"{prefix}{type(e).__name__}: {str(e)}"
 
 
+def _plan_refusal(e: Exception) -> dict | None:
+    """The detail of a 429 that carries words for the user, None for any other."""
+    if not isinstance(e, HTTPException) or e.status_code != 429:
+        return None
+    return e.detail if isinstance(e.detail, dict) and e.detail.get("message") else None
+
+
 def classify_error(e: Exception) -> dict:
     """Classify an exception as recoverable or non-recoverable.
 
@@ -108,8 +117,10 @@ def classify_error(e: Exception) -> dict:
     # retry offered here, so the turn ends on the provider's own words asking
     # the person to retry in a few moments. A user's own machine that did not
     # answer (asleep, offline, its tunnel down) is no likelier to answer an
-    # immediate resend, whatever its connect error's words say.
-    if isinstance(e, SandboxHostUnavailableError) or unreachable_kind(e):
+    # immediate resend, and one that answered and refused, or could not set
+    # Python up, is its owner's to fix, whatever its connect error's words say.
+    refused = (failure := connect_failure(e)) is not None and failure.answered
+    if isinstance(e, SandboxHostUnavailableError) or unreachable_kind(e) or refused:
         return {
             "is_recoverable": False,
             "is_non_recoverable": False,
@@ -145,7 +156,6 @@ def classify_error(e: Exception) -> dict:
         or "connection" in str(e).lower()
         or "network" in str(e).lower()
         or "unreachable" in str(e).lower()
-        or "connection refused" in str(e).lower()
     )
 
     # API errors (transient server errors, rate limits, etc.)
@@ -195,10 +205,8 @@ def classify_error(e: Exception) -> dict:
             error_type = "connection_error"
         elif is_timeout:
             error_type = "timeout_error"
-        elif is_api_error:
-            error_type = "api_error"
         else:
-            error_type = "transient_error"
+            error_type = "api_error"
     else:
         error_type = None
 
@@ -406,9 +414,7 @@ async def handle_workflow_error(
                 exc_info=True,
             )
             return False
-        if (result.run or {}).get("status") != "cancelled":
-            return False
-        return True
+        return (result.run or {}).get("status") == "cancelled"
 
     # A refusal before this request's START committed may be its own first
     # copy, admitted on another worker after this copy's duplicate probe and
@@ -467,8 +473,6 @@ async def handle_workflow_error(
                 status="cancelled",
                 no_model_calls=True,
             )
-        # The guard above already proved e.detail is a dict whose "code" is in
-        # ADMISSION_CONFLICT_CODES (truthy), so no re-checking is needed here.
         detail = e.detail
         error_payload = {
             "thread_id": thread_id,
@@ -708,6 +712,32 @@ async def handle_workflow_error(
         yield _emit_sse_error(handler, error_payload)
         return
 
+    # The user's plan refused the turn's computer, after the response had begun.
+    # It reads as a 429 before it does: the quota service's words, and which
+    # limit, for the client to say where that is lifted. It may be lifted, so
+    # the turn can be tried again, but not at once.
+    if (limit := _plan_refusal(e)) is not None:
+        await scope.release_slot()
+        fields = {
+            "error_type": PLAN_LIMIT_ERROR_TYPE,
+            "error_class": type(e).__name__,
+            "limit_type": limit.get("type"),
+        }
+        if await _finalize_error(limit["message"], fields):
+            return  # durable cancel won: no failure surface
+        yield _emit_sse_error(
+            handler,
+            {
+                "thread_id": thread_id,
+                "error": limit["message"],
+                "type": "workflow_error",
+                **fields,
+                "recovery": recovery,
+                **run_named,
+            },
+        )
+        return
+
     MAX_RETRIES = get_max_workflow_retries()
 
     # Release burst slot on error (setup errors before background task starts;
@@ -716,8 +746,6 @@ async def handle_workflow_error(
 
     classification = classify_error(_classified(e))
     is_recoverable = classification["is_recoverable"]
-    # A START that committed left this run as the thread's latest attempt,
-    # which the client names on its next edit; a refused one left nothing.
     error_type = classification["error_type"]
 
     if is_recoverable:
@@ -825,10 +853,10 @@ async def handle_workflow_error(
         logger.exception(f"[AGENT_ERROR] thread_id={thread_id}: {e}")
 
         error_type_label = _classify_non_recoverable_error_type(_classified(e))
-        # The user's own machine not answering is worded by the client in the
-        # user's terms, so it carries its own kind, the connect code and which
-        # machine, as a turn whose machine went mid-run does.
-        machine_kind = await unreachable_failure(e, workspace_id=workspace_id)
+        # The user's own machine not answering, or not able to run the turn, is
+        # shown by the client in the user's terms, so it carries its own kind,
+        # the connect code and which machine, as a failure mid-run does.
+        machine_kind = await computer_failure(e, workspace_id=workspace_id)
         # error_type/error_class ride the row so replay can reconstruct the
         # terminal error event (the yield below happens after this finalize).
         if await _finalize_error(

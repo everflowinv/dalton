@@ -196,7 +196,9 @@ export interface Computer {
    *  `computerStatusUi()` fails safe on one. {@link ComputerStatus} types the
    *  status table instead, so adding a state there forces its copy. */
   status: string;
-  resource_tier: ResourceTier;
+  resource_tier: ComputerSizeId;
+  /** The size in numbers, once the server says; absent from an older one. */
+  spec?: ComputerSize | null;
   is_always_on: boolean;
   /** The machine a workspace is bound to when it names no other. */
   is_primary: boolean;
@@ -233,6 +235,10 @@ export interface Computer {
   /** A remove waiting on Home's move off it (`home_to`), or how one ended
    *  without the computer going. */
   removal?: ComputerRemoval | null;
+  /** Its last move to another computer, without the report. Owner-only. */
+  move?: ComputerMove | null;
+  /** The cloud computer its last move left, kept to move back to. */
+  kept?: { kind: string; until: string } | null;
   /** What its browser is set to. Absent from an older server. */
   browser?: ComputerBrowser;
 }
@@ -292,8 +298,8 @@ export interface ComputerRemoval {
 export type StartFailureRemedy = 'reinstall' | 'reconnect' | 'retry';
 
 export interface ComputerStartFailure {
-  /** `folder_marked`, an SSH connect code (`root_dir`, `not_connected`, ...),
-   *  or `start_failed`. Kept plain: the remedy is what the client acts on. */
+  /** `folder_marked`, an SSH connect code (`root_dir`, `not_connected`,
+   *  `install_failed`, ...), or `start_failed`. Kept plain: the remedy is what the client acts on. */
   code: string;
   /** A user-facing sentence from the server. */
   message: string;
@@ -353,8 +359,8 @@ export interface ComputerSpecChangeError {
 }
 
 export interface ComputerSpecChange {
-  target_tier: ResourceTier;
-  from_tier: ResourceTier;
+  target_tier: ComputerSizeId;
+  from_tier: ComputerSizeId;
   state: SpecChangeState;
   error?: ComputerSpecChangeError | null;
   started_at: string;
@@ -457,6 +463,66 @@ export interface ComputerProviderOption {
   /** What a computer created here unnamed is called, before numbering; absent
    *  from an older server. */
   default_name?: string;
+  /** The values a size of the user's own can take; absent where only the
+   *  named sizes run. */
+  sizes?: ComputerSizeRange | null;
+  /** Whether a size change keeps the whole disk, installed programs included,
+   *  and not only the workspace files. Absent from an older server: it doesn't. */
+  keeps_disk_on_resize?: boolean;
+}
+
+/** What a computer is made of. */
+export type ComputerSize = Omit<ComputerTierSpec, 'tier'>;
+
+/** The id the server keeps a size of the user's own under, which spells it out. */
+export type CustomSizeId = `c${number}-m${number}-d${number}`;
+
+/** The size a computer is kept at: a named one, or the user's own. */
+export type ComputerSizeId = ResourceTier | CustomSizeId;
+
+/** What a provider's computers use an hour while running, in credits. */
+export interface ComputerCreditRate {
+  per_vcpu: number;
+  per_memory_gib: number;
+  /** For each GiB past `free_disk_gib`; 0 where the provider charges nothing for disk. */
+  per_disk_gib: number;
+  free_disk_gib: number;
+  /** Set where a computer uses credits for what it does, not for its size: an
+   *  hour left idle, the amounts above being for one fully used. */
+  idle_per_hour?: number | null;
+  /** There too: what an hour has used for this user on average lately. */
+  usual_per_hour?: number | null;
+}
+
+/** What running a computer uses, and how long the user likely runs one. */
+export interface ComputerRunningCost {
+  /** By the provider's kind. */
+  rates: Record<string, ComputerCreditRate>;
+  /** False while it is only shown and uses no credits. */
+  charged: boolean;
+  /** Hours a month, a rough guess: the user's own last month, or the middle person's. */
+  monthly_hours?: number | null;
+  hours_basis?: 'own' | 'others' | null;
+}
+
+/** The most the user's cloud computers may add up to; -1 is unlimited. */
+export interface ComputerAllowance {
+  /** Over the computers running at once, as is `memory_gib`. */
+  vcpu: number;
+  memory_gib: number;
+  /** Over every computer kept, stopped ones included. */
+  disk_gib: number;
+  /** Whether a plan the user can move to allows more. */
+  can_grow: boolean;
+  /** The size a computer left to the plan is built at. */
+  automatic_tier: ResourceTier;
+}
+
+/** Every CPU count, memory and disk a provider runs, smallest first. */
+export interface ComputerSizeRange {
+  cpu: number[];
+  memory_gib: number[];
+  disk_gib: number[];
 }
 
 /** One size a provider offers, as its server config defines it. */
@@ -474,7 +540,22 @@ export interface ComputerProvidersResponse {
   tunnels: boolean;
   /** Whether a pairing here gives a command that adds a Windows PC. */
   windows?: boolean;
+  /** How long a hosted computer stays up unused, by the readiness its owner
+   *  picked; null where the server stops none, absent from an older server. */
+  idle_stop?: IdleStopProfiles | null;
 }
+
+/** Minutes a hosted computer stays up, by what used it last. */
+export interface IdleStayMinutes {
+  /** An automation's or a wakeup's turn. */
+  unattended: number;
+  /** A start ahead of a message that never came. */
+  warm: number;
+  /** Its owner's own use. */
+  inactive: number;
+}
+
+export type IdleStopProfiles = Record<'saver' | 'balanced' | 'ready', IdleStayMinutes>;
 
 // --- Workspace move ---
 
@@ -521,6 +602,66 @@ export interface WorkspaceMove {
   finished_at?: string | null;
 }
 
+/**
+ * `backing_up` until the report is ready to read, `ready` while it waits for
+ * the owner, `moving` once they went on, `starting` where the computer itself
+ * was put on another provider and comes up there.
+ */
+export type ComputerMovePhase = 'backing_up' | 'ready' | 'moving' | 'starting' | 'done' | 'failed' | 'cancelled';
+
+/** What a move would leave behind, by name. */
+export interface ComputerMoveReport {
+  /** The files the backup could not save, the first 200 of `unsaved_count`. */
+  unsaved: (UnsavedFile & { workspace_id: string; workspace: string })[];
+  unsaved_count: number;
+  packages: string[];
+  /** Files and folders outside its workspaces. */
+  outside: string[];
+  /** Folders a backup leaves out, such as node_modules. */
+  left_out: string[];
+  needs_bytes: number | null;
+  /** Null while it is not known. */
+  has_bytes: number | null;
+  /** The backup it moves from, for a move `from_backup`. */
+  backup_at: string | null;
+}
+
+/** `GET /computers/{id}/move`: a whole computer's last move. */
+export interface ComputerMove {
+  move_id: string;
+  source_computer_id: string;
+  /** The computer it goes to, or the one made for it once it is; null where the computer itself is put on `target_kind`. */
+  target_computer_id: string | null;
+  target_kind: string | null;
+  target_name: string | null;
+  target_tier: ComputerSizeId | null;
+  back: boolean;
+  from_backup: boolean;
+  phase: ComputerMovePhase;
+  done_count: number;
+  total_count: number;
+  report: ComputerMoveReport | null;
+  error: { code: string; message: string; workspace_name: string | null } | null;
+  /** After `source_unavailable`, the backup a move could still be made from. */
+  backup_at: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
+/** Where a computer goes: one that is there, a new one, or back to the one its last move left. */
+export type ComputerMoveTarget =
+  | { computer_id: string }
+  | { new: { kind: string; name?: string; resource_tier?: string; spec?: ComputerSize } }
+  | { back: true };
+
+/** The disk a move needs where it goes, by what was last backed up. */
+export interface ComputerMoveNeeds {
+  /** The disk of a computer made for it. */
+  new_bytes: number;
+  /** Free disk on a computer that is there. */
+  beside_bytes: number;
+}
+
 /** `POST /computers/{id}/make-primary`: flipped now, or Home moves first and `move` runs it. */
 export interface MakePrimaryResponse {
   computer_id: string;
@@ -532,6 +673,8 @@ export interface MakePrimaryResponse {
 export interface ComputerCreate {
   name?: string;
   resource_tier?: ResourceTier;
+  /** A size of the user's own, in place of `resource_tier`. */
+  spec?: ComputerSize;
   /** Omitted means the deployment's default provider. */
   kind?: string;
   /** The target of an `ssh` computer, with the host key it answered with when the server connected. */

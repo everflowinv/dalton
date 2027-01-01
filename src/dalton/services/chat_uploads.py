@@ -4576,6 +4576,42 @@ async def sweep_expired_chat_uploads_once(
     return cleaned_count
 
 
+async def release_held_steer_jobs(
+    job_ids: list[str], *, owner: tuple[str, str]
+) -> list[str]:
+    """Release steer jobs held by ``owner`` after a transient attachment error.
+
+    Replaces upstream's deleted ``steers_db.release_jobs`` so parked messages
+    stay eligible for the next live agent or turn settlement.
+    """
+    if not job_ids:
+        return []
+    from src.server.database import pool
+    from src.server.database.runs._outbox_sql import _LIVE_STEER_SQL, _steer_sql
+    from src.server.database.runs.report_holds import release_steered_report_jobs
+
+    kind, owner_id = owner
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor() as cur:
+            await cur.execute(
+                f"""
+                UPDATE hook_outbox o
+                SET payload = o.payload - 'steered_run_id'
+                WHERE o.hook_outbox_id = ANY(%s::uuid[])
+                  AND o.status = 'pending'
+                  AND o.payload->>'steered_run_id' = %s::text
+                  AND {_steer_sql(_LIVE_STEER_SQL)}
+                RETURNING o.hook_outbox_id
+                """,
+                (job_ids, owner_id),
+            )
+            won = [str(r[0]) for r in await cur.fetchall()]
+    rest = [j for j in job_ids if j not in won]
+    if kind == "run" and rest:
+        won += await release_steered_report_jobs(rest, run_id=owner_id)
+    return won
+
+
 async def run_chat_upload_cleanup_loop(
     *, interval_s: float = CLEANUP_INTERVAL_S
 ) -> None:

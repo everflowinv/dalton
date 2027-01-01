@@ -24,6 +24,7 @@ from src.server.app import api_keys as api_keys_app
 from src.server.app import oauth as oauth_app
 from src.server.app.api_keys import TestApiKeyRequest, UpdateApiKeysRequest
 from src.server.models.oauth import OAuthStatus
+from src.server.models.plan_use import SubscriptionUsage
 
 api_keys_router = APIRouter(
     prefix="/api/v1/dalton/team-credentials",
@@ -145,6 +146,18 @@ async def team_oauth_status_endpoint(
         owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
     ):
         return await oauth_app.oauth_status(key, admin_user_id)
+
+
+@oauth_router.get("/{key}/usage", response_model=SubscriptionUsage | None)
+async def team_oauth_usage_endpoint(
+    key: str,
+    admin_user_id: AdminSessionUserId,
+) -> SubscriptionUsage | None:
+    """Read team OAuth plan usage with account_id stripped (admin web session required)."""
+    with credential_route_context(
+        owner_user_id=TEAM_CREDENTIAL_OWNER_ID, scope=CREDENTIAL_SCOPE_TEAM
+    ):
+        return await oauth_app.oauth_usage(key, admin_user_id)
 
 
 @oauth_router.delete("/{key}")

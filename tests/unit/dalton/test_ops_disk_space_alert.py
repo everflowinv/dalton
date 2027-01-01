@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 import importlib.util
+import json
+import os
 from pathlib import Path
 import subprocess
 from unittest.mock import create_autospec
@@ -137,3 +139,43 @@ def test_the_exporter_sends_it_and_a_failed_check_leaves_the_status_file(ops, tm
     read.side_effect = RuntimeError("unreadable")
     export()
     post.assert_called_once()
+
+
+def test_a_refused_guidepoint_login_is_told_daily_until_a_new_login(ops, tmp_path):
+    state, metrics = tmp_path / "state.json", tmp_path / "guidepoint_refresh_metrics.json"
+    tokens = tmp_path / "guidepoint_mcp_tokens.json"
+    tokens.write_text("{}", encoding="utf-8")
+    sender = create_autospec(_send, return_value=(True, 200, None))
+
+    def run(hours, *, rejected=None, login=None):
+        metrics.write_text(
+            json.dumps({"login_rejected_at": rejected and (_NOW + timedelta(hours=rejected)).isoformat()}),
+            encoding="utf-8",
+        )
+        if login is not None:
+            os.utime(tokens, times=((_NOW + timedelta(hours=login)).timestamp(),) * 2)
+        return ops.dispatch_guidepoint_login_alert(
+            ops.read_guidepoint_login(tokens), state_file=state, now=_NOW + timedelta(hours=hours), sender=sender
+        )
+
+    assert run(1, login=0) is None
+    assert "重新登录 Guidepoint" in run(3, rejected=2)
+    assert run(5, rejected=4) is None
+    assert run(28, rejected=27) is not None
+    # A new login ends it, and that one being refused within the day is news.
+    assert run(30, rejected=27, login=29) is None
+    assert run(32, rejected=31) is not None
+
+
+def test_a_host_without_guidepoint_says_nothing(ops, tmp_path):
+    assert ops.read_guidepoint_login(tmp_path / "guidepoint_mcp_tokens.json") is None
+
+
+def test_the_login_alert_reads_the_file_the_connector_was_given(ops, tmp_path, monkeypatch):
+    monkeypatch.setenv("GUIDEPOINT_TOKENS_FILE", str(tmp_path / "elsewhere.json"))
+    tokens = ops.resolve_default_paths()["guidepoint_tokens_file"]
+    assert tokens == (tmp_path / "elsewhere.json").resolve()
+    (tmp_path / "guidepoint_refresh_metrics.json").write_text(
+        json.dumps({"login_rejected_at": "2027-01-01T00:00:00+00:00"}), encoding="utf-8"
+    )
+    assert ops.read_guidepoint_login(tokens) == "rejected"

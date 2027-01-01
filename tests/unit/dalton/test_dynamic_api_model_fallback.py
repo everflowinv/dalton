@@ -444,7 +444,7 @@ async def test_explicit_api_key_deployment_default_is_kept_as_configured(
     }
 
     sel = llm_config.select_model(_make_agent_config(explicit_llm.model_copy()), {}, "primary", None)
-    assert sel.effective_model == "claude-opus-5-5"
+    assert sel == "claude-opus-5-5"
 
     # With holder Anthropic BYOK and another vendor's env key, explicit default still runs Anthropic.
     _mock_resolve_llm_env(
@@ -513,14 +513,14 @@ def test_user_preference_and_request_model_take_priority_over_dynamic_fallback(
     sel_saved = llm_config.select_model(
         cfg_saved, {"preferred_model": "gpt-6.3-astra"}, "primary", None
     )
-    assert sel_saved.effective_model == "gpt-6.3-astra"
+    assert sel_saved == "gpt-6.3-astra"
 
     # Per-request model overrides both saved preference and deployment default
     cfg_req = _make_agent_config(LLMConfig(name="claude-opus-5-5"))
     sel_req = llm_config.select_model(
         cfg_req, {"preferred_model": "gpt-6.3-astra"}, "primary", "gemini-4-neon"
     )
-    assert sel_req.effective_model == "gemini-4-neon"
+    assert sel_req == "gemini-4-neon"
 
     # Saved background preference wins for background slot
     cfg_bg = _make_agent_config(None)
@@ -530,7 +530,7 @@ def test_user_preference_and_request_model_take_priority_over_dynamic_fallback(
         "background",
         None,
     )
-    assert sel_bg.effective_model == "gpt-6-luna"
+    assert sel_bg == "gpt-6-luna"
 
 
 def test_everflow_oauth_deployment_defaults_are_unaffected(
@@ -558,7 +558,7 @@ def test_everflow_oauth_deployment_defaults_are_unaffected(
     }
 
     sel = llm_config.select_model(ef_cfg.model_copy(deep=True), {}, "primary", None)
-    assert sel.effective_model == "gemini-4-neon-high-oauth"
+    assert sel == "gemini-4-neon-high-oauth"
 
 
 # ---------------------------------------------------------------------------

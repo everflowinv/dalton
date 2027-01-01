@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
+import { isPlatformMode } from '@/config/hostMode';
 
 const h = vi.hoisted(() => ({
   providers: undefined as unknown,
@@ -17,7 +18,9 @@ const h = vi.hoisted(() => ({
   setup: null as unknown,
   custody: null as unknown,
   home: null as unknown,
+  others: [] as unknown[],
   feature: null as unknown,
+  quota: null as unknown,
 }));
 
 vi.mock('@/hooks/useAccount', () => ({
@@ -39,11 +42,11 @@ vi.mock('@/hooks/useUser', () => ({
 }));
 vi.mock('@/pages/ChatAgent/hooks/useTierQuota', async (orig) => ({
   ...(await orig<object>()),
-  useTierQuota: () => ({ data: null, isLoading: false }),
+  useTierQuota: () => ({ data: h.quota, isLoading: false }),
 }));
 vi.mock('@/pages/ChatAgent/hooks/useComputers', async (orig) => ({
   ...(await orig<object>()),
-  useComputers: () => ({ data: { computers: [h.home] }, isLoading: false }),
+  useComputers: () => ({ data: { computers: [h.home, ...h.others] }, isLoading: false }),
   useComputerProviders: () => ({ data: h.providers, isLoading: h.providersLoading }),
 }));
 
@@ -65,11 +68,18 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.setup = { on: true, cloud: true, computers: [] };
     h.custody = { mode: 'local', offered: ['stored'] };
     h.home = HOME;
+    h.others = [];
+    h.quota = isPlatformMode ? { performance: null, max: null, always_on: null } : null;
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: false };
   });
 
   it('applies once Home\'s provider and the account are read', () => {
     expect(status()).toBe('pending');
+  });
+
+  it('requires a quota response only on hosted deployments', () => {
+    h.quota = null;
+    expect(status()).toBe(isPlatformMode ? 'none' : 'pending');
   });
 
   it('offers no step where the providers could not be read, or name no entry for Home', () => {
@@ -100,6 +110,24 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     expect(status()).toBe('none');
   });
 
+  it('waits for a running computer at Medium before opening sign-in', () => {
+    h.custody = { mode: 'stored', offered: ['stored'] };
+    h.home = { ...HOME, spec_change: { target_tier: 'performance', from_tier: 'standard', state: 'in_progress' } };
+    const steps = renderHook(() => useClaudeCodeSteps());
+    expect(steps.result.current.next).toBe('resizing');
+    expect(steps.result.current.token.state).toBe('locked');
+    h.others = [{ ...HOME, computer_id: 'other', is_primary: false, resource_tier: 'performance' }];
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('active');
+    h.others = [];
+    h.home = { ...HOME, resource_tier: 'performance', status: 'stopped' };
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('locked');
+    h.home = { ...HOME, resource_tier: 'performance' };
+    steps.rerender();
+    expect(steps.result.current.token.state).toBe('active');
+  });
+
   it('holds the resize while a change to a smaller size runs, which no other change can start beside, and says so in the picker', () => {
     h.home = { ...HOME, resource_tier: 'performance', spec_change: { target_tier: 'standard', from_tier: 'performance', state: 'in_progress', started_at: '2026-11-19T00:00:00Z' } };
     const steps = renderHook(() => useClaudeCodeSteps()).result.current;
@@ -112,6 +140,19 @@ describe('useClaudeCodeSteps: what the steps wait on', () => {
     h.custody = null;
     h.setup = { on: false, cloud: true, computers: [] };
     h.feature = { key: 'claude_code_runtime', gate: 'opt_in', enabled: false, set_by_organization: true };
+    expect(status()).toBe('none');
+  });
+
+  it('names the largest size the totals hold, and none where the smallest that works is over them', () => {
+    const tiers = [['standard', 1, 2], ['performance', 2, 4], ['max', 4, 8]].map(([tier, cpu, memory_gib]) => ({ tier, cpu, memory_gib, disk_gib: 5 }));
+    h.providers = { providers: [{ kind: 'docker', tiers }] };
+    const held = (vcpu: number) => ({ performance: null, max: null, xlarge: null, allowance: { vcpu, memory_gib: 16, disk_gib: 50, can_grow: false } });
+    const size = () => renderHook(() => useClaudeCodeSteps()).result.current.size;
+    h.quota = held(4);
+    expect([status(), size()]).toEqual(['pending', 'max']);
+    h.quota = held(2);
+    expect([status(), size()]).toEqual(['pending', 'performance']);
+    h.quota = held(1);
     expect(status()).toBe('none');
   });
 

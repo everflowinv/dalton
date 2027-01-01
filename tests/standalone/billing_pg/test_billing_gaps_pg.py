@@ -75,6 +75,11 @@ def _patch_non_sql_finalize_hooks(monkeypatch) -> None:
         "settle_run_steers",
         create_autospec(lifecycle_db.settle_run_steers, return_value=0),
     )
+    monkeypatch.setattr(
+        lifecycle_db,
+        "drop_reported_messages",
+        create_autospec(lifecycle_db.drop_reported_messages, return_value=None),
+    )
 
 
 async def _insert_response(

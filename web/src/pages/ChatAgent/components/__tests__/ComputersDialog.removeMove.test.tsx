@@ -56,7 +56,7 @@ async function openRemove(name = 'Second machine') {
   const view = open();
   client = view.queryClient;
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Remove' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
   return { user, ...view, confirm: await screen.findByRole('dialog', { name: `Remove ${name}?` }) };
 }
 
@@ -124,7 +124,11 @@ describe('ComputersDialog: removing a computer, its workspaces moved first', () 
     const { user, confirm } = await openRemove();
     expect(await within(confirm).findByRole('radio', { name: 'Move to another computer' })).toBeChecked();
     expect(within(confirm).getAllByRole('radio')).toHaveLength(2);
-    expect(within(confirm).getAllByRole('listitem').map((li) => li.textContent)).toEqual(names);
+    expect(within(confirm).getAllByRole('listitem').map((li) => li.textContent)).toEqual([...names.slice(0, 3), '9 more']);
+    await user.click(within(confirm).getByRole('button', { name: '9 more' }));
+    const rest = within(await screen.findByRole('dialog', { name: '' })).getAllByRole('listitem');
+    expect(rest.map((li) => li.textContent)).toEqual(names.slice(3));
+    await user.keyboard('{Escape}');
 
     const where = within(confirm).getByRole('combobox', { name: 'Workspaces move to' });
     expect(where).toHaveValue(PRIMARY_ID);
@@ -287,7 +291,8 @@ describe('ComputersDialog: removing a computer, its workspaces moved first', () 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: TITLE })).not.toBeInTheDocument());
 
     // Still on the computer's own page.
-    await user.click(await screen.findByRole('button', { name: 'Remove' }));
+    await user.click(await screen.findByRole('button', { name: 'Manage computer' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
     const again = await screen.findByRole('dialog', { name: TITLE });
     expect(await within(again).findByText('Moving Research (1 of 2)')).toBeInTheDocument();
     expect(mockDelete).toHaveBeenCalledTimes(1);

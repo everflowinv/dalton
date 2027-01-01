@@ -363,15 +363,18 @@ def test_supervisor_strips_caller_env_and_forwards_per_request_identity(
             )
             srv_thread.start()
             try:
-                req = sup_proto.call_request(
-                    req_id,
-                    server="researchdata",
-                    tool="research",
-                    args={"route": "alphaengine"},
-                    workspace_id="ws-shared",
-                    config_path=cfg_path,
-                    caller=who,
-                )
+                req = {
+                    "v": sup_proto.VERSION,
+                    "id": req_id,
+                    "op": sup_proto.OP_CALL,
+                    "server": "researchdata",
+                    "tool": "research",
+                    "args": {"route": "alphaengine"},
+                    "workspace_id": "ws-shared",
+                    "config_path": cfg_path,
+                    "config_version": 0,
+                    "caller": dict(who),
+                }
                 cli_sock.sendall(sup_proto.encode(req))
                 buf = b""
                 while True:

@@ -142,7 +142,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return None if text is None else {"file_path": file_path, "content_text": text}
 
     async def resolve_impl(file_record: dict, *, user_id: str, context: str):
-        return file_record["content_text"]
+        return file_record["content_text"].encode("utf-8")
 
     insert_mock = create_autospec(db_knowledge.insert_version, side_effect=insert_impl)
     monkeypatch.setattr(db_knowledge, "insert_version", insert_mock)
@@ -199,8 +199,8 @@ def env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
     monkeypatch.setattr(
         reconcile,
-        "resolve_file_text_or_none",
-        create_autospec(resolve_mod.resolve_file_text_or_none, side_effect=resolve_impl),
+        "resolve_file_bytes_or_none",
+        create_autospec(resolve_mod.resolve_file_bytes_or_none, side_effect=resolve_impl),
     )
     return {"rows": rows, "backend": backend, "insert": insert_mock}
 

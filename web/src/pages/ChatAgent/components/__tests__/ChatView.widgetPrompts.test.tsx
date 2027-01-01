@@ -118,15 +118,6 @@ async function prompts() {
   return mocks.actions.current!.widgetPrompts as Required<WidgetPrompts>;
 }
 
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
-
 beforeEach(() => {
   resetChatState();
   chatState.messages = [userMsg('u1', 'hi')];

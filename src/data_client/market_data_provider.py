@@ -201,7 +201,7 @@ class ProviderEntry:
 
 
 class MarketDataProvider:
-    """Chain-of-responsibility provider implementing :class:`MarketDataSource`.
+    """Chain of responsibility over :class:`MarketDataSource` implementations.
 
     Iterates over an ordered list of ``ProviderEntry`` items.  For each
     request the chain is filtered to entries whose market set (per
@@ -358,20 +358,13 @@ class MarketDataProvider:
             return [e for name in routed if (e := self._entry_by_name(name)) is not None]
         return candidates
 
-    async def _try_chain(
-        self, method: str, symbol: str, capability: str | None = None, **kwargs: Any
-    ) -> Any:
-        data, _, _ = await self._try_chain_with_source(method, symbol, capability, **kwargs)
-        return data
-
     async def _try_chain_with_source(
         self, method: str, symbol: str, capability: str | None = None, **kwargs: Any
     ) -> tuple[list[dict[str, Any]], str, bool]:
-        """Like ``_try_chain`` but also returns the source name and truncated flag.
+        """Ask each covering source in turn for ``(bars, source_name, truncated)``.
 
-        Returns ``(bars, source_name, truncated)``.  Data sources may return
-        a :class:`FetchResult` to signal truncation; plain ``list`` results
-        are treated as non-truncated.
+        Data sources may return a :class:`FetchResult` to signal truncation;
+        plain ``list`` results are treated as non-truncated.
         """
         candidates = self._sources_for(
             symbol,
@@ -532,29 +525,7 @@ class MarketDataProvider:
             is_index=is_index, user_id=user_id,
         )
 
-    # -- MarketDataSource interface ------------------------------------------
-
-    async def get_intraday(
-        self,
-        symbol: str,
-        interval: str,
-        from_date: str | None = None,
-        to_date: str | None = None,
-        is_index: bool = False,
-        user_id: str | None = None,
-        extended_hours: bool = False,  # DALTON-HOOK(stock-move-upgrade)
-    ) -> list[dict[str, Any]]:
-        return await self._try_chain(
-            "get_intraday",
-            symbol,
-            capability="intraday",
-            interval=interval,
-            from_date=from_date,
-            to_date=to_date,
-            is_index=is_index,
-            user_id=user_id,
-            **({"extended_hours": True} if extended_hours else {}),  # DALTON-HOOK(stock-move-upgrade)
-        )
+    # -- Chain reads ----------------------------------------------------------
 
     async def get_intraday_with_source(
         self,
@@ -566,7 +537,7 @@ class MarketDataProvider:
         user_id: str | None = None,
         extended_hours: bool = False,  # DALTON-HOOK(stock-move-upgrade)
     ) -> tuple[list[dict[str, Any]], str, bool]:
-        """Like ``get_intraday`` but also returns source name and truncated flag."""
+        """Intraday bars, the source that served them, and whether a cap cut them."""
         return await self._try_chain_with_source(
             "get_intraday",
             symbol,
@@ -579,24 +550,6 @@ class MarketDataProvider:
             **({"extended_hours": True} if extended_hours else {}),  # DALTON-HOOK(stock-move-upgrade)
         )
 
-    async def get_daily(
-        self,
-        symbol: str,
-        from_date: str | None = None,
-        to_date: str | None = None,
-        is_index: bool = False,
-        user_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        return await self._try_chain(
-            "get_daily",
-            symbol,
-            capability="daily",
-            from_date=from_date,
-            to_date=to_date,
-            is_index=is_index,
-            user_id=user_id,
-        )
-
     async def get_daily_with_source(
         self,
         symbol: str,
@@ -605,7 +558,7 @@ class MarketDataProvider:
         is_index: bool = False,
         user_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], str, bool]:
-        """Like ``get_daily`` but also returns source name and truncated flag."""
+        """Daily bars, the source that served them, and whether a cap cut them."""
         return await self._try_chain_with_source(
             "get_daily",
             symbol,

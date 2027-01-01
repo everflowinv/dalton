@@ -1288,18 +1288,18 @@ def _scan_setup_py_background_loops_full() -> list[tuple[int, str]]:
                 found.append((node.lineno, "HookOutboxDrainer"))
             elif isinstance(node.func, ast.Attribute) and node.func.attr == "start":
                 target = node.func.value
-                if isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute):
-                    if isinstance(target.func.value, ast.Name):
-                        found.append((node.lineno, target.func.value.id))
-                    else:
-                        found.append((node.lineno, ast.unparse(target.func.value)))
+                # Unwrap chained builder calls such as Sweeper.get_instance().configure(...).start().
+                while isinstance(target, ast.Call) and isinstance(target.func, ast.Attribute):
+                    target = target.func.value
+                if isinstance(target, ast.Name):
+                    found.append((node.lineno, alias_map.get(target.id, target.id)))
                 elif isinstance(target, ast.Call) and isinstance(target.func, ast.Name):
                     if target.func.id == "_background_singleton":
                         found.append((node.lineno, "RedisBackgroundSingletons"))
                     else:
                         found.append((node.lineno, target.func.id))
-                elif isinstance(target, ast.Name):
-                    found.append((node.lineno, alias_map.get(target.id, f"{target.id}@L{node.lineno}")))
+                else:
+                    found.append((node.lineno, ast.unparse(target)))
     return sorted(found)
 
 
@@ -1647,9 +1647,9 @@ class TestSetupBackgroundLoopsGate:
             created_tasks.append(name or "")
             if inspect.iscoroutine(coro):
                 coro.close()
-            fake_task = create_autospec(asyncio.Task, instance=True)
-            fake_task.get_name.return_value = name or ""
-            fake_task.done.return_value = True
+            fake_task = asyncio.get_running_loop().create_future()
+            fake_task.set_result(None)
+            fake_task.get_name = lambda: name or ""  # type: ignore[attr-defined]
             return fake_task
 
         monkeypatch.setattr(
@@ -3731,7 +3731,6 @@ class TestUpstreamResearchSkillsGate:
         sandbox._install_tool_modules = create_autospec(sandbox._install_tool_modules, return_value=None)
         sandbox._start_internal_mcp_servers = create_autospec(sandbox._start_internal_mcp_servers, return_value=None)
         sandbox._write_unified_manifest = create_autospec(sandbox._write_unified_manifest, return_value=None)
-        sandbox._cleanup_legacy_manifests = create_autospec(sandbox._cleanup_legacy_manifests, return_value=None)
         sandbox.adownload_file_bytes = create_autospec(sandbox.adownload_file_bytes, return_value=None)
         sandbox._upload_internal_packages = create_autospec(sandbox._upload_internal_packages, return_value=None)
         sandbox._download_skills_lock = create_autospec(

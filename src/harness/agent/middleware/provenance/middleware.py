@@ -590,38 +590,24 @@ class ProvenanceMiddleware(AgentMiddleware):
         prepared: list[tuple[ProvenanceSource, tuple | None]] = []
         for source in sources:
             self._verify_source_sha(source)
-            source.result_snippet = self._redact_snippet(source.result_snippet)
-            source.title = self._redact_snippet(source.title)
+            source.result_snippet = self._redact(source.result_snippet)
+            source.title = self._redact(source.title)
             prepared.append((source, self._body_item(source)))
         return prepared
 
-    def _redact_snippet(self, snippet: str | None) -> str | None:
-        """Scrub secrets from a snippet; drop it if redaction itself fails."""
-        if self._redactor is None:
-            return snippet
-        try:
-            return self._redactor(snippet)
-        except Exception:
-            logger.debug("[PROVENANCE] snippet redaction failed; dropping snippet")
-            return None
+    def _redact(self, text: str | None) -> str | None:
+        """Scrub secrets from a snippet, a title or a whole body; None if
+        redaction itself fails, so nothing goes out or is stored unredacted.
 
-    def _redact_body(self, body: str | None) -> str | None:
-        """Scrub secrets from a FULL body — pure redaction, NO truncation.
-
-        Uses the same deterministic ``self._redactor`` as ``_redact_snippet``
-        (which only redacts; the snippet is truncated upstream at fingerprint
-        time), so the body is redacted over its full length while staying
-        deterministic for the shared content-addressed store's dedup. Returns
-        None if redaction itself fails (don't store an unredacted body).
+        It never truncates, and the redactor is deterministic, which the
+        shared content-addressed store's dedup relies on.
         """
-        if body is None:
-            return None
         if self._redactor is None:
-            return body
+            return text
         try:
-            return self._redactor(body)
+            return self._redactor(text)
         except Exception:
-            logger.debug("[PROVENANCE] body redaction failed; dropping body")
+            logger.debug("[PROVENANCE] redaction failed; dropping the text")
             return None
 
     def _verify_source_sha(self, source: ProvenanceSource) -> None:
@@ -673,7 +659,7 @@ class ProvenanceMiddleware(AgentMiddleware):
         """
         if not source.result_body or not source.result_sha256:
             return None
-        redacted = self._redact_body(source.result_body)
+        redacted = self._redact(source.result_body)
         if redacted is None:
             return None
         return (

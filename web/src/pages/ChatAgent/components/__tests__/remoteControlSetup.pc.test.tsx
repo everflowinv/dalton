@@ -38,6 +38,7 @@ import { forgetSetup, setupUnderWay } from '@/pages/ThisMac/setupUnderWay';
 
 import { createSshPairing, getComputerProviders, getComputers, getSshPairing } from '../../utils/api';
 import CreateComputerDialog from '../CreateComputerDialog';
+import { ComputerNotes } from '../computerParts';
 import { MacTroubleNotice } from '../MacTroubleNotice';
 import ReconnectDialog from '../ReconnectDialog';
 import { remoteControlPhase } from '../remoteControlSetupState';
@@ -132,9 +133,9 @@ describe('New computer in the Windows app', () => {
     newComputer();
     await user.click(await screen.findByRole('radio', { name: 'This PC' }));
     const setup = await screen.findByTestId('remote-control-setup');
-    expect(setup).toHaveTextContent(/work in a Linux environment on this PC/);
+    expect(setup).toHaveTextContent(/works in Linux on this PC, with access to .*'s Windows files/);
     expect(setup).toHaveTextContent(/notification area/);
-    expect(setup).toHaveTextContent(/Windows Settings, under Apps, Installed apps/);
+    expect(setup).toHaveTextContent(/run commands, in Windows too/);
     expect(setup).not.toHaveTextContent(/Mac|macOS|System Settings|Login Items/);
     expect(screen.queryByText('powershell-command')).toBeNull();
     expect(createSshPairing).not.toHaveBeenCalled();
@@ -190,10 +191,7 @@ describe('New computer in the Windows app', () => {
     const user = userEvent.setup();
     newComputer();
     await agree(user);
-    const toggle = screen.getByRole('button', { name: 'Use a Linux environment you already have' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await user.click(toggle);
-    await user.click(await screen.findByRole('radio', { name: 'Ubuntu' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Where the agent works' }), 'Ubuntu');
     await turnOn(user);
     expect(enable).toHaveBeenCalledWith(SCRIPT, { linux: 'Ubuntu', pc: true });
     await say({ step: 'windows' });
@@ -289,6 +287,11 @@ describe('a PC that is away', () => {
     reconnect();
     await user.click(await screen.findByRole('button', { name: 'alex-pc is another PC' }));
     expect(await screen.findByTestId('windows-fix')).toBeInTheDocument();
+  });
+
+  it.each(['keepsStopping', 'reconnecting'] as const)("offers its own fix beside the app's notice, which hides the line that held it, when %s", (trouble) => {
+    renderWithProviders(<ComputerNotes computer={pc()} thisMac={{ trouble }} variant="overview" fix={<button type="button">Reconnect…</button>} />);
+    expect(screen.getAllByRole('button', { name: 'Reconnect…' })).toHaveLength(1);
   });
 
   it.each(['paused', 'stopped', 'reconnecting', 'keepsStopping', 'noRoute'] as const)('reads as a PC when %s', async (trouble) => {

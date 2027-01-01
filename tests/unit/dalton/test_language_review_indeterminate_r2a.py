@@ -38,7 +38,9 @@ from src.dalton.publish import language as language_mod  # noqa: E402
 from src.dalton.publish.language import run_check_language  # noqa: E402
 from harness.agent.backends.sandbox import SandboxBackend  # noqa: E402
 from harness.core.path_fold import resolve_agent_path  # noqa: E402
-from harness.core.paths import DEFAULT_LAYOUT  # noqa: E402
+from harness.core.paths import SandboxLayout  # noqa: E402
+
+DEFAULT_LAYOUT = SandboxLayout.default()
 
 SCHEMA = {"type": "object", "properties": {"issues": {"type": "array"}}, "required": ["issues"]}
 LANG_SUB = "lang-review-oauth"  # "-oauth" suffix: subscription-billed

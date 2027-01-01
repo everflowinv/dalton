@@ -4,7 +4,7 @@ import { sampleWorkspace } from './helpers/mockResponses.js';
 
 const computer = {
   computer_id: 'c-1', user_id: 'local-dev-user', kind: 'ssh', name: 'WSL Lab', status: 'running',
-  is_primary: true, workspace_count: 1, root_dir: '/home/dev/langalpha', files_backup: true,
+  is_primary: true, workspace_count: 1, provider_ref: 'm-1', root_dir: '/home/dev/langalpha', files_backup: true,
   disk: { used_bytes: 4e9, total_bytes: 32e9, free_bytes: 28e9, level: 'healthy', measured_at: new Date().toISOString() },
   ssh: {
     host: 'workstation', username: 'dev', port: 22, helper: true, tunnel: true, tunnel_connected: true,
@@ -77,7 +77,7 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     const back = details.getByRole('button', { name: 'Computers', exact: true });
     await expect(back).toBeInViewport({ ratio: 1 });
     await expect(details.getByRole('heading', { name: 'WSL Lab' })).toBeVisible();
-    await expect(details.getByRole('button', { name: 'Check installation' })).toHaveCount(machine.ssh.runtime_profile ? 1 : 0);
+    await expect(details.getByRole('button', { name: 'Check installation' })).toHaveCount(1);
     const dependencies = details.getByRole('button', { name: 'System dependencies' });
     // An older helper refuses the subsystem. A recheck after updating it
     // should show the live inventory without leaving this screen.
@@ -106,6 +106,18 @@ for (const [width, height] of [[1280, 560], [390, 844]]) {
     await details.getByText('pdftotext', { exact: true }).click();
     await expect(details.getByText('/usr/bin/pdftotext')).toBeVisible();
     expect(await details.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    // Nor while a row's arrow is partway through its turn.
+    const partway = await details.getByText('curl', { exact: true }).evaluate((name) => {
+      const row = name.closest('summary');
+      row.click();
+      const turning = row.getAnimations({ subtree: true });
+      for (const turn of turning) { turn.pause(); turn.currentTime = 60; }
+      const box = row.closest('.computer-details');
+      const past = box.scrollWidth - box.clientWidth;
+      for (const turn of turning) turn.finish();
+      return { turning: turning.length > 0, past };
+    });
+    expect(partway).toEqual({ turning: true, past: 0 });
     await details.getByRole('button', { name: computer.name }).click();
     await expect(dependencies).toBeFocused();
     const storage = details.getByRole('button', { name: /^Storage & backup/ });

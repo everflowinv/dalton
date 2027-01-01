@@ -1,13 +1,14 @@
 import React, { useState, useId } from 'react';
-import { Info, List, ChevronDown } from 'lucide-react';
+import { Info, List } from 'lucide-react';
 import { TickerLogo } from '@/components/TickerLogo';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SymbolSwitcher } from './SymbolSwitcher';
 import { HeaderPill } from './HeaderPill';
 import { ExtendedHoursPair } from './ExtendedHoursPair';
 import './StockHeader.css';
 import type { StockSearchHit } from '@/lib/marketUtils';
 import { DASH, compactNumberFixed2, createDateFormatter, signedFixed2 } from '@/lib/format';
-import { priceOrDash, type StockQuoteModel } from '../hooks/useStockQuoteModel';
+import { priceOrDash, toneOf, type StockQuoteModel } from '../hooks/useStockQuoteModel';
 import { fixedUpTo, venueLabelForSymbol } from '@/lib/bars';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
@@ -146,7 +147,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
           aria-expanded={!metricsCollapsed}
         >
           <span>{metricsCollapsed ? t('marketView:header.showMetrics') : t('marketView:header.hideMetrics')}</span>
-          <ChevronDown size={14} className={`stock-metrics-toggle-icon${metricsCollapsed ? '' : ' stock-metrics-toggle-icon--open'}`} />
+          <FoldArrow open={!metricsCollapsed} />
         </button>
         {onOpenWatchlist && (
           <button className="stock-metrics-watchlist-pill tap-target" onClick={onOpenWatchlist}>
@@ -205,7 +206,7 @@ const StockHeader = ({ symbol, quote: live, onToggleOverview, onOpenWatchlist, w
           </div>
           <div className="metric-item">
             <span className="metric-label">{ext ? t('marketView:header.changePctExt') : t('marketView:header.changePct')}</span>
-            <span className={`metric-value ${(changePercent ?? 0) < 0 ? 'negative' : 'positive'}`}>
+            <span className={`metric-value ${toneOf(changePercent)}`}>
               {changePercent != null ? `${signedFixed2(changePercent, locale)}%` : DASH}
             </span>
           </div>

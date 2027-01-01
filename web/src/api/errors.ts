@@ -58,13 +58,17 @@ export interface ApiValidationError {
   /** Pydantic's sentence, without the "Value error, " a model validator
    *  puts before its own text. */
   message: string;
+  /** Pydantic's code for the failure, and the values its sentence names: for a
+   *  surface that words it in the reader's language. */
+  type: string;
+  ctx: Record<string, unknown>;
 }
 
 /** The entries of a FastAPI validation refusal; empty for any other error. */
 export function apiValidationErrors(err: unknown): ApiValidationError[] {
   const detail = apiErrorDetail(err);
   if (!Array.isArray(detail)) return [];
-  return detail.flatMap((entry: { loc?: unknown; msg?: unknown } | null) => {
+  return detail.flatMap((entry: { loc?: unknown; msg?: unknown; type?: unknown; ctx?: unknown } | null) => {
     const msg = entry?.msg;
     if (typeof msg !== 'string' || !msg) return [];
     const loc: unknown[] = Array.isArray(entry?.loc) ? entry.loc : [];
@@ -74,6 +78,8 @@ export function apiValidationErrors(err: unknown): ApiValidationError[] {
         field: named.at(-1) ?? null,
         loc: loc.map(String).join('.'),
         message: msg.replace(/^Value error,\s*/, ''),
+        type: typeof entry?.type === 'string' ? entry.type : '',
+        ctx: entry?.ctx && typeof entry.ctx === 'object' ? (entry.ctx as Record<string, unknown>) : {},
       },
     ];
   });
@@ -150,6 +156,15 @@ export function isLastingRefusal(err: unknown): boolean {
 export function retryUnlessClientError(failureCount: number, err: unknown): boolean {
   return failureCount < 2 && !isClientError(err);
 }
+
+type FailState = { state: { status: string; errorUpdatedAt: number } };
+
+/** The status is asked too, since a later success keeps the time of the failure. */
+const mayAskAgain = ({ state }: FailState) => state.status !== 'error' || Date.now() - state.errorUpdatedAt > 30_000;
+
+/** React Query options for a read that every row of a list shares: a failure
+ *  stands for a while, or each row that comes into view asks again. */
+export const FAILURE_STANDS = { retryOnMount: mayAskAgain, refetchOnMount: mayAskAgain };
 
 /** How something in front of the server refused the request (`lib/edgeBlock`),
  *  as the API client and the stream transport mark it; null for anything else. */

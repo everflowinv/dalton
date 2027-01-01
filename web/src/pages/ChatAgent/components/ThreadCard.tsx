@@ -1,6 +1,7 @@
 import React from 'react';
 import { Trash2, Edit2, ExternalLink, Link2, Archive, ArchiveRestore, Users } from 'lucide-react';
 import { useOpenInNewTab } from '@/components/PageTabs/useOpenInNewTab';
+import { GALLERY_ROW, GALLERY_ROW_ACTIONS } from './galleryRow';
 import { threadPath } from '../utils/chatRoutes';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
@@ -68,26 +69,10 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
   // Left unsent in its composer: the line under the title leads with it.
   const hasDraft = useWaitingDraft(draftKeys.thread(tid)) !== null;
   const date = thread.updated_at ? shortMonthDay(new Date(thread.updated_at as string), locale) : null;
-  const handleDeleteClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent card click when clicking delete icon
-    if (onDelete) {
-      onDelete(thread);
-    }
-  };
-
-  const handleRenameClick = (e: React.MouseEvent) => {
-    e.stopPropagation(); // Prevent card click when clicking edit icon
-    if (onRename) {
-      onRename(thread);
-    }
-  };
   return (
     <div
-      className="group relative cursor-pointer transition-colors rounded-lg px-4 py-3 flex items-center gap-3 hover:bg-foreground/5"
+      className={GALLERY_ROW}
       onClick={() => onClick(thread)}
-      style={{
-        borderBottom: '1px solid var(--color-border-muted)',
-      }}
     >
       {/* Thread lifecycle indicator: pulsing amber = running, hollow amber
           ring = waiting for input, solid amber = finished unseen, green/red =
@@ -163,7 +148,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
 
       {/* Action icons - Show on hover, or while one has keyboard focus */}
       {(openInNewTab || onRename || onDelete || onArchive || onUnarchive) && (
-        <div className="flex items-center gap-1 transition-opacity opacity-60 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100">
+        <div className={cn('flex', GALLERY_ROW_ACTIONS)}>
           {openInNewTab && (
             <button
               type="button"
@@ -179,7 +164,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {/* Edit/Rename icon */}
           {onRename && (
             <button
-              onClick={handleRenameClick}
+              onClick={(e) => { e.stopPropagation(); onRename(thread); }}
               className="p-1.5 rounded-md transition-colors hover:bg-foreground/10"
               style={{ color: 'var(--color-text-tertiary)' }}
               title={t('thread.renameThread')}
@@ -211,7 +196,7 @@ function ThreadCard({ thread, onClick, onDelete, onRename, onArchive, onUnarchiv
           {/* Delete icon */}
           {onDelete && (
             <button
-              onClick={handleDeleteClick}
+              onClick={(e) => { e.stopPropagation(); onDelete(thread); }}
               className="p-1.5 rounded-md transition-colors hover:bg-(--color-danger-hover-bg)"
               style={{ color: 'var(--color-loss)' }}
               title={t('thread.deleteThread')}

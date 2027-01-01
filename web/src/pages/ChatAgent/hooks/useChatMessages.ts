@@ -4,7 +4,7 @@
  * and streaming updates.
  */
 
-import { failAssistantMessage, finalizeAssistantMessage } from '../session/stream/finalizeMessage';
+import { failAssistantMessage, finalizeAssistantMessage, holdsContent } from '../session/stream/finalizeMessage';
 import { endCalls, endOpenCalls, reopenReplayedCalls } from '../session/stream/openCalls';
 import type React from 'react';
 import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react';
@@ -70,7 +70,6 @@ import { isSubagentEvent } from '../session/subagents/liveEventHandlers';
 import { bumpThreadNavOrder } from './navOrderFreeze';
 import { invalidateNewWorkspace } from './workspaceRowActions';
 import { ensureThreadId } from '../session/threadCreation';
-export { removeStoredThreadId } from './utils/threadStorage';
 import { carriesContext, createUserMessage, createAssistantMessage, createNotificationMessage, appendMessage, updateMessage } from './utils/messageHelpers';
 // DALTON-HOOK(chat-large-upload): normalize server-verified and caller-owned steer attachments
 import { mergeAcceptedAttachments, normalizeAttachments } from './utils/messageHelpers';
@@ -102,7 +101,6 @@ import { invalidateThreadWakeups } from './useWakeups';
 import { invalidateThreadCommands } from './useCommands';
 import { refreshComputersAfterTurn } from './useComputers';
 
-// --- Module scope extracted to session/types + utils (W1) ---
 import type {
   TokenUsage, PendingInterrupt,
   SSEEvent, ModelOptions, SendOptions, OffloadBatch, TaskRefs,
@@ -153,9 +151,7 @@ import {
   type RecoveryDeps, type ReconnectOptions, type RetryOptions,
 } from '../session/stream/lifecycle';
 import { fetchRunTimes } from '../session/stream/fetchRunTimes';
-import { holdsContent } from '../session/stream/continuedBubbles';
 import { collectRenderedInterruptIds } from './utils/messageFinalizers';
-export { mapToolCallIdToAgentId } from './utils/messageFinalizers';
 
 // DALTON-HOOK(chat-large-upload): recoverable categories emitted by backend classify_error()
 const RECOVERABLE_STEER_ERROR_TYPES = new Set([
@@ -712,12 +708,14 @@ export function useChatMessages(
   // Every run this view starts begins here: its assistant message counts
   // content from zero, and its run_id comes from its own metadata frame unless
   // the response header already named it. A stale one would bias a reconnect
-  // into the previous run's stream key.
+  // into the previous run's stream key, and a stale cursor would skip the
+  // start of this one's.
   const beginRun = (runId: string | null = null): void => {
     contentOrderCounterRef.current = 0;
     currentReasoningIdRef.current = null;
     currentToolCallIdRef.current = null;
     currentRunIdRef.current = runId;
+    lastEventIdRef.current = null;
     // A new run says again where it runs; a resume after an interrupt, which
     // skips the stream-end cleanup, must not show the last run's computer.
     setTurnStatus({ homeStandIn: undefined });
@@ -759,9 +757,7 @@ export function useChatMessages(
   // with the watch (watch → reconnectToStream → cleanupAfterStreamEnd →
   // watch.onStreamEnd). The ref starts as a no-op and is assigned the real reader
   // right after its definition — before any async watch callback can fire.
-  const reconnectToStreamRef = useRef<
-    (opts?: { activeTasks?: string[]; runId?: string | null; resetCursor?: boolean; idleAbortMs?: number; snapshotAtMs?: number }) => Promise<void>
-  >(async () => {});
+  const reconnectToStreamRef = useRef<(opts?: ReconnectOptions) => Promise<void>>(async () => {});
   // Counter to re-trigger loadAndMaybeReconnect (failed reconnection, or a
   // stale-run reactivation of a cached view). Declared before the watch so
   // `requestHistoryReload` below can close over the setter directly.
@@ -773,8 +769,10 @@ export function useChatMessages(
   // bubbles, so unmarked live bubbles would survive it and the replay would
   // render their twins (duplicated transcript). Failed sends never reach a
   // success finalize, so their (unpersisted) bubbles deliberately stay
-  // unmarked and survive reloads.
-  const markTranscriptPersisted = useCallback(({ keepQueued = false }: { keepQueued?: boolean } = {}) => {
+  // unmarked and survive reloads. `through` stops at the bubble it names: what
+  // sits below is a later run's, which its own end answers for. A bubble no
+  // longer here marks nothing.
+  const markTranscriptPersisted = useCallback(({ keepQueued = false, through }: { keepQueued?: boolean; through?: string } = {}) => {
     // DALTON-HOOK(provenance-batch): flush buffered live provenance before marking turn persisted
     provenanceBuffer.flush();
     // A steer the server refused inside the turn was never stored either, nor
@@ -782,11 +780,12 @@ export function useChatMessages(
     const persisted = (m: ChatMessage) => !m.isHistory && !(m as { queueError?: unknown }).queueError
       && !(keepQueued && (m as { steering?: boolean }).steering)
       && !(m as { unadmitted?: boolean }).unadmitted;
-    setMessages((prev) =>
-      prev.some(persisted)
-        ? prev.map((m) => (persisted(m) ? { ...m, isHistory: true } : m))
-        : prev,
-    );
+    setMessages((prev) => {
+      const end = through === undefined ? prev.length : prev.findIndex((m) => m.id === through) + 1;
+      return prev.slice(0, end).some(persisted)
+        ? prev.map((m, i) => (i < end && persisted(m) ? { ...m, isHistory: true } : m))
+        : prev;
+    });
     // The recently-sent dedup exists to keep a replay from twinning an
     // optimistic user bubble that is still on screen. The bubbles just became
     // clearable-by-reload, so replay is now their only source — keeping the
@@ -1017,7 +1016,6 @@ export function useChatMessages(
     // DALTON-HOOK(watchlist): expose applied watchlist tool-call dedup ref on StreamRuntime
     appliedWatchlistToolCallIdsRef,
     historyLoadingRef,
-    historyLoadedKeyRef,
     historyHasUnresolvedInterruptRef,
     unresolvedHistoryInterruptRef,
     lastRenderedTurnIndexRef,
@@ -1200,7 +1198,6 @@ export function useChatMessages(
         // Paging belongs to the thread we're leaving, and so does its page in flight.
         historyWindow.reset();
         recentlySentTrackerRef.current.clear();
-        turnCheckpointsRef.current = null;
         // The rendered-turn watermark belongs to the thread we're leaving, and
         // so does the newest run it saw; the next replay names the new one's.
         lastRenderedTurnIndexRef.current = null;
@@ -1314,10 +1311,6 @@ export function useChatMessages(
     markPersisted: () => markTranscriptPersisted(),
   }));
 
-  /**
-   * Loads conversation history for the current workspace and thread
-   * Uses the threadId from state (which should be a valid thread ID, not '__default__')
-   */
   /** History replay lives in session/history/replayHistory; the hook binds
    * the runtime and the cross-lane callbacks. */
   const loadConversationHistory = (
@@ -1377,6 +1370,13 @@ export function useChatMessages(
   // Expose the latest reader to the report-back watch (wired via a ref up top to
   // break the render-time cycle described at the useReportBackWatch call site).
   reconnectToStreamRef.current = reconnectToStream;
+
+  /** Whether another stream took over from `reader`. One that asked the user
+   *  something stays open until the server closes it, and one stopped while its
+   *  run was being set up until the server has the cancel; by then the answer,
+   *  or the next send, can have a stream of its own. The old one's end, a drop
+   *  included, leaves that turn alone. */
+  const superseded = (reader: AbortController) => mainStreamAbortRef.current !== reader;
 
   const attemptReconnectAfterDisconnect = (assistantMessageId: string, options?: RetryOptions) =>
     attemptReconnectImpl(runtime, recoveryDeps, assistantMessageId, options);
@@ -2184,10 +2184,6 @@ export function useChatMessages(
     return () => window.removeEventListener('online', retryFailedLoad);
   }, [workspaceId, threadId, reloadTrigger]);
 
-  // The report-back watch survives thread navigation (so a report-back and a
-  // live analyst stream coexist); useReportBackWatch owns its own unmount-time
-  // teardown, so the thread-load effect above deliberately doesn't touch it.
-
   // Leaving ChatAgent entirely gives up the session the same way navigating
   // between threads does, but nothing above notices: the route changes without
   // the resolved thread id changing, so a reconnect retry parked in an offline
@@ -2663,9 +2659,6 @@ export function useChatMessages(
       }
     }
   };
-
-  /** Live event routing lives in session/stream/processStreamEvent; the
-   * hook binds the runtime + cross-lane callbacks per stream start. */
 
   /**
    * Meets a turn request that failed (`readTurnFailure`): reads again what it
@@ -3828,6 +3821,11 @@ export function useChatMessages(
         // server's and its message is in the transcript: sent.
         return acceptedFired;
       }
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        return acceptedFired;
+      }
 
       if (joined !== null && userMessage) {
         showAsSteer({ userId: userMessage.id, assistantId: assistantMessageId, turnIndex, watermarkBefore, requestKey }, joined);
@@ -3977,17 +3975,18 @@ export function useChatMessages(
           // Skip cleanup on a user stop — stopWorkflow owns the teardown and a
           // second cleanup here would re-toggle loading/subagent state. Also
           // clear the abort ref so a later stop can't abort a finished stream.
-          if (mainStreamAbortRef.current === abortController) {
-            mainStreamAbortRef.current = null;
-          }
+          const tookOver = superseded(abortController);
+          if (!tookOver) mainStreamAbortRef.current = null;
           // wasStoppedRef is shared across streams: if the user stopped THIS
           // stream then sent a new one, the new send resets wasStoppedRef to
           // false, so this stale finally would otherwise run cleanup against
           // currentMessageRef — now the NEW stream's message — clobbering it
           // mid-flight. The per-stream abort signal is the reliable guard: an
           // aborted stream's teardown is always owned elsewhere (stopWorkflow
-          // or the superseding send), never this finally.
+          // or the superseding send), never this finally. Nor is that of one
+          // not aborted yet that another stream took over from.
           if (
+            !tookOver &&
             !wasDisconnected &&
             !wasInterruptedRef.current &&
             !wasStoppedRef.current &&
@@ -4273,6 +4272,12 @@ export function useChatMessages(
         }
         return;
       }
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        if (!refused) admitted = true;
+        return;
+      }
 
       if (recoverStaleAnswer(refusalFrame)) return;
       // DALTON-HOOK(cos-settings-tools): settle scope_changed stream refusal without restoring pending controls
@@ -4389,11 +4394,10 @@ export function useChatMessages(
       if (!admitted && !pauseGone && priorPause && sessionEpochRef.current === resumeEpoch) {
         pause.arm(priorPause, resumeInterruptIds);
       }
-      if (mainStreamAbortRef.current === abortController) {
-        mainStreamAbortRef.current = null;
-      }
-      // An aborted stream's teardown is owned elsewhere, as for a send.
-      if (!wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
+      const tookOver = superseded(abortController);
+      if (!tookOver) mainStreamAbortRef.current = null;
+      // An aborted or superseded stream's teardown is owned elsewhere, as for a send.
+      if (!tookOver && !wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
         cleanupAfterStreamEnd();
       }
       // NOTE: an `assistant-hitl-*` bubble that finalizes empty (content landed
@@ -4462,23 +4466,18 @@ export function useChatMessages(
   // Edit / Regenerate / Retry handlers
   // =====================================================================
 
-  /** Lazy-cached turn checkpoint data. Invalidated after each edit/regenerate. */
   type ThreadTurns = { turns: Array<{ edit_checkpoint_id: string | null; regenerate_checkpoint_id: string; turn_index: number }> };
-  const turnCheckpointsRef = useRef<ThreadTurns | null>(null);
 
   /**
-   * Helper: get or fetch turn checkpoints for the current thread.
-   * Caches the result in turnCheckpointsRef until invalidated.
+   * The thread's turn checkpoints, read afresh for each fork: a reload since
+   * the last read can have shown other turns.
    */
   const getTurnCheckpoints = useCallback(async (): Promise<ThreadTurns | null> => {
-    if (turnCheckpointsRef.current) return turnCheckpointsRef.current;
     const currentThreadId = threadIdRef.current;
     // A thread the server never created has no turns.
     if (!currentThreadId || currentThreadId === '__default__') return { turns: [] };
     try {
-      const data = await fetchThreadTurns(currentThreadId);
-      turnCheckpointsRef.current = data;
-      return data;
+      return await fetchThreadTurns(currentThreadId);
     } catch (err) {
       console.error('[useChatMessages] Failed to fetch turn checkpoints:', err);
       return null;
@@ -4496,9 +4495,6 @@ export function useChatMessages(
    */
   const claimForkPreflight = (): boolean => {
     if (isStreamingRef.current || historyLoadingRef.current) return false;
-    // Each fork reads the turns afresh: a reload since the last read can
-    // have shown other turns than the ones cached.
-    turnCheckpointsRef.current = null;
     sessionEpochRef.current += 1;
     historyWindow.hold();
     acquireStreamOwnership(threadId);
@@ -4684,9 +4680,6 @@ export function useChatMessages(
     historyWindow.release();
     currentMessageRef.current = assistantMessageId;
 
-    // Invalidate turn checkpoints cache (branch creates new checkpoints)
-    turnCheckpointsRef.current = null;
-
     // One request_key per retry click / fork, reused on a retransmit after a
     // lost response — see createRequestKeyTracker. A resend of a send that
     // carried comments carries them again.
@@ -4858,6 +4851,11 @@ export function useChatMessages(
       const resumed = result?.aborted && backgroundReconnectRef.current && !wasStoppedRef.current;
       if (resumed) backgroundReconnectRef.current = false;
       else if (result?.aborted || wasStoppedRef.current) return;
+      if (superseded(abortController)) {
+        // A paused turn is stored. A stopped one is the stop's to mark.
+        if (wasInterruptedRef.current) markTranscriptPersisted({ through: processStreamFrame.currentBubble() });
+        return;
+      }
 
       if (recoverRefusedFork(refusalFrame)) return;
       if (admission?.refused()) {
@@ -4971,11 +4969,10 @@ export function useChatMessages(
       // draft goes back to the composer whole. The failed reply's Retry, its
       // held acceptance included, can still settle it as sent.
       if (!resendTaken && !wasDisconnected) modelOptions.onNotTaken?.();
-      if (mainStreamAbortRef.current === abortController) {
-        mainStreamAbortRef.current = null;
-      }
-      // An aborted stream's teardown is owned elsewhere, as for a send.
-      if (!wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
+      const tookOver = superseded(abortController);
+      if (!tookOver) mainStreamAbortRef.current = null;
+      // An aborted or superseded stream's teardown is owned elsewhere, as for a send.
+      if (!tookOver && !wasDisconnected && !wasInterruptedRef.current && !wasStoppedRef.current && !abortController.signal.aborted) {
         const finalId = currentMessageRef.current || assistantMessageId;
         setMessages((prev) =>
           // Literal, not the ref: the guard above already read it, and React
@@ -5180,8 +5177,7 @@ export function useChatMessages(
     if (hiddenOpenerTurns(projected).has(turnIndex)) return;
 
     // A turn can render as several bubbles (a steered turn's pre-steering half
-    // and continuations, the halves of a stream a reconnect resumed) but has
-    // only one regenerate: the whole turn re-runs from its input checkpoint,
+    // and continuations) but has only one regenerate: the whole turn re-runs from its input checkpoint,
     // without the mid-run steering. Normalize truncation back to the turn's
     // first assistant bubble so the stale halves and the steering bubbles leave
     // the transcript together with the re-run. Not past the message the turn

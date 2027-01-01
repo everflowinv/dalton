@@ -753,7 +753,7 @@ async def test_direct_edit_of_models_runs_model_linkage(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(rec, "get_file_metadata_for_sync", fake_meta)
     monkeypatch.setattr(rec, "db_get_file", fake_get_file)
-    monkeypatch.setattr(rec, "resolve_file_text_or_none", fake_resolve_text)
+    monkeypatch.setattr(rec, "_resolve_file_text_or_none", fake_resolve_text)
 
     failed = {"kind": "model_scan", "status": "failed", "error": "scan down", "origin": "model",
               "target_workspace_id": WS_OWNER, "question": "q",

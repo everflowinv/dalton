@@ -207,7 +207,6 @@ describe('create_workspace 4-state lifecycle: live vs history parity', () => {
           status,
         },
         assistantMessageId: 'a-hist',
-        pairState,
         pending,
         setMessages: histRt.setMessages,
       });
@@ -375,7 +374,6 @@ describe('create_workspace 4-state lifecycle: live vs history parity', () => {
         content_type: 'text',
       },
       assistantMessageId: 'a-hist',
-      pairState,
       pending,
       setMessages: rt.setMessages,
     });
@@ -599,7 +597,6 @@ describe('create_workspace 4-state lifecycle: live vs history parity', () => {
         content_type: 'text',
       },
       assistantMessageId: 'a-hist-legacy',
-      pairState,
       pending,
       setMessages: histRt.setMessages,
     });

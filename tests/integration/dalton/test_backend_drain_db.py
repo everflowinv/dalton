@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import create_autospec
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ from src.server.database.wakeups import arm as wakeups_arm
 from src.server.database.wakeups import fire as wakeup_fire_db
 from src.server.ops import drain as drain_cli
 from src.server.services.automation_scheduler import AutomationScheduler
+from tests.integration.market_target_rows import seed_target
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -260,22 +262,14 @@ async def test_price_and_wakeup_claimers_respect_drain_and_recover_once(
             (price_auto_id, user_id, workspace_id, dalton_move_auto_id, user_id, workspace_id),
         )
 
-    # Create real market_watch_targets row and real wakeups rows using repo helpers
-    target = await mt_db.arm_target(
-        thread_id=thread_id,
-        user_id=user_id,
-        symbol="NVDA",
-        market="stock",
-        kind="above",
+    # Insert a market_watch_targets row still draining, and arm real wakeups
+    target_id = await seed_target(
+        SimpleNamespace(id=thread_id, user_id=user_id),
+        "NVDA",
         value=150.0,
-        pct_from=None,
-        armed_price=140.0,
-        expires_at=now + timedelta(days=1),
-        warn_at=now + timedelta(hours=12),
-        max_armed=10,
+        warn_in=timedelta(hours=12),
+        expires_in=timedelta(days=1),
     )
-    assert target is not None
-    target_id = str(target["target_id"])
 
     armed_wakeups = await wakeups_arm.arm_wakeups(
         thread_id,

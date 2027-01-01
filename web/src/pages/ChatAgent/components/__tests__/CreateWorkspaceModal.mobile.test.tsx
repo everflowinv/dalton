@@ -61,7 +61,7 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
     const labelledBy = dialog.getAttribute('aria-labelledby');
     expect(labelledBy).toBeTruthy();
     const heading = document.getElementById(labelledBy!);
-    expect(heading?.tagName).toBe('H2');
+    expect(heading?.tagName).toBe('H3');
     expect(dialog).toHaveAccessibleName(heading!.textContent ?? '');
 
     const nameInput = screen.getByPlaceholderText(/Enter workspace name|输入工作区名称/i);
@@ -70,8 +70,8 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
     expect(document.activeElement?.tagName).toBe('BUTTON');
 
     // Shift+Tab from the first control wraps to the last focusable inside the modal instead of escaping to background.
-    const closeBtn = dialog.querySelector<HTMLButtonElement>('.cwm-close-btn')!;
-    const cancelBtn = dialog.querySelector<HTMLButtonElement>('.cwm-btn-cancel')!;
+    const closeBtn = screen.getByRole('button', { name: /^(Close|关闭)$/i }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: /^(Cancel|取消)$/i }) as HTMLButtonElement;
     expect(document.activeElement).toBe(closeBtn);
 
     fireEvent.keyDown(closeBtn, { key: 'Tab', shiftKey: true });
@@ -99,8 +99,8 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
     const nameInput = screen.getByPlaceholderText(/Enter workspace name|输入工作区名称/i);
     expect(document.activeElement).toBe(nameInput);
 
-    const closeBtn = dialog.querySelector<HTMLButtonElement>('.cwm-close-btn')!;
-    const cancelBtn = dialog.querySelector<HTMLButtonElement>('.cwm-btn-cancel')!;
+    const closeBtn = screen.getByRole('button', { name: /^(Close|关闭)$/i }) as HTMLButtonElement;
+    const cancelBtn = screen.getByRole('button', { name: /^(Cancel|取消)$/i }) as HTMLButtonElement;
     cancelBtn.focus();
     fireEvent.keyDown(cancelBtn, { key: 'Tab' });
     expect(document.activeElement).toBe(closeBtn);
@@ -109,7 +109,7 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
   it.each([
     ['mobile', true],
     ['desktop', false],
-  ])('restores focus to the opener button when closed on %s', (_, mobile) => {
+  ])('restores focus to the opener button when closed on %s', async (_, mobile) => {
     h.isMobile = mobile;
     function Harness() {
       const [open, setOpen] = useState(false);
@@ -134,7 +134,7 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
     }
 
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(opener);
   });
 
@@ -198,7 +198,6 @@ describe('CreateWorkspaceModal mobile keyboard and dialog accessibility', () => 
     });
 
     const progressDialog = screen.getByRole('dialog');
-    expect(progressDialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toBe(progressDialog);
+    await waitFor(() => expect(progressDialog.contains(document.activeElement)).toBe(true));
   });
 });

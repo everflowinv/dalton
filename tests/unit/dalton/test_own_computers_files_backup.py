@@ -7,7 +7,7 @@ from unittest.mock import create_autospec, patch
 import pytest
 
 from src.server.app import computers as computers_app
-from src.server.services import ssh_computers
+from src.server.services import computer_create, ssh_computers
 from src.server.services.computer_manager import ComputerManager
 from tests.unit.server.app.test_computers import (  # noqa: F401
     _SSH_CREATE,
@@ -44,7 +44,7 @@ async def test_the_create_route_keeps_a_copy_of_an_own_computer_only_when_asked(
     }
     answers = [
         (computers_app, "_computer_manager", manager),
-        (computers_app, "enforce_computer_limit", None),
+        (computer_create, "enforce_computer_limit", None),
         (ssh_computers, "has_client_key", True),
         (ssh_computers, "client_key", "private key"),
         (ssh_computers, "probe", _found()),

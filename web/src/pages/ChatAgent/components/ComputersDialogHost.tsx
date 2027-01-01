@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from '@/components/ui/use-toast';
 import { useLocale } from '@/hooks/useLocale';
 import { queryKeys } from '@/lib/queryKeys';
-import type { ResourceTier } from '@/types/api';
+import type { Computer, ComputerSize, ResourceTier } from '@/types/api';
 
 import {
   closeComputerSpec,
@@ -37,11 +37,13 @@ import {
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useResizeParam } from '../hooks/useMediumAction';
 import ChangeSpecDialog from './ChangeSpecDialog';
+import { ComputerMoveOutcomes } from './ComputerMoveOutcomes';
 import ComputersDialog from './ComputersDialog';
 import { useForgetRecoveredDismissals } from './DiskWarning';
 import { specErrorFiles, specErrorFrom, specErrorFromOutcome, type SpecError } from './specErrors';
 import { normalizeTier, tierLabel } from './tierUi';
 import { WorkspaceMoveOutcomes } from './WorkspaceMoveOutcomes';
+import { statusIsConnection } from '../utils/computerStatus';
 
 /**
  * `currentWorkspaceId` is the workspace the page shows, which a computer's
@@ -180,7 +182,10 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
         continue;
       }
       const reason = failures.get(computer.computer_id);
-      const retry = t('computers:computer.prepare.retryHint', 'Start it to try again.');
+      // A machine the user brings has no Start: its page offers Try again.
+      const retry = statusIsConnection(computer)
+        ? t('computers:computer.prepare.retryHintOwn')
+        : t('computers:computer.prepare.retryHint', 'Start it to try again.');
       toast({
         variant: 'destructive',
         title: t('computers:computer.prepare.failedTitle', "Couldn't prepare {{name}}", { name: computer.name }),
@@ -190,13 +195,12 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
     }
   }, [computers, specComputerId, queryClient, t, locale]);
 
-  const submitSpec = (tier: ResourceTier) => {
+  const submitSpec = (size: ResourceTier | ComputerSize) => {
     if (!specComputerId) return;
     setSpecError(null);
-    spec.mutate(
-      { computerId: specComputerId, tier, planChanged: specRequest?.planChanged },
-      { onError: (err) => setSpecError(specErrorFrom(err, t, tier)) },
-    );
+    spec.mutate({ computerId: specComputerId, size, planChanged: specRequest?.planChanged }, {
+      onError: (err) => setSpecError(specErrorFrom(err, t, typeof size === 'string' ? size : undefined)),
+    });
   };
 
   return (
@@ -222,6 +226,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
         onClose={closeComputerSpec}
         onSubmit={submitSpec}
         busy={spec.isPending}
+        computers={computers}
         quota={quota}
         provider={specProvider}
         error={specError}
@@ -232,6 +237,7 @@ function ComputersDialogHost({ currentWorkspaceId = null, overSheet = false, pla
           a page with none of them mounted, such as a chat on a phone, which
           is where make-primary's move of Home can end. */}
       <WorkspaceMoveOutcomes />
+      <ComputerMoveOutcomes computers={computers} />
     </>
   );
 }

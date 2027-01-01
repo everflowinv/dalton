@@ -93,8 +93,8 @@ export interface MessageActions {
    *  sits, so it says rather than the hook looking it up. */
   /** `attemptId` rides along for a call the order gate keyed: the resume names
    *  it rather than trusting the slot, so a batch cannot misassign a verdict. */
-  // DALTON-HOOK(personal-integrations): allow passing L2 receipt & Google elicitation responses
-  onApproveToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, attemptId?: string, extra?: ToolApprovalDecisionExtra) => void;
+  // DALTON-HOOK(personal-integrations): allow passing L2 receipt & Google elicitation responses (and upstream terms)
+  onApproveToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, attemptId?: string, extra?: ToolApprovalDecisionExtra & { terms?: Record<string, unknown> }) => void;
   onRejectToolCall?: (approvalId: string, interruptId: string, position: ToolApprovalPosition, message?: string, attemptId?: string, extra?: ToolApprovalDecisionExtra) => void;
   onEditMessage?: (messageId: string, content: string) => void;
   /** Puts the focus in the composer: where a keyboard user goes after saving

@@ -1148,6 +1148,11 @@ async def _drive_automation_ptc_through_begin_run(
             "get_db_connection",
             conn_cm,
         ),
+        patch.object(
+            ptc_run,
+            "moving_with_computer",
+            create_autospec(ptc_run.moving_with_computer, return_value=False),
+        ),
     ]
     with ExitStack() as stack:
         for p in patches:
@@ -1621,6 +1626,11 @@ async def test_precreated_empty_thread_end_to_end_via_executor_continue_strategy
             exec_mod.exec_db,
             "transition_execution",
             create_autospec(exec_db.transition_execution, return_value={"status": "running"}),
+        ),
+        patch.object(
+            exec_db,
+            "take_over_execution_run",
+            create_autospec(exec_db.take_over_execution_run, return_value=True),
         ),
         patch.object(
             automation_recycle,

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -137,6 +139,7 @@ ORDER_BUILD_MIDDLEWARE = [
     "SteeringMiddleware",
     "CommentGuidanceMiddleware",
     "OrderGovernanceMiddleware",
+    "TradingPlanGate",
     "DirectMcpPolicyMiddleware",
     "BackgroundSubagentMiddleware",
     "AskUserMiddleware",
@@ -433,8 +436,10 @@ def _dalton_expected_order_middleware() -> list[str]:
     from src.dalton.capabilities import CapabilityId, has_capability
 
     mw = list(ORDER_BUILD_MIDDLEWARE)
-    # hide-trading strips order tools before direct_tool_guards, so OrderGovernanceMiddleware is omitted.
+    # hide-trading strips order tools before direct_tool_guards, so both
+    # OrderGovernanceMiddleware and TradingPlanGate are omitted.
     mw.remove("OrderGovernanceMiddleware")
+    mw.remove("TradingPlanGate")
     if not is_feature_enabled_system("wakeups"):
         mw.remove("WakeupQuietGuardMiddleware")
     if not is_feature_enabled_system("scratchpad"):
@@ -723,6 +728,48 @@ def test_a_server_class_with_no_switch_is_refused_at_install(installing):
         installing((part,))
 
 
+@contextmanager
+def _agent_build(**config: Any) -> Iterator[tuple[Any, GenericFakeChatModel, list[dict[str, Any]]]]:
+    """A builder over ``config``, the model it is given, and what each
+    ``create_agent`` call was handed, with no model or agent made."""
+    from harness.agent.agent import AgentBuilder
+    from harness.config.agent import AgentConfig, LLMConfig
+    from harness.config.core import (
+        DaytonaConfig,
+        FilesystemConfig,
+        LoggingConfig,
+        MCPConfig,
+        SandboxConfig,
+        SecurityConfig,
+    )
+
+    built = []
+
+    def capture(model, **kw):
+        built.append(kw)
+        return MagicMock()
+
+    client = GenericFakeChatModel(messages=iter([]))
+    agent_config = AgentConfig(
+        llm=LLMConfig(name="deepseek-flash"),
+        security=SecurityConfig(),
+        logging=LoggingConfig(),
+        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
+        mcp=MCPConfig(),
+        filesystem=FilesystemConfig(),
+        **config,
+    )
+    with (
+        patch.object(AgentConfig, "get_llm_client", return_value=client),
+        patch(
+            "harness.agent.middleware.compaction.compact.create_llm",
+            return_value=GenericFakeChatModel(messages=iter([])),
+        ),
+        patch("harness.agent.agent.create_agent", side_effect=capture),
+    ):
+        yield AgentBuilder(agent_config), client, built
+
+
 def _build(
     *,
     role: str = "analyst",
@@ -741,25 +788,15 @@ def _build(
     whether someone sits in the thread."""
     from langchain_core.tools import tool
 
-    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.tool.asset_gate import AssetGateMiddleware
     from harness.agent.subagents.compiler import SubagentCompiler
-    from harness.config.agent import AgentConfig, LLMConfig
-    from harness.config.core import (
-        DaytonaConfig,
-        FilesystemConfig,
-        LoggingConfig,
-        MCPConfig,
-        SandboxConfig,
-        SecurityConfig,
-    )
 
     @tool
     def send_message(text: str) -> str:
         """Send."""
         return text
 
-    built, subagent_tools, exempt = [], {}, []
+    subagent_tools, exempt = {}, []
     resolve, free = (
         SubagentCompiler._resolve_tools,
         AssetGateMiddleware.free_of_computer,
@@ -775,38 +812,18 @@ def _build(
         exempt.extend(names)
         return free(self, names)
 
-    def capture(model, **kw):
-        built.append(kw)
-        return MagicMock()
-
-    client = GenericFakeChatModel(messages=iter([]))
-    agent_config = AgentConfig(
-        llm=LLMConfig(name="deepseek-flash"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-        **config,
-    )
-    sandbox = MagicMock()
     with (
-        patch.object(AgentConfig, "get_llm_client", return_value=client),
-        patch(
-            "harness.agent.middleware.compaction.compact.create_llm",
-            return_value=GenericFakeChatModel(messages=iter([])),
-        ),
-        patch("harness.agent.agent.create_agent", side_effect=capture),
+        _agent_build(**config) as (builder, client, built),
         patch(
             "src.tools.messaging.build_messaging_tools", return_value=[send_message]
         ),
         patch.object(SubagentCompiler, "_resolve_tools", resolving),
         patch.object(AssetGateMiddleware, "free_of_computer", freeing),
     ):
-        AgentBuilder(agent_config).build(
+        builder.build(
             llm=client,
             thread_id="parts-thread",
-            sandbox=sandbox,
+            sandbox=MagicMock(),
             mcp_registry=mcp_registry if mcp_registry is not None else MagicMock(),
             user_id="parts-user",
             tool_summary="",
@@ -1471,48 +1488,20 @@ _ORDER = _direct_tool("place_order", order=True)
 _QUOTE = _direct_tool("get_quote", order=False)
 
 
+def _ledger() -> MagicMock:
+    """The turn's order ledger, as finance's guards read it."""
+    return MagicMock(ids={"user_id": "u-1", "workspace_id": "w-1", "thread_id": "t-1", "run_id": "r-1"})
+
+
 def _direct_build(
     tools: list[Any], *, features: dict[str, bool] | None = None, **create: Any
 ) -> SimpleNamespace:
     """The main agent's middleware, and the skills its registry ends with,
     in a build that binds ``tools`` directly."""
-    from harness.agent.agent import AgentBuilder
     from harness.agent.middleware.skills.middleware import SkillsMiddleware
-    from harness.config.agent import AgentConfig, LLMConfig
-    from harness.config.core import (
-        DaytonaConfig,
-        FilesystemConfig,
-        LoggingConfig,
-        MCPConfig,
-        SandboxConfig,
-        SecurityConfig,
-    )
 
-    built = []
-
-    def capture(model, **kw):
-        built.append(kw)
-        return MagicMock()
-
-    client = GenericFakeChatModel(messages=iter([]))
-    config = AgentConfig(
-        llm=LLMConfig(name="deepseek-flash"),
-        security=SecurityConfig(),
-        logging=LoggingConfig(),
-        sandbox=SandboxConfig(daytona=DaytonaConfig(api_key="lock")),
-        mcp=MCPConfig(),
-        filesystem=FilesystemConfig(),
-        features=features,
-    )
-    with (
-        patch.object(AgentConfig, "get_llm_client", return_value=client),
-        patch(
-            "harness.agent.middleware.compaction.compact.create_llm",
-            return_value=GenericFakeChatModel(messages=iter([])),
-        ),
-        patch("harness.agent.agent.create_agent", side_effect=capture),
-    ):
-        AgentBuilder(config).build(
+    with _agent_build(features=features) as (builder, client, built):
+        builder.build(
             llm=client,
             thread_id="parts-thread",
             sandbox=MagicMock(),
@@ -1540,7 +1529,7 @@ def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool
     which this does not settle."""
     installing(())
 
-    build = _direct_build([_ORDER], part_inputs={"finance": MagicMock()})
+    build = _direct_build([_ORDER], part_inputs={"finance": _ledger()})
 
     assert "DirectMcpPolicyMiddleware" in build.names
     assert "OrderGovernanceMiddleware" not in build.names
@@ -1551,7 +1540,7 @@ def test_the_agent_library_alone_puts_only_the_consent_gate_around_a_direct_tool
 @finance
 def test_the_middleware_of_a_build_with_an_order_tool_keeps_its_order():
     build = _direct_build(
-        [_ORDER], part_inputs={"finance": MagicMock()}, features={"market_watch": True}
+        [_ORDER], part_inputs={"finance": _ledger()}, features={"market_watch": True}
     )
 
     # DALTON-HOOK(sync17-contract): hide-trading omits OrderGovernanceMiddleware;
@@ -1572,13 +1561,14 @@ def test_a_guard_that_is_no_direct_tool_guard_is_refused(installing):
 @finance
 def test_finances_order_gate_sits_just_outside_the_consent_gate():
     """So a consent refusal is an answer the gate records."""
-    build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": MagicMock()})
+    build = _direct_build([_ORDER, _QUOTE], part_inputs={"finance": _ledger()})
 
     at = build.names.index("DirectMcpPolicyMiddleware")
-    assert build.names[at - 1] == "OrderGovernanceMiddleware"
+    # The plan gate between them passes every call but a proposal on.
+    assert build.names[at - 2 : at] == ["OrderGovernanceMiddleware", "TradingPlanGate"]
     # DALTON-HOOK(sync17-contract): hide-trading strips order tools before binding,
     # so OrderGovernanceMiddleware holds no order tool.
-    assert build.middleware[at - 1].held_tools == frozenset()
+    assert build.middleware[at - 2].held_tools == frozenset()
 
 
 def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
@@ -1595,7 +1585,7 @@ def test_without_a_ledger_finance_puts_no_gate_around_direct_tools():
 def test_the_order_guide_is_kept_exactly_where_a_direct_tool_places_an_order(
     tools, kept
 ):
-    build = _direct_build(tools, part_inputs={"finance": MagicMock()})
+    build = _direct_build(tools, part_inputs={"finance": _ledger()})
 
     # DALTON-HOOK(sync17-contract): hide-trading strips order tools, so order-execution skill stays withheld.
     assert "order-execution" not in build.skills
@@ -1612,7 +1602,7 @@ def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards(
     ):
         graph = _built(
             direct_mcp=MagicMock(tools=[_ORDER, _QUOTE]),
-            part_inputs={"finance": MagicMock()},
+            part_inputs={"finance": _ledger()},
         )
 
     waits = graph.turn(_RUN).spec.waits
@@ -1621,8 +1611,7 @@ def test_a_claude_code_turn_holds_finances_order_calls_and_abandons_their_cards(
     assert not waits("mcp__broker__place_order", {})
     assert not waits("mcp__broker__get_quote", {})
     assert "OrderGovernanceMiddleware.after_model" in [n for n, _ in seen[0]["pause"]]
-    gate = seen[0]["abandon"].__self__
-    assert type(gate).__name__ == "OrderGovernanceMiddleware"
+    assert "TradingPlanGate.after_model" in [n for n, _ in seen[0]["pause"]]
 
 
 class _ProbeGuard(AgentMiddleware):
@@ -1685,12 +1674,12 @@ def _prompt_part(name: str, folder: Path | None = None, **fields: Any) -> AgentP
 
 @finance
 def test_finances_defaults_reach_a_component_rendered_on_its_own():
-    guide = get_loader().get_component("tool_guide")
+    guide = get_loader().render("components/tool_guide.md.j2")
 
     assert "## Financial Tools (Direct)" in guide
     # DALTON-HOOK(sync17-contract): prompt-compaction replaced the verbose watch_market table row with prose.
     assert "`watch_market`" in guide
-    assert "chart layer" in get_loader().get_component("visualizations")
+    assert "chart layer" in get_loader().render("components/visualizations.md.j2")
 
 
 @pytest.mark.parametrize(
@@ -1733,9 +1722,9 @@ def test_with_no_part_installed_the_guides_name_no_finance_and_still_render(
 ):
     installing(())
 
-    guide = get_loader().get_component("tool_guide", finance_enabled=True)
-    visuals = get_loader().get_component(
-        "visualizations", chart_annotation_enabled=True
+    guide = get_loader().render("components/tool_guide.md.j2", finance_enabled=True)
+    visuals = get_loader().render(
+        "components/visualizations.md.j2", chart_annotation_enabled=True
     )
 
     # DALTON-HOOK(sync17-contract): data-map hook injects <data_map> (listing market tools) into tool_guide;
@@ -1782,7 +1771,7 @@ def test_a_slot_renders_each_parts_file_in_part_order(installing, tmp_path):
         )
     )
 
-    visuals = get_loader().get_component("visualizations")
+    visuals = get_loader().render("components/visualizations.md.j2")
 
     # DALTON-HOOK(sync17-contract): prompt-compaction ends visualizations.md.j2 with `SKILL.md`.` (no closing paren).
     assert visuals.endswith("SKILL.md`.\ntwo\none\n")

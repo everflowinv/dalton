@@ -20,6 +20,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Json
 
+from src.server.contracts.computer_use import ComputerUse
 from src.server.database.computer_names import (
     COMPUTER_NAME_INDEX,
     ComputerNameTaken,
@@ -32,10 +33,11 @@ from src.server.database.sql_fences import (
     COMPUTER_COLS as _COMPUTER_COLS,
 )
 from src.server.database.sql_fences import (
+    activity_stamp,
+    readiness_col,
     computer_cols,
     FENCE_BINDABLE,
     advisory_key,
-    FENCE_LIVE_WORKSPACE,
     FENCE_NOT_DELETED,
     SHADOWED_IDS,
     START_FAILURES_SQL,
@@ -44,12 +46,6 @@ from src.server.database.sql_fences import (
     start_claim_fence,
 )
 from src.server.utils.pg_sanitize import normalize_uuid
-
-__all__ = [
-    "FENCE_BINDABLE",
-    "FENCE_LIVE_WORKSPACE",
-    "FENCE_NOT_DELETED",
-]
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +87,8 @@ async def _computer_cursor(conn=None):
 
 @asynccontextmanager
 async def computer_capacity_lock(user_id: str):
-    """Keep admission and its committed start claim on one PostgreSQL session."""
+    """One at a time per user, from asking what their plan has room for to the
+    committed create or size that takes it."""
     from src.server.database.session_lock import release_session_lock
 
     key = f"computer-capacity:{user_id}"
@@ -146,6 +143,7 @@ def bind_provider_ref_statement(
     guard_host_outage: bool = False,
     guard_start_claim: bool = False,
     guard_running: bool = False,
+    keeps_start: bool = False,
 ) -> str:
     """Share identity and lifecycle fences so computer and workspace binds cannot diverge.
 
@@ -163,6 +161,8 @@ def bind_provider_ref_statement(
     start the reaper took over cannot bind into the one that claimed the row
     after it, nor into the running row that start left. A rebuild that holds
     no claim binds only over a running row, so not into another's start.
+    ``keeps_start`` leaves the row in the caller's 'starting', for a sandbox
+    not ready to use: the holder starts it, or hands the row back 'stopped'.
     """
     always_on_guard = (
         "\n                  AND c.is_always_on = %(expected_always_on)s"
@@ -180,23 +180,29 @@ def bind_provider_ref_statement(
     )
     if guard_running:
         claim_guard += "\n                  AND c.status = 'running'"
+    running = "status = 'running',\n                    "
     common = {
         "computer_set": (
-            "status = 'running',\n"
-            "                    provider_ref = %(provider_ref)s,\n"
+            f"{'' if keeps_start else running}provider_ref = %(provider_ref)s,\n"
             "                    platform_secret_version = %(platform_secret_version)s,\n"
             "                    host_unavailable_since = NULL,\n"
             "                    start_failure = NULL,\n"
-            "                    toolset_version = NULL,\n"
-            f"                    start_claim_id = NULL{settle_ssh_runtime('running')}"
+            "                    toolset_version = NULL"
+            + (
+                ""
+                if keeps_start
+                else ",\n                    start_claim_id = NULL"
+                + settle_ssh_runtime("running")
+            )
         ),
         "workspace_set": (
-            "status = 'running',\n"
-            "                    sandbox_id = %(provider_ref)s,\n"
+            f"{'' if keeps_start else running}sandbox_id = %(provider_ref)s,\n"
             "                    platform_secret_version = %(platform_secret_version)s"
         ),
         "computer_fence": FENCE_BINDABLE,
-        "workspace_fence": FENCE_BINDABLE,
+        # With the status left alone nothing is revived, and a workspace left
+        # on the old id would have its next opening rebuild the computer.
+        "workspace_fence": FENCE_NOT_DELETED if keeps_start else FENCE_BINDABLE,
         "computer_guard": (
             "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
             " %(expected_previous)s"
@@ -266,8 +272,8 @@ async def get_computer_for_workspace(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {computer_cols("c")}, w.dir_name, w.files_epoch, w.previous_root_dirs,
-                w.previous_dir_names, w.name AS workspace_name
+            SELECT {computer_cols("c")}, {readiness_col("c")}, w.dir_name, w.files_epoch,
+                w.previous_root_dirs, w.previous_dir_names, w.name AS workspace_name
             FROM computers c
             JOIN workspaces w ON w.computer_id = c.computer_id
             WHERE w.workspace_id = %s AND c.{FENCE_NOT_DELETED}
@@ -309,7 +315,7 @@ async def get_computer(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE computer_id = %s {status_filter}
             """,
@@ -453,7 +459,7 @@ async def get_computers_by_status(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE status = %s
             ORDER BY last_activity_at ASC NULLS FIRST, computer_id
@@ -1357,7 +1363,6 @@ async def try_claim_computer_for_start(
     expected_provider_ref: Optional[str] = None,
     require_provider_ref: bool = False,
     guard: sql.Composable | None = None,
-    conn=None,
 ) -> Optional[Dict[str, Any]]:
     """Commit the claim before publishing so subscribers cannot read the pre-claim row.
 
@@ -1396,7 +1401,7 @@ async def try_claim_computer_for_start(
         "from_status": from_status,
         "expected_ref": expected_provider_ref,
     }
-    async with _computer_cursor(conn) as cur:
+    async with _computer_cursor() as cur:
         if guard is not None:
             # As update_computer_status renders it: a bare percent sign would
             # read as a parameter.
@@ -1430,7 +1435,7 @@ async def try_claim_computer_for_start(
         return None
     logger.debug(f"Claimed computer {computer_id} for start (was {from_status})")
     await _publish_shadowed(row, "starting")
-    await _note_usage(row, "starting", conn=conn)
+    await _note_usage(row, "starting")
     return dict(row)
 
 
@@ -1445,6 +1450,8 @@ async def try_bind_computer_provider_ref(
     built_tier: Optional[str] = None,
     start_claim: Optional[StartClaim] = None,
     expected_running: bool = False,
+    keeps_start: bool = False,
+    conn=None,
 ) -> Optional[Dict[str, Any]]:
     """The sole provider_ref writer uses CAS to prevent orphaned concurrent provisions.
 
@@ -1453,7 +1460,7 @@ async def try_bind_computer_provider_ref(
     would hide that machine from the fleet sweeper. A start passes its
     ``start_claim``, and loses to another start's claim the same way.
     """
-    async with _computer_cursor() as cur:
+    async with _computer_cursor(conn) as cur:
         await cur.execute(
             bind_provider_ref_statement(
                 authority="computer",
@@ -1462,6 +1469,7 @@ async def try_bind_computer_provider_ref(
                 guard_host_outage=expected_host_unavailable_since is not None,
                 guard_start_claim=start_claim is not None,
                 guard_running=expected_running,
+                keeps_start=keeps_start,
             ),
             {
                 "computer_id": computer_id,
@@ -1478,8 +1486,9 @@ async def try_bind_computer_provider_ref(
 
     if row is None:
         return None
-    await _publish_shadowed(row, "running")
-    await _note_usage(row, "running")
+    if not keeps_start:
+        await _publish_shadowed(row, "running")
+        await _note_usage(row, "running")
     return dict(row)
 
 
@@ -1702,48 +1711,32 @@ async def _set_computer_scalar(
 async def stamp_computer_platform_secret_version(
     version: int,
     *,
-    computer_id: Optional[str] = None,
-    workspace_id: Optional[str] = None,
+    computer_id: str,
     expected_provider_ref: Optional[str],
     conn=None,
 ) -> int:
-    """The named entry row owns the CAS; the other table is its shadow.
+    """The computer row owns the CAS; its workspaces are its shadow.
 
     A zero count is fatal to the sweeper but may be ignored by best-effort resync.
     """
-    if (computer_id is None) == (workspace_id is None):
-        raise ValueError("Pass exactly one of computer_id or workspace_id")
-
-    guards = {
-        "computer_guard": (
+    sql = shadowed_write(
+        authority="computer",
+        computer_set="platform_secret_version = %(version)s",
+        workspace_set="platform_secret_version = %(version)s",
+        computer_returning="c.computer_id",
+        workspace_returning="w.workspace_id",
+        # Count comp, not shadow: the machine owns the generation, so a
+        # refused machine CAS is a failed stamp however the shadow landed.
+        select="SELECT count(*) AS stamped FROM comp",
+        computer_guard=(
             "\n                  AND c.provider_ref IS NOT DISTINCT FROM"
             " %(expected_ref)s"
         ),
-        "workspace_guard": (
+        workspace_guard=(
             "\n                  AND w.sandbox_id IS NOT DISTINCT FROM %(expected_ref)s"
         ),
-        "computer_set": "platform_secret_version = %(version)s",
-        "workspace_set": "platform_secret_version = %(version)s",
-        "workspace_fence": FENCE_NOT_DELETED,
-    }
-    if computer_id is not None:
-        sql = shadowed_write(
-            authority="computer",
-            computer_returning="c.computer_id",
-            workspace_returning="w.workspace_id",
-            select="SELECT count(*) AS stamped FROM comp",
-            **guards,
-        )
-    else:
-        sql = shadowed_write(
-            authority="workspace",
-            computer_returning="c.computer_id",
-            workspace_returning="w.workspace_id",
-            # Count comp, not shadow: the machine owns the generation, so a
-            # refused machine CAS is a failed stamp however the shadow landed.
-            select="SELECT count(*) AS stamped FROM comp",
-            **guards,
-        )
+        workspace_fence=FENCE_NOT_DELETED,
+    )
 
     async with _computer_cursor(conn) as cur:
         await cur.execute(
@@ -1751,7 +1744,6 @@ async def stamp_computer_platform_secret_version(
             {
                 "version": version,
                 "computer_id": computer_id,
-                "workspace_id": workspace_id,
                 "expected_ref": expected_provider_ref,
             },
         )
@@ -1762,20 +1754,22 @@ async def stamp_computer_platform_secret_version(
 async def update_computer_activity(
     computer_id: str,
     *,
+    use: ComputerUse = "person",
     conn=None,
 ) -> bool:
-    """SQL cooldowns hold across workers; only update_workspace_activity knows which project to stamp."""
+    """SQL cooldowns hold across workers; only update_workspace_activity knows which project to stamp.
+    ``use``: who it leaves behind it (``services/idle_policy.py``)."""
+    stamp, due = activity_stamp()
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
             UPDATE computers
-            SET last_activity_at = NOW(), updated_at = NOW()
-            WHERE computer_id = %s
+            SET {stamp}, updated_at = NOW()
+            WHERE computer_id = %(computer_id)s
               AND {FENCE_NOT_DELETED}
-              AND (last_activity_at IS NULL
-                   OR last_activity_at < NOW() - INTERVAL '60 seconds')
+              AND {due}
             """,
-            (computer_id,),
+            {"computer_id": computer_id, "use": use},
         )
         return cur.rowcount > 0
 
@@ -1783,26 +1777,52 @@ async def update_computer_activity(
 async def stamp_running_computer(
     computer_id: str,
     *,
+    use: ComputerUse = "person",
+    cooldown: bool = False,
     conn=None,
 ) -> bool:
     """Stamp a machine's activity, answering whether it still reads running.
 
     The stamp and the guard are one write, so of a reconnect and a stop claimed
     on another worker exactly one wins: a stop first refuses the stamp, and a
-    stamp first moves updated_at under a stop judged on an earlier read. No
-    cooldown, whose skip would read as a stop; a cold attach is rare."""
+    stamp first moves updated_at under a stop judged on an earlier read.
+    ``cooldown``: skip the write, still answering True, while the machine's
+    stamps are fresh, for a caller too frequent to write each time. A write that
+    was due and missed waited on another worker's, which only a second read can
+    see: a stop, or a use that left the stamps fresh."""
+    stamp, due = activity_stamp()
+    write_if = due if cooldown else "TRUE"
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            UPDATE computers
-            SET last_activity_at = NOW(), updated_at = NOW()
-            WHERE computer_id = %s
-              AND {FENCE_NOT_DELETED}
-              AND status = 'running'
+            WITH stamped AS (
+                UPDATE computers
+                SET {stamp}, updated_at = NOW()
+                WHERE computer_id = %(computer_id)s
+                  AND {FENCE_NOT_DELETED}
+                  AND status = 'running'
+                  AND {write_if}
+                RETURNING 1
+            )
+            SELECT EXISTS (SELECT 1 FROM stamped) OR EXISTS (
+                SELECT 1 FROM computers
+                WHERE computer_id = %(computer_id)s
+                  AND {FENCE_NOT_DELETED}
+                  AND status = 'running'
+                  AND NOT ({write_if})
+            ) AS running
             """,
+            {"computer_id": computer_id, "use": use},
+        )
+        row = await cur.fetchone()
+        if (row and row["running"]) or not cooldown:
+            return bool(row and row["running"])
+        await cur.execute(
+            f"SELECT 1 FROM computers WHERE computer_id = %s"
+            f" AND {FENCE_NOT_DELETED} AND status = 'running'",
             (computer_id,),
         )
-        return cur.rowcount > 0
+        return await cur.fetchone() is not None
 
 
 async def fence_running_computer(
@@ -2152,7 +2172,7 @@ async def list_computers_behind_toolset(
     async with _computer_cursor(conn) as cur:
         await cur.execute(
             f"""
-            SELECT {_COMPUTER_COLS}
+            SELECT {_COMPUTER_COLS}, {readiness_col()}
             FROM computers
             WHERE status = 'running'
               AND provider_ref IS NOT NULL

@@ -255,6 +255,7 @@ describe('a computer that finishes preparing while Settings is open', () => {
     computerOutcomeWatch.set({
       preparing: new Set([PREPARING.computer_id]),
       ready: new Set(),
+      failed: new Set(),
       specChanges: new Map(),
     });
     renderUnderShell(<div>Dashboard</div>, '/dashboard');

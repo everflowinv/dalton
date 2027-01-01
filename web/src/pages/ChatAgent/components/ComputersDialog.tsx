@@ -17,6 +17,7 @@ import { useHomeWorkspaceId } from '@/hooks/useHomeWorkspace';
 import { CLAUDE_CODE_CONNECTION } from '@/lib/claudeCode';
 import { lazyWithMotion } from '@/lib/lazyWithMotion';
 import { DURATION } from '@/lib/motion';
+import { MountOnceOpen } from '@/components/MountOnceOpen';
 import type { Computer, ComputerCreate, ComputerReinstall, ComputerRemoval, WorkspaceMove } from '@/types/api';
 import type { HomePlacement } from '../utils/api';
 
@@ -71,6 +72,8 @@ import { computerNameTakenMessage } from '../utils/computerName';
 import { liveComputers, ownConnection, ownMachineOffline, takesWorkspaces } from '../utils/computerStatus';
 import { withCopy } from '@/i18n';
 
+import type { MoveWorkspaceTarget } from './MoveWorkspaceDialog';
+
 type Translate = ReturnType<typeof useTranslation>['t'];
 
 // Off the chat page's first load, since it carries the SSH setup. Preloadable,
@@ -79,6 +82,9 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const CreateComputerDialog = lazyWithMotion(withCopy(() => import('./CreateComputerDialog'), ['plugins', 'dalton'])); // DALTON-HOOK(own-computers)
 // Off it for the same reason: it pairs a machine as New computer does.
 const ReconnectDialog = lazyWithMotion(() => import('./ReconnectDialog'));
+const MoveWorkspaceDialog = lazyWithMotion(() => import('./MoveWorkspaceDialog'));
+// It holds the New computer form, whose copy it needs.
+const MoveComputerDialog = lazyWithMotion(withCopy(() => import('./MoveComputerDialog'), ['plugins', 'dalton'])); // DALTON-HOOK(own-computers)
 
 interface ComputersDialogProps {
   /** What it is open onto, null while closed. */
@@ -149,9 +155,11 @@ function ComputersPanel({
   // until the rail is left.
   const [arrivingId, setArrivingId] = useState<string | null>(null);
   const [target, setTarget] = useState<{
-    action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect' | 'archive'; // DALTON-HOOK(cos-settings-tools)
+    action: 'remove' | 'primary' | 'backupOff' | 'keepAwake' | 'reinstall' | 'reconnect' | 'move' | 'moveBack' | 'archive'; // DALTON-HOOK(cos-settings-tools)
     id: string;
-  } | null>(opened.view === 'details' && opened.reconnect ? { action: 'reconnect', id: opened.computerId } : null);
+  } | null>(opened.view === 'details' && (opened.reconnect || opened.move)
+    ? { action: opened.move ? 'move' : 'reconnect', id: opened.computerId } : null);
+  const [movingWorkspace, setMovingWorkspace] = useState<MoveWorkspaceTarget | null>(null);
   // The machine whose Claude Code token a sheet adds or replaces, or a
   // confirmation removes.
   const [claudeCodeDialog, setClaudeCodeDialog] = useState<ClaudeCodeDialog | null>(null);
@@ -197,6 +205,7 @@ function ComputersPanel({
   const keepAwakeTarget = find(target?.action === 'keepAwake' ? target.id : null);
   const reinstallTarget = find(target?.action === 'reinstall' ? target.id : null);
   const reconnectTarget = find(target?.action === 'reconnect' ? target.id : null);
+  const moveTarget = find(target?.action === 'move' || target?.action === 'moveBack' ? target.id : null);
   const archiveTarget = find(target?.action === 'archive' ? target.id : null); // DALTON-HOOK(cos-settings-tools)
   const claudeCodeComputer = find(claudeCodeDialog?.computerId ?? null);
   const claudeCodeTarget = claudeCodeComputer && computerTokenTarget(claudeCodeComputer);
@@ -232,7 +241,7 @@ function ComputersPanel({
 
   const {
     power,
-    renameComputerTo,
+    rename,
     turnOffAlwaysOn,
     setFilesBackup,
     create,
@@ -300,7 +309,10 @@ function ComputersPanel({
     return {
       powerBusy: pendingFor(power, computerId),
       power: (action) => power.mutate({ computerId, action }),
-      rename: (name) => renameComputerTo(computerId, name),
+      // Settles with the request, so the field it came from can show a refusal.
+      rename: async (name) => {
+        await rename.mutateAsync({ computerId, name });
+      },
       changeSpec: () => openComputerSpec(computerId),
       alwaysOnBusy: pendingFor(turnOffAlwaysOn, computerId),
       turnOffAlwaysOn: () => {
@@ -330,6 +342,8 @@ function ComputersPanel({
         reconnect.reset();
         setTarget({ action: 'reconnect', id: computerId });
       },
+      move: (back = false) => setTarget({ action: back ? 'moveBack' : 'move', id: computerId }),
+      moveWorkspace: setMovingWorkspace,
       movingHome: homeMoving?.target_computer_id === computerId,
       // One move at a time per user, and Home's is the one this button starts.
       makePrimaryHeld: !!homeMoving || makePrimary.isPending,
@@ -547,6 +561,8 @@ function ComputersPanel({
             !!keepAwakeTarget ||
             !!reinstallTarget ||
             !!reconnectTarget ||
+            !!moveTarget ||
+            !!movingWorkspace ||
             !!claudeCodeComputer ||
             !!archiveTarget // DALTON-HOOK(cos-settings-tools)
           }
@@ -645,6 +661,21 @@ function ComputersPanel({
           </Suspense>
         )}
       </AnimatePresence>
+      <AnimatePresence propagate>
+        {moveTarget && (
+          <Suspense fallback={null}>
+            <MoveComputerDialog
+              computer={moveTarget}
+              back={target?.action === 'moveBack'}
+              stacked={!inline}
+              onClose={() => setTarget(null)}
+            />
+          </Suspense>
+        )}
+      </AnimatePresence>
+      <MountOnceOpen open={!!movingWorkspace}>
+        <MoveWorkspaceDialog target={movingWorkspace} stacked={!inline} onClose={() => setMovingWorkspace(null)} />
+      </MountOnceOpen>
       <AnimatePresence propagate>
         {keepAwakeTarget && (
           <KeepAwakeDialog

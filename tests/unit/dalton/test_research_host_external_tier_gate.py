@@ -2478,7 +2478,6 @@ async def test_discord_history_hidden_for_external_users_without_changing_settin
     assert was_filtered is True
     assert "dalton_discord_history" not in ext_reg.get_all_tools()
     assert "dalton_discord_history" not in ext_reg.connectors
-    assert ext_reg.get_tool_info("dalton_discord_history", "research") is None
     assert "dalton_sec" in ext_reg.get_all_tools()
 
     # Internal and admin members continue to see dalton_discord_history
@@ -2881,7 +2880,6 @@ async def test_external_user_and_shared_workspace_omit_discord_history_from_comp
     )
     assert set(ext_composite.get_all_tools().keys()) == {"dalton_sec"}
     assert "dalton_discord_history" not in ext_composite.connectors
-    assert ext_composite.get_tool_info("dalton_discord_history", "research") is None
 
     # 3. Asset sync (`install_tool_modules`) uploads NO wrapper, NO doc, and NO config entry for dalton_discord_history
     import io

@@ -43,6 +43,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import SystemMessage
 from langgraph.types import Command
 
+from harness.agent.backends.langgraph_store import content_from_value
 from harness.agent.middleware.utils import append_to_system_message, run_ids
 from harness.agent.middleware.provider_cache import (
     breakpoint_marker,
@@ -58,6 +59,7 @@ from harness.agent.middleware.runtime_context.durable import (
 from harness.agent.middleware.thinking_binding import holds_bound_thinking
 from harness.agent.middleware.runtime_context.epoch import (
     MEMORY_TIERS,
+    GROWING_MEMORY,
     OTHER_COMPUTERS,
     OTHER_COMPUTERS_WITH_COLLEAGUE_WORKSPACE,  # DALTON-HOOK(colleague-access)
     BaselineEpoch,
@@ -426,10 +428,6 @@ class BaselineContextMiddleware(AgentMiddleware):
             if whole and diff_shows_all(entry.text, read.content, read.path):
                 source.shown(read.content)
 
-    def before_agent(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
-
     async def abefore_model(
         self, state: Any, runtime: Any = None
     ) -> dict[str, Any] | None:
@@ -446,10 +444,6 @@ class BaselineContextMiddleware(AgentMiddleware):
         if self._opened and not _unseen_compaction(state):
             return None
         return await self.abefore_agent(state, runtime)
-
-    def before_model(self, state: Any, runtime: Any = None) -> dict[str, Any] | None:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return None
 
     async def read_observations(
         self, state: Any, *, sending: Sequence[Any] = ()
@@ -611,7 +605,7 @@ class BaselineContextMiddleware(AgentMiddleware):
         if item is None:
             return read
         value = getattr(item, "value", None)
-        read.text = _content_from_value(value)
+        read.text = content_from_value(value)
         # The store value has no writer field, so the closest thing to a writer
         # is when it was last written. See the module note in changes.py.
         if isinstance(value, dict) and isinstance(value.get("modified_at"), str):
@@ -619,14 +613,6 @@ class BaselineContextMiddleware(AgentMiddleware):
         return read
 
     # -- rendering ----------------------------------------------------------
-
-    def _render_block(self, epoch: BaselineEpoch) -> str:
-        """The whole baseline block, in its fixed order.
-
-        Reads the frozen epoch and nothing else, which is what makes the block
-        byte-identical for the life of that epoch.
-        """
-        return block_of(self._render_sections(epoch))
 
     def _render_sections(self, epoch: BaselineEpoch) -> dict[str, str]:
         """Each section of the block, in its fixed order, keyed by what it states.
@@ -765,14 +751,6 @@ class BaselineContextMiddleware(AgentMiddleware):
         return f"<user_profile>\n{content}\n</user_profile>"
 
     # -- middleware hooks ---------------------------------------------------
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelResponse:
-        # Sync fallback: the async agent won't call this but the protocol requires it.
-        return handler(request)
 
     async def awrap_model_call(
         self,
@@ -940,6 +918,8 @@ def _workspace_block(
                 if colleague_workspace_enabled
                 else OTHER_COMPUTERS
             )
+    if workspace.memory:
+        lines.append(f"Memory: {workspace.memory}. {GROWING_MEMORY}")
     lines.extend(machine_lines(workspace, role))
     body = "\n".join(lines)
     return f"<workspace>\n{body}\n</workspace>"
@@ -976,15 +956,3 @@ async def _read_sandbox_text(session: Any, location: str | None) -> str | None:
     if location is None:
         return None
     return await session.sandbox.aread_file_text(location)
-
-
-def _content_from_value(value: Any) -> str | None:
-    if not isinstance(value, dict):
-        return None
-    raw = value.get("content")
-    if isinstance(raw, str):
-        return raw
-    # Legacy v1 stored lines as list[str].
-    if isinstance(raw, list):
-        return "\n".join(raw)
-    return None

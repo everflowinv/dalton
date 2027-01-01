@@ -200,11 +200,11 @@ def load_server_parts() -> tuple[tuple[ServerPart, ...], tuple[ServerPart, ...]]
 async def _close_db_pools() -> None:
     """Close the writer-guard, checkpointer and database pools.
 
-    Shutdown calls it after BTM shutdown; a startup refused after the pools
-    opened calls it too, since their workers keep the process from exiting.
+    Shutdown calls it after the run executor's; a startup refused after the
+    pools opened calls it too, since their workers keep the process from exiting.
     """
-    # 6c. Close the writer-guard pool AFTER BTM shutdown: the final
-    # finalizes run on pinned guard sessions checked out of this pool.
+    # 6c. Close the writer-guard pool AFTER the run executor's shutdown: the
+    # final finalizes run on pinned guard sessions checked out of this pool.
     try:
         from src.server.services.writer_guard import close_writer_pool
 
@@ -212,8 +212,8 @@ async def _close_db_pools() -> None:
     except Exception as e:
         logger.warning(f"Error closing writer-guard pool: {e}")
 
-    # 6d. Close the checkpointer pool AFTER BTM shutdown, for the same reason
-    # as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
+    # 6d. Close the checkpointer pool AFTER the run executor's shutdown, for the
+    # same reason as 6b/6c: cancelling a live run flushes its checkpoint on the way out.
     # Closing first left that flush — and the history projection behind it —
     # retrying against a dead pool and falling back to a slow listing, which
     # dragged graceful shutdown past the deploy's grace period.
@@ -372,6 +372,17 @@ async def _open_fence() -> bool:
     )
 
 
+async def _prebuild_calendars() -> None:
+    """Build every market calendar, so session lookups never build on a request path."""
+    try:
+        from market_protocol.calendars import prebuild_calendars
+
+        built = await asyncio.to_thread(prebuild_calendars)
+        logger.info(f"Market calendars pre-built: {built}")
+    except Exception as e:
+        logger.warning(f"Market calendar pre-build failed: {e}")
+
+
 @contextmanager
 def _agent_setup() -> Iterator[None]:
     """Setting the agent up fails soft, leaving its endpoints off, except
@@ -514,26 +525,14 @@ async def _lifespan(
         import re
 
         match = re.search(r"@([^:]+):(\d+)/([^?]+)", conninfo)
-        if match:
-            db_host, db_port, db_name = match.groups()
-            await conv_pool.open()
-            # Validate pool is ready with a simple health check
-            async with conv_pool.connection() as conn:
-                await conn.execute("SELECT 1")
-            logger.info(f"Conversation DB: Connected to {db_host}:{db_port}/{db_name}")
-        else:
-            await conv_pool.open()
-            # Validate pool is ready with a simple health check
-            async with conv_pool.connection() as conn:
-                await conn.execute("SELECT 1")
-            logger.info("Conversation DB: Connected successfully")
+        where = " to {}:{}/{}".format(*match.groups()) if match else ""
+        await conv_pool.open()
+        # Validate pool is ready with a simple health check
+        async with conv_pool.connection() as conn:
+            await conn.execute("SELECT 1")
+        logger.info(f"Conversation DB: Connected{where or ' successfully'}")
     except Exception as e:
-        if match:
-            logger.error(
-                f"Conversation DB: Failed to connect to {db_host}:{db_port}/{db_name} - {e}"
-            )
-        else:
-            logger.error(f"Conversation DB: Failed to connect - {e}")
+        logger.error(f"Conversation DB: Failed to connect{where} - {e}")
         raise
 
     # A database behind this build's base chain, or a pack on disk behind
@@ -593,14 +592,9 @@ async def _lifespan(
 
     install_path_lease()
 
-    # Pre-build market calendars so session lookups never build on a request path
-    try:
-        from market_protocol.calendars import prebuild_calendars
-
-        built = await asyncio.to_thread(prebuild_calendars)
-        logger.info(f"Market calendars pre-built: {built}")
-    except Exception as e:
-        logger.warning(f"Market calendar pre-build failed: {e}")
+    # Built beside the config load and MCP discovery below, which mostly wait on
+    # other processes and read no calendar; awaited ahead of the first service.
+    calendars = asyncio.create_task(_prebuild_calendars(), name="prebuild-calendars")
 
     # Start LocalRunExecutor cleanup task
     try:
@@ -683,7 +677,7 @@ async def _lifespan(
         try:
             core_config = runtime.agent_config.to_core_config()
             mcp_registry = MCPRegistry(core_config)
-            await mcp_registry.connect_all(retry_builtin_remote=True)
+            await mcp_registry.connect_all(retry_builtin_remote=True, share_bundled=True)
             await mcp_registry.freeze()
             set_global_registry(mcp_registry)
             logger.info(
@@ -706,6 +700,10 @@ async def _lifespan(
                 "registries.",
                 type(exc).__name__,
             )
+
+        # Everything from here on may read one, and none is left to build on
+        # the event loop.
+        await calendars
 
         # Initialize generic one-shot LLM call wrapper. Constructed once so
         # every server-side utility LLM call (thread titles,
@@ -780,9 +778,9 @@ async def _lifespan(
                 PlatformSecretSweeper,
             )
 
-            PlatformSecretSweeper.get_instance().start(
+            PlatformSecretSweeper.get_instance().configure(
                 runtime.agent_config.to_core_config()
-            )
+            ).start()
         except Exception as e:
             logger.warning(f"Failed to start PlatformSecretSweeper: {e}")
 
@@ -830,6 +828,9 @@ async def _lifespan(
             logger.warning(f"LangGraph Store setup failed: {e}")
             logger.warning("Offloaded ID dedup will use in-memory fallback")
             runtime.store = None
+
+    # Again for a setup that failed softly above before it waited.
+    await calendars
 
     # A gate of the same kind, outside the catch-all: with the CLI inside
     # cloud computers' sandboxes, a kind with no Medium tier would refuse every
@@ -1580,9 +1581,9 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Error stopping this computer: {e}")
 
-    # 6b. Stop the hook-outbox drainer AFTER BTM shutdown so jobs enqueued by
-    # those final finalizes still execute; anything unclaimed survives
-    # durably for the next startup's reclaim.
+    # 6b. Stop the hook-outbox drainer AFTER the run executor's shutdown so jobs
+    # enqueued by those final finalizes still execute; anything unclaimed
+    # survives durably for the next startup's reclaim.
     try:
         from src.server.services.hook_outbox import HookOutboxDrainer
 
@@ -1608,8 +1609,8 @@ async def _lifespan(
     except Exception as e:
         logger.warning(f"Error draining activity writes: {e}")
 
-    # 6c-7. The writer-guard, checkpointer and database pools, AFTER BTM
-    # shutdown (see _close_db_pools).
+    # 6c-7. The writer-guard, checkpointer and database pools, AFTER the run
+    # executor's shutdown (see _close_db_pools).
     await _close_db_pools()
 
     # 8. Close the Redis pools. All three, unconditionally — the status pubsub

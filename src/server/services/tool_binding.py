@@ -50,7 +50,6 @@ from src.server.contracts.tool_binding_words import read_bindings, read_preset
 from src.server.services import connector_families
 from src.server.services.connector_families import (
     ALL_BINDINGS,
-    BINDINGS,
     Binding,
     Curated,
     GovernedAction,
@@ -61,7 +60,6 @@ from src.server.services.egress.naming import fold_tool_name, folded_contains
 
 __all__ = [
     "ALL_BINDINGS",
-    "BINDINGS",
     "Binding",
     "BindingInputs",
     "BindingPlan",
@@ -72,6 +70,7 @@ __all__ = [
     "Resolved",
     "allowed_bindings",
     "app_tools",
+    "held_approval_modes",
     "inputs_from_row",
     "merge_overrides",
     "order_approval_map",
@@ -107,12 +106,14 @@ class OrderPolicy:
     ``action`` and ``mode`` carry the vendor-neutral words the ledger, the tool
     stamp and the tools page all read. ``approval`` is the answer for that
     mode under the row's switches and the user's level, as
-    ``order_approval_map`` resolved it.
+    ``order_approval_map`` resolved it. ``preapproval`` is a call that asks
+    unless something the user approved ahead covers it.
     """
 
     action: str | None
     mode: str
     approval: bool
+    preapproval: bool = False
 
 
 @dataclass(frozen=True)
@@ -169,6 +170,9 @@ class BindingInputs:
     order_approval: Mapping[str, bool] = field(
         default_factory=lambda: order_approval_map(None)
     )
+    #: The modes that ask, in which something the user approved ahead can still
+    #: let a call out (``connector_families.PreapprovalScheme``).
+    preapproval: frozenset[str] = frozenset()
     #: Whether the relay has an address to dial for this row at all. The relay
     #: dials streamable HTTP, so every other transport (stdio, which has no URL
     #: by construction, and legacy ``sse``) leaves it nothing to reach, and the
@@ -227,6 +231,11 @@ def inputs_from_row(
             if scheme is not None
             else {}
         ),
+        preapproval=(
+            scheme.preapproval_modes(row.get("order_approval"), trading)
+            if isinstance(scheme, connector_families.PreapprovalScheme)
+            else frozenset()
+        ),
         trading=trading,
         # ``http`` only: the relay dials streamable HTTP, so a legacy ``sse``
         # row keeps its sandbox discovery and never earns a grant, and a tool
@@ -277,6 +286,15 @@ def order_approval_map(
         return {}
     level = scheme.level_of(None) if trading is _DEFAULT_LEVEL else trading
     return scheme.approval_map(stored, level)  # type: ignore[arg-type]
+
+
+def held_approval_modes(trading: Level | None) -> list[str]:
+    """The modes whose switch a row cannot turn off under ``trading``, in the
+    scheme's order: the user's standing asks there whatever the row says."""
+    scheme = connector_families.approval_scheme()
+    if scheme is None or trading is None:
+        return []
+    return [m for m in scheme.modes if scheme.refusal({m: False}, trading) is not None]
 
 
 def order_approval_refusal(
@@ -350,7 +368,9 @@ def allowed_bindings(
 
 
 def _policy(
-    entry: GovernedAction | None, order_approval: Mapping[str, bool]
+    entry: GovernedAction | None,
+    order_approval: Mapping[str, bool],
+    preapproval: frozenset[str] = frozenset(),
 ) -> OrderPolicy | None:
     if entry is None:
         return None
@@ -360,7 +380,9 @@ def _policy(
     # failure mode of this reading is a call that stops for the user.
     mode = str(entry.mode)
     action = str(entry.action) if entry.action is not None else None
-    return OrderPolicy(action, mode, order_approval.get(mode, True))
+    return OrderPolicy(
+        action, mode, order_approval.get(mode, True), mode in preapproval
+    )
 
 
 def order_policy(
@@ -388,7 +410,7 @@ def _ladder(
     group: Group | None, tool: str, inputs: BindingInputs
 ) -> tuple[Binding, BindingSource]:
     override = inputs.folded_overrides.get(fold_tool_name(tool))
-    if override in BINDINGS:
+    if override in ALL_BINDINGS:
         return override, "override"  # type: ignore[return-value]
     if inputs.preset == PRESET_COMPUTER_ONLY:
         return "computer", "preset"
@@ -418,7 +440,12 @@ def resolve_tool(vendor: str | None, tool: str, inputs: BindingInputs) -> Resolv
     # Layered on rather than decided inside the ladder: which path a tool takes
     # and whether its calls are put to the user are separate questions, and the
     # gate needs no say in the first.
-    return Resolved(binding, source, allowed, _policy(entry, inputs.order_approval))
+    return Resolved(
+        binding,
+        source,
+        allowed,
+        _policy(entry, inputs.order_approval, inputs.preapproval),
+    )
 
 
 def resolve_plan(
@@ -467,12 +494,6 @@ _PATH_WORDS: dict[str, str] = {
     "direct": "a direct tool call",
     "computer": "a sandbox wrapper",
 }
-
-
-def _disallowed(
-    vendor: str | None, tool: str, binding: str, relayable: bool = True
-) -> bool:
-    return binding not in allowed_bindings(vendor, tool, relayable=relayable)
 
 
 def _refusal(
@@ -553,8 +574,8 @@ def validate_overrides(
     """
     stored = stored or {}
     for tool, binding in overrides.items():
-        if binding not in BINDINGS:
-            return f"{tool!r}: binding must be one of {sorted(BINDINGS)}"
+        if binding not in ALL_BINDINGS:
+            return f"{tool!r}: binding must be one of {sorted(ALL_BINDINGS)}"
         if stored.get(tool) == binding:
             continue
         refusal = _refusal(vendor, tool, binding, relayable)
@@ -588,5 +609,5 @@ def strip_disallowed_overrides(
     return {
         tool: binding
         for tool, binding in overrides.items()
-        if not _disallowed(vendor, tool, binding, relayable)
+        if binding in allowed_bindings(vendor, tool, relayable=relayable)
     }

@@ -784,10 +784,12 @@ class TestFollowUpSubmission:
     ) -> None:
         ws_id = str(uuid4())
         tid = str(uuid4())
+        from src.server.database.conversation import threads_write
+
         delete_mock = create_autospec(
-            guards.conv_db.delete_unused_thread, spec_set=True, return_value=True
+            threads_write.delete_unused_thread, spec_set=True, return_value=True
         )
-        monkeypatch.setattr(guards.conv_db, "delete_unused_thread", delete_mock)
+        monkeypatch.setattr(threads_write, "delete_unused_thread", delete_mock)
         monkeypatch.setattr(
             ownership.conv_db,
             "get_thread_auth_meta",

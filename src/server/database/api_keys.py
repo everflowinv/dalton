@@ -94,12 +94,6 @@ async def set_byok_enabled(
     *,
     owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> bool:
-    """
-    Set the global BYOK toggle on the users table.
-
-    Returns:
-        The new byok_enabled value.
-    """
     actor_user_id = user_id
     async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn, owner_user_id=owner_user_id):  # DALTON-HOOK(standalone-core): hold transaction across admin lock and write
         user_id = await resolve_credential_write_holder(actor_user_id, conn=db, owner_user_id=owner_user_id)  # DALTON-HOOK(personal-credentials)
@@ -122,9 +116,6 @@ async def upsert_api_key(
     *,
     owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> None:
-    """
-    Insert or update a single provider key (encrypted) and optional base_url.
-    """
     actor_user_id = user_id
     enc_key = _get_encryption_key()
     async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn, owner_user_id=owner_user_id):  # DALTON-HOOK(standalone-core): hold transaction across admin lock and write
@@ -151,9 +142,6 @@ async def delete_api_key(
     *,
     owner_user_id: str | None = None,  # DALTON-HOOK(personal-credentials)
 ) -> None:
-    """
-    Remove one provider key.
-    """
     actor_user_id = user_id
     async with get_db_connection(conn) as db, credential_write_tx(db, external_conn=conn, owner_user_id=owner_user_id):  # DALTON-HOOK(standalone-core): hold transaction across admin lock and delete
         user_id = await resolve_credential_write_holder(actor_user_id, conn=db, owner_user_id=owner_user_id, for_disconnect=True)  # DALTON-HOOK(personal-credentials)
@@ -398,23 +386,7 @@ async def get_byok_config_for_provider(
     Returns {"api_key": str, "base_url": str | None} otherwise.
     Saves a round-trip vs calling is_byok_active() + get_key_for_provider() separately.
     """
-    user_id = owner_user_id if owner_user_id is not None else credential_user_id(user_id)  # DALTON-HOOK(team-credentials): read BYOK config from explicit owner or team credential holder
-    enc_key = _get_encryption_key()
-    async with get_db_connection(conn) as db_conn:
-        async with db_conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT pgp_sym_decrypt(k.api_key, %s) AS api_key, k.base_url
-                FROM user_api_keys k
-                JOIN users u ON u.user_id = k.user_id
-                WHERE k.user_id = %s AND k.provider = %s AND u.byok_enabled = TRUE
-                """,
-                (enc_key, user_id, provider),
-            )
-            row = await cur.fetchone()
-            if not row:
-                return None
-            return {"api_key": row["api_key"], "base_url": row["base_url"]}
+    return (await get_byok_configs_for_providers(user_id, [provider], owner_user_id=owner_user_id, conn=conn)).get(provider)  # DALTON-HOOK(personal-credentials)
 
 
 async def get_byok_configs_for_providers(

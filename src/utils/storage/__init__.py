@@ -143,6 +143,8 @@ def get_provider_id() -> str:
 if STORAGE_PROVIDER == "none":
     _PROVIDER_NAME = "Disabled"
 
+    MAX_UPLOAD_SIZE = 10 * 1024 * 1024
+
     def upload_file(key: str, file_path: str, content_type: str | None = None) -> bool:
         return False
 
@@ -222,6 +224,7 @@ if STORAGE_PROVIDER == "none":
 
 elif STORAGE_PROVIDER == "oss":
     from src.utils.storage.oss_uploader import (
+        OSSConfig,
         copy_object,
         get_signed_upload_url,
         delete_object,
@@ -240,6 +243,7 @@ elif STORAGE_PROVIDER == "oss":
     )
 
     _PROVIDER_NAME = "Alibaba Cloud OSS"
+    MAX_UPLOAD_SIZE = OSSConfig.MAX_UPLOAD_SIZE
 
 else:
     # All S3-compatible providers: "s3", "r2", "cos", or any custom value
@@ -270,7 +274,10 @@ else:
         upload_part,
         verify_connection,
     )
+    from src.utils.storage.s3_client import StorageConfig
+
     _PROVIDER_NAME = f"S3-compatible ({STORAGE_PROVIDER})"
+    MAX_UPLOAD_SIZE = StorageConfig.MAX_UPLOAD_SIZE
 
 
 if STORAGE_PROVIDER in ("none", "oss"):
@@ -337,6 +344,7 @@ if STORAGE_PROVIDER in ("none", "oss"):
 
 
 __all__ = [
+    "MAX_UPLOAD_SIZE",
     "abort_multipart_upload",
     "browser_uploads_enabled",
     "complete_multipart_upload",

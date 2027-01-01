@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import * as z from 'zod/mini';
+import { createEmitter } from '@/lib/emitter';
 import { readSavedJson } from '@/lib/savedJson';
 
 /**
@@ -104,7 +105,7 @@ function loadNavPrefs(): NavDisplayPrefs {
 }
 
 let _prefs: NavDisplayPrefs = loadNavPrefs();
-const _listeners = new Set<() => void>();
+const _changes = createEmitter();
 
 export function getNavPrefs(): NavDisplayPrefs {
   return _prefs;
@@ -117,7 +118,7 @@ export function setNavPrefs(update: Partial<NavDisplayPrefs>): void {
   } catch {
     // Storage unavailable (private mode) — prefs still apply for the session.
   }
-  _listeners.forEach((fn) => fn());
+  _changes.emit();
 }
 
 export function resetNavPrefs(): void {
@@ -127,28 +128,23 @@ export function resetNavPrefs(): void {
   } catch {
     // ignore
   }
-  _listeners.forEach((fn) => fn());
+  _changes.emit();
 }
 
 // DALTON-HOOK(coverage-sidebar): test helper to re-read navPrefs from localStorage
 /** Re-read preferences from localStorage (used by tests simulating a page reload). */
 export function reloadNavPrefs(): NavDisplayPrefs {
   _prefs = loadNavPrefs();
-  _listeners.forEach((fn) => fn());
+  _changes.emit();
   return _prefs;
 }
 
-function subscribe(fn: () => void): () => void {
-  _listeners.add(fn);
-  return () => _listeners.delete(fn);
-}
-
 export function useNavPrefs(): NavDisplayPrefs {
-  return useSyncExternalStore(subscribe, getNavPrefs);
+  return useSyncExternalStore(_changes.subscribe, getNavPrefs);
 }
 
 export function useSectionFolded(section: NavSectionName): boolean {
-  return useSyncExternalStore(subscribe, () => _prefs.foldedSections.includes(section));
+  return useSyncExternalStore(_changes.subscribe, () => _prefs.foldedSections.includes(section));
 }
 
 export function setSectionFolded(section: NavSectionName, folded: boolean): void {

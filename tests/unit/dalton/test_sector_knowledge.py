@@ -1168,11 +1168,12 @@ def reconcile_env(monkeypatch: pytest.MonkeyPatch) -> _MirrorFixture:
         ),
     )
 
-    async def fake_resolve_text(file_row: Any, *, user_id: str, context: str) -> str | None:
-        return fx.file_texts.get(file_row["path"]) if file_row else None
+    async def fake_resolve_bytes(file_row: Any, *, user_id: str, context: str) -> bytes | None:
+        text = fx.file_texts.get(file_row["path"]) if file_row else None
+        return None if text is None else text.encode("utf-8")
 
     monkeypatch.setattr(
-        reconcile, "resolve_file_text_or_none", fake_resolve_text
+        reconcile, "resolve_file_bytes_or_none", fake_resolve_bytes
     )
     return fx
 

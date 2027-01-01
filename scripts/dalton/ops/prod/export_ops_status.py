@@ -48,6 +48,7 @@ import argparse
 from datetime import UTC, datetime, timedelta, timezone
 import fcntl
 import http.client
+import importlib.util
 import json
 import logging
 import math
@@ -1426,9 +1427,11 @@ def read_disk_space() -> list[dict[str, Any]]:
     return disks
 
 
-def dispatch_disk_space_alert(
-    disks: list[dict[str, Any]],
+def dispatch_daily_alert(
+    active: dict[str, str],
     *,
+    checked: set[str],
+    prefix: str,
     state_file: Path,
     gateway_url: str = "",
     service_token: str = "",
@@ -1436,9 +1439,10 @@ def dispatch_disk_space_alert(
     now: datetime | None = None,
     sender: Callable[[str, str], tuple[bool, int | None, str | None]] | None = None,
 ) -> str | None:
-    """Tell the administrators which disks are low: at once for a disk newly low, then daily.
+    """Tell the administrators about each active problem: at once when it is new, then daily.
 
-    ``state_file`` keeps when each low disk was last told. Returns the text sent, or None.
+    ``active`` maps a problem's name to its text and ``checked`` names all that could be read this
+    time. ``state_file`` keeps when each was last told. Returns the text sent, or None.
     A send that fails is tried again at the next run.
     """
     now_ts = (now or datetime.now(UTC)).timestamp()
@@ -1447,20 +1451,17 @@ def dispatch_disk_space_alert(
     except (OSError, ValueError, TypeError, AttributeError):
         told = {}
 
-    low = {d["name"]: d for d in disks if d["free"] < d["min_free_gib"] * 1024**3}
-    # A disk that could not be read this time keeps its entry, so it is not announced again.
-    recovered = {d["name"] for d in disks} - low.keys()
+    # One that could not be read this time keeps its entry, so it is not announced again.
+    recovered = checked - active.keys()
     if recovered & told.keys():
         told = {name: ts for name, ts in told.items() if name not in recovered}
         write_ops_status_atomic(state_file, told)
 
-    due = [d for name, d in low.items() if now_ts - told.get(name, 0.0) >= DEFAULT_DISK_ALERT_COOLDOWN_SECONDS]
+    due = [name for name in active if now_ts - told.get(name, 0.0) >= DEFAULT_DISK_ALERT_COOLDOWN_SECONDS]
     if not due:
         return None
 
-    detail = "硬盘空间不足，写满后对话和数据库会出错，请清理或扩容：" + "；".join(
-        f"{d['name']}剩 {d['free'] / 1024**3:.0f} GB（共 {d['total'] / 1024**3:.0f} GB）" for d in due
-    )
+    detail = prefix + "；".join(active[name] for name in due)
     if sender is not None:
         ok, _, error = sender("host_monitor_alert", detail)
     else:
@@ -1471,10 +1472,55 @@ def dispatch_disk_space_alert(
             "host_monitor_alert", detail, gateway_url=url, service_token=token
         )
     if not ok:
-        logger.warning("[export_ops_status] disk space alert not sent: %s", error)
+        logger.warning("[export_ops_status] alert not sent: %s", error)
         return None
-    write_ops_status_atomic(state_file, {**told, **{d["name"]: now_ts for d in due}})
+    write_ops_status_atomic(state_file, {**told, **dict.fromkeys(due, now_ts)})
     return detail
+
+
+def dispatch_disk_space_alert(disks: list[dict[str, Any]], **alert: Any) -> str | None:
+    """Tell the administrators which disks are low (see ``dispatch_daily_alert``)."""
+    return dispatch_daily_alert(
+        {
+            d["name"]: f"{d['name']}剩 {d['free'] / 1024**3:.0f} GB（共 {d['total'] / 1024**3:.0f} GB）"
+            for d in disks
+            if d["free"] < d["min_free_gib"] * 1024**3
+        },
+        checked={d["name"] for d in disks},
+        prefix="硬盘空间不足，写满后对话和数据库会出错，请清理或扩容：",
+        **alert,
+    )
+
+
+def read_guidepoint_login(tokens_file: Path) -> str | None:
+    """Whether Guidepoint still takes the saved login: ``ok``, ``rejected``, or None if unknown.
+
+    The research host notes a refused renewal. A login saved after that replaces it, which
+    the host itself only notes at its next renewal.
+    """
+    try:
+        rejected_at = json.loads(
+            (tokens_file.parent / "guidepoint_refresh_metrics.json").read_text(encoding="utf-8")
+        ).get("login_rejected_at")
+        if not rejected_at:
+            return "ok"
+        if not tokens_file.exists():
+            return "rejected"
+        saved_at = tokens_file.stat().st_mtime
+        return "ok" if saved_at > datetime.fromisoformat(rejected_at).timestamp() else "rejected"
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def dispatch_guidepoint_login_alert(login: str | None, **alert: Any) -> str | None:
+    """Tell the administrators that Guidepoint needs a new login (see ``dispatch_daily_alert``)."""
+    text = "Guidepoint 登录已失效，访谈检索暂时用不了。请在服务器上重新登录 Guidepoint，再重启研究服务。"
+    return dispatch_daily_alert(
+        {"guidepoint": text} if login == "rejected" else {},
+        checked=set() if login is None else {"guidepoint"},
+        prefix="",
+        **alert,
+    )
 
 
 def resolve_ops_alert_transport(
@@ -1800,6 +1846,15 @@ def write_ops_status_atomic(path: Path, payload: dict[str, Any]) -> None:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
 
 
+def _default_guidepoint_tokens_file(repo_root: Path) -> Path:
+    """Where the research host's Guidepoint connector keeps its login, by the connector's own rule."""
+    path = repo_root / "scripts" / "dalton" / "research_runtime" / "guidepoint_lock.py"
+    spec = importlib.util.spec_from_file_location("_dalton_guidepoint_lock", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.resolve_guidepoint_tokens_file()
+
+
 def resolve_default_paths() -> dict[str, Path]:
     """Resolve default Everflow macOS host paths for ops status export."""
     repo_root = _repo_root_default()
@@ -1866,6 +1921,8 @@ def resolve_default_paths() -> dict[str, Path]:
             )
         ).expanduser(),
         "disk_alert_state": repo_root / "var" / "dalton" / "ops" / "disk_alert_state.json",
+        "login_alert_state": repo_root / "var" / "dalton" / "ops" / "login_alert_state.json",
+        "guidepoint_tokens_file": _default_guidepoint_tokens_file(repo_root),
         "gateway_env_file": Path(
             os.environ.get(
                 "DALTON_CHANNEL_GATEWAY_ENV_FILE",
@@ -1897,6 +1954,8 @@ def export_once(
     pg_basebackup_plist_file: Path | None = None,
     pg_basebackup_alert_state_file: Path | None = None,
     disk_alert_state_file: Path | None = None,
+    login_alert_state_file: Path | None = None,
+    guidepoint_tokens_file: Path | None = None,
 ) -> dict[str, Any]:
     """Collect host ops job states and write ``ops_jobs_status.json`` atomically."""
     jobs = collect_ops_jobs(
@@ -1977,6 +2036,19 @@ def export_once(
             )
         except Exception as exc:
             logger.warning("[export_ops_status] disk space check failed: %s", type(exc).__name__)
+    if login_alert_state_file is not None and guidepoint_tokens_file is not None:
+        try:
+            dispatch_guidepoint_login_alert(
+                read_guidepoint_login(guidepoint_tokens_file),
+                state_file=login_alert_state_file,
+                gateway_url=gateway_url,
+                service_token=service_token,
+                gateway_env_file=gateway_env_file,
+                now=now,
+                sender=alert_sender,
+            )
+        except Exception as exc:
+            logger.warning("[export_ops_status] login check failed: %s", type(exc).__name__)
     return payload
 
 
@@ -2007,6 +2079,8 @@ def build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--redis-diag-dir", type=Path, default=defaults["redis_diag_dir"])
     parser.add_argument("--redis-alert-state", type=Path, default=defaults["redis_alert_state"])
     parser.add_argument("--disk-alert-state", type=Path, default=defaults["disk_alert_state"])
+    parser.add_argument("--login-alert-state", type=Path, default=defaults["login_alert_state"])
+    parser.add_argument("--guidepoint-tokens-file", type=Path, default=defaults["guidepoint_tokens_file"])
     parser.add_argument("--gateway-url", type=str, default=os.environ.get("DALTON_CHANNEL_GATEWAY_URL", ""))
     parser.add_argument("--gateway-env-file", type=Path, default=defaults["gateway_env_file"])
     parser.add_argument("--print-json", action="store_true", help="Also print the exported JSON to stdout")
@@ -2035,6 +2109,8 @@ def main(argv: list[str] | None = None) -> int:
         pg_basebackup_plist_file=eff_pg_basebackup_plist,
         pg_basebackup_alert_state_file=args.pg_basebackup_alert_state.expanduser(),
         disk_alert_state_file=args.disk_alert_state.expanduser(),
+        login_alert_state_file=args.login_alert_state.expanduser(),
+        guidepoint_tokens_file=args.guidepoint_tokens_file.expanduser(),
     )
     if args.print_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))

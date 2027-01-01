@@ -23,6 +23,7 @@ from src.server.models.computer_browser import (  # noqa: F401
     BrowserSigninBringResponse, BrowserSigninRefusal, BrowserSigninSource,
     BrowserSigninSourcesResponse, ComputerBrowser, ComputerBrowserQualityRequest,
 )
+from src.server.models.computer_move_state import ComputerMoveOut, KeptComputer
 from src.server.models.computer_start_failure import StartFailure
 from src.server.models.computer_ssh import (  # noqa: F401
     _MAX_FORM_FIELD, ComputerRuntimeChoice, ComputerSSHInfo, ComputerSSHKeyResponse, ComputerSSHPairingError,
@@ -341,6 +342,13 @@ class ComputerCreate(BaseModel):
         "standard",
         description="Spec preset the computer is created at",
     )
+    spec: Optional["ComputerSize"] = Field(
+        None,
+        description=(
+            "A size of the caller's own instead of a preset, from the values "
+            "``sizes`` lists for the provider; not with ``resource_tier``"
+        ),
+    )
     kind: Optional[ComputerKind] = Field(
         None,
         description=(
@@ -386,16 +394,32 @@ class ComputerCreate(BaseModel):
         if self.ssh is not None:
             # The machine's size is its own, so the one tier is the only one.
             self.resource_tier = "standard"
+            self.spec = None
+        if self.spec is not None and "resource_tier" in self.model_fields_set:
+            raise ValueError("Give either resource_tier or spec, not both")
         return self
 
 
-class ComputerTierSpec(BaseModel):
+class ComputerSize(BaseModel):
+    """What a computer is made of."""
+
+    cpu: int = Field(ge=1, description="vCPU cores")
+    memory_gib: int = Field(ge=1, description="Memory in GiB")
+    disk_gib: int = Field(ge=1, description="Disk in GiB")
+
+
+class ComputerTierSpec(ComputerSize):
     """One spec preset a provider offers, as its config sizes it."""
 
     tier: str = Field(description="Tier id, as a create or spec change names it")
-    cpu: int = Field(description="vCPU cores")
-    memory_gib: int = Field(description="Memory in GiB")
-    disk_gib: int = Field(description="Disk in GiB")
+
+
+class ComputerSizeRange(BaseModel):
+    """Every value a computer may be sized with on a provider, smallest first."""
+
+    cpu: List[int]
+    memory_gib: List[int]
+    disk_gib: List[int]
 
 
 class ComputerProviderOption(BaseModel):
@@ -418,12 +442,41 @@ class ComputerProviderOption(BaseModel):
             "machine is its owner's and they size it"
         ),
     )
+    sizes: Optional[ComputerSizeRange] = Field(
+        None,
+        description=(
+            "The values a ``spec`` of the caller's own is picked from; null "
+            "where only the presets are offered"
+        ),
+    )
     default_name: str = Field(
         description=(
             "What a computer created here without a name is called, before it "
             "is numbered past the user's other computers' names"
         )
     )
+    keeps_disk_on_resize: bool = Field(
+        description=(
+            "Whether a size change keeps everything on the disk, installed "
+            "programs included, rather than the backed-up workspace files alone"
+        )
+    )
+
+
+class IdleStayMinutes(BaseModel):
+    """How long a hosted computer stays up once nothing runs on it."""
+
+    unattended: int = Field(description="After an automation's or wakeup's turn")
+    warm: int = Field(description="After a start ahead of a message that never came")
+    inactive: int = Field(description="After its owner's own use")
+
+
+class IdleStopProfiles(BaseModel):
+    """The minutes behind each `other_preference.computer_readiness`."""
+
+    saver: IdleStayMinutes
+    balanced: IdleStayMinutes = Field(description="The default")
+    ready: IdleStayMinutes
 
 
 class ComputerProvidersResponse(BaseModel):
@@ -443,14 +496,30 @@ class ComputerProvidersResponse(BaseModel):
         False,
         description="Whether a pairing here gives a command that adds a Windows PC",
     )
+    idle_stop: Optional[IdleStopProfiles] = Field(
+        None,
+        description=(
+            "How long a computer on the default hosted provider stays up unused; "
+            "null where this server makes no computer it would stop"
+        ),
+    )
 
 
 class ComputerSpecRequest(BaseModel):
-    """Request model for changing a computer's spec tier."""
+    """Request model for changing a computer's size: to a preset, or to a
+    ``spec`` of the caller's own."""
 
-    tier: ResourceTierId = Field(
-        description="Target spec preset",
+    tier: Optional[ResourceTierId] = Field(None, description="Target spec preset")
+    spec: Optional[ComputerSize] = Field(
+        None,
+        description="Target size, from the values ``sizes`` lists for the provider",
     )
+
+    @model_validator(mode="after")
+    def _one_target(self) -> "ComputerSpecRequest":
+        if (self.tier is None) == (self.spec is None):
+            raise ValueError("Give either tier or spec")
+        return self
 
 
 class HomePlanSizeResponse(BaseModel):
@@ -459,13 +528,17 @@ class HomePlanSizeResponse(BaseModel):
     computer_id: Optional[str] = Field(
         None, description="Home's computer; null before the user has one"
     )
-    resource_tier: Optional[ResourceTierId] = Field(
-        None, description="Its size now; null before the user has one"
+    resource_tier: Optional[str] = Field(
+        None,
+        description=(
+            "Its size now, a custom one by its id (``c4-m6-d30``); null before "
+            "the user has one"
+        ),
     )
     plan_tier: ResourceTierId = Field(
         description=(
             "The largest size the plan gives it on its provider, or its own when "
-            "the plan cannot be read"
+            "the plan cannot be read (for a custom one, the preset a plan counts it as)"
         )
     )
     largest_tier: Optional[ResourceTierId] = Field(
@@ -700,7 +773,14 @@ class ComputerResponse(BaseModel):
         "standard",
         description=(
             "Spec preset: standard (Small), performance (Medium), max (Large), "
-            "xlarge (Extra Large)"
+            "xlarge (Extra Large), or the id of a custom size (``c4-m6-d30``)"
+        ),
+    )
+    spec: Optional[ComputerSize] = Field(
+        None,
+        description=(
+            "What its tier gives it, as configured now; null for a machine its "
+            "owner sizes, or a tier no longer configured"
         ),
     )
     is_always_on: bool = Field(
@@ -778,6 +858,16 @@ class ComputerResponse(BaseModel):
     )
     removal: Optional[ComputerRemovalIntent] = Field(
         None, description="A remove waiting on Home's move off it, or how one ended"
+    )
+    move: Optional[ComputerMoveOut] = Field(
+        None,
+        description=(
+            "The last move of the whole computer, without its report; null when "
+            "none was asked"
+        ),
+    )
+    kept: Optional[KeptComputer] = Field(
+        None, description="The cloud computer its last move left, to move back to"
     )
     start_failure: Optional[StartFailure] = Field(
         None,

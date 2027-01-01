@@ -88,6 +88,8 @@ class ServerMeta(BaseModel):
     audience: MCPAudience | None = None
     identity_headers: dict[str, str] = Field(default_factory=dict)
     save_results: bool = False
+    listed_together: bool = False
+    concurrent_calls: int = Field(default=1, ge=1, le=16)
     # Bundles only: the tool word whose switch takes the server off a turn
     # with the word's tools (``server_tool_words``).
     tool_word: str | None = None
@@ -241,7 +243,8 @@ class Bundle:
     @property
     def package(self) -> str | None:
         """The name the manifest gives, which a pack and the API know the
-        bundle by; None when it gives none."""
+        bundle by; None when it gives none. Not the folder's, so moving the
+        files never detaches a user's disable from the package it names."""
         name = self.manifest.get("name")
         return name if isinstance(name, str) and name else None
 
@@ -414,6 +417,8 @@ def _server(
         "audience": meta.audience,
         "identity_headers": dict(meta.identity_headers),
         "save_results": meta.save_results,
+        "listed_together": meta.listed_together,
+        "concurrent_calls": meta.concurrent_calls,
     }
     # DALTON-HOOK(standalone-core): delegate profile-aware connector expansion & SEC env injection to Dalton
     from src.dalton.plugin_loader import build_bundled_server_transport_kwargs

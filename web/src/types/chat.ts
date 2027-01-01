@@ -876,9 +876,6 @@ export type AssistantMessage = {
   runId?: string; // DALTON-HOOK(fresh-eyes)
   /** Run identified by replay or a stream attach, used only to verify turn links. */
   replayRunId?: string;
-  /** The bubble a reconnect's bubble continues: where the same run's stream
-   *  was writing when it dropped (`session/stream/continuedBubbles.ts`). */
-  continues?: string;
   contentSegments: ContentSegment[];
   /** Where each sandbox image path the reply streamed was captured, from its
    *  run's `run_end`; a replayed reply has the URLs in its text instead. */
@@ -999,13 +996,3 @@ export type WakeupArrival =
   | { source: 'wake'; notices: import('./wakeups').WakeNotice[]; turnIndex: number; legacy?: true };
 
 export type ChatMessage = UserMessage | AssistantMessage | NotificationMessage;
-
-// --- Subagent Task Refs ---
-
-export interface SubagentTaskRefs {
-  contentOrderCounterRef: { current: number };
-  currentReasoningIdRef: { current: string | null };
-  currentToolCallIdRef: { current: string | null };
-  messages: AssistantMessage[];
-  runIndex: number;
-}

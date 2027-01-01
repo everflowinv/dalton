@@ -5,6 +5,11 @@ the arguments the real helper passes, leaving the deadline out, so a fake that
 dispatches on the method keeps working without the runtime's deadline rules.
 """
 
+import asyncio
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 
@@ -38,6 +43,26 @@ class FakeSandboxCalls:
         return await self._runtime_call(self.runtime.upload_files, files, **kwargs)
 
 
+class LocalBash:
+    """Mixed into a fake computer whose commands run in the local bash."""
+
+    async def execute_bash_command(self, command, working_dir=None, timeout=60):
+        done = await asyncio.to_thread(
+            subprocess.run,
+            ["bash", "-c", command],
+            cwd=working_dir,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        return {
+            "success": done.returncode == 0,
+            "stdout": done.stdout,
+            "stderr": done.stderr,
+            "exit_code": done.returncode,
+        }
+
+
 def with_call_helpers(box: Any) -> Any:
     """Give an instance (a SimpleNamespace, say) the helpers, bound to it."""
     for name in ("_exec_call", "_upload_call", "_upload_files_call"):
@@ -57,3 +82,44 @@ def with_runtime_deadlines(runtime: Any) -> Any:
         runtime, sizes
     )
     return runtime
+
+
+class ShellRuntime:
+    """Runs the command the host builds, on this machine's own filesystem."""
+
+    def __init__(self) -> None:
+        self.commands: list[str] = []
+
+    async def upload_file(self, content: bytes, dest_path: str):
+        path = Path(dest_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    async def exec(self, command: str, *args, env=None, **kwargs):
+        self.commands.append(command)
+        proc = subprocess.run(
+            command,
+            shell=True,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, **(env or {})},
+        )
+        return SimpleNamespace(stdout=proc.stdout, stderr=proc.stderr, exit_code=proc.returncode)
+
+
+class ShellSandbox(FakeSandboxCalls):
+    """A sandbox over ``ShellRuntime`` whose root is a local directory."""
+
+    def __init__(self, working_dir: str | Path) -> None:
+        from harness.core.paths import SandboxLayout
+
+        self.working_dir = self._work_dir = str(working_dir)
+        self.layout = SandboxLayout(self.working_dir)
+        self.runtime = ShellRuntime()
+
+    async def _runtime_call(self, fn, *args, retry_policy=None, **kwargs):
+        return await fn(*args, **kwargs)
+
+    async def adownload_file_bytes_capped(self, path, cap):
+        return Path(path).read_bytes()

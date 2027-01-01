@@ -918,13 +918,15 @@ class TestSubmitResearchTaskAndIdempotency:
                 agent_tools.conv_db.create_thread, spec_set=True, side_effect=_capture_thread
             ),
         )
+        from src.server.database.conversation import threads_write
+
         delete_mock = create_autospec(
-            agent_tools.conv_db.delete_unused_thread,
+            threads_write.delete_unused_thread,
             spec_set=True,
             return_value=True,
             side_effect=delete_side_effect,
         )
-        monkeypatch.setattr(agent_tools.conv_db, "delete_unused_thread", delete_mock)
+        monkeypatch.setattr(threads_write, "delete_unused_thread", delete_mock)
         dispatch_mock = create_autospec(
             agent_tools._dispatch_thread_message_asgi,
             spec_set=True,

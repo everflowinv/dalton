@@ -6,6 +6,8 @@
  * leaves nothing.
  */
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { base64 } from '@/lib/inertUrl';
+import { inTurns } from '@/lib/inTurns';
 import type { ArtifactCommentAnchor, ArtifactCommentRegionBox, CommentPicture } from '@/types/artifacts';
 import { uploadWorkspaceFile } from '../../../../utils/api/files';
 
@@ -155,10 +157,7 @@ function flattened(canvas: HTMLCanvasElement, scale: number): HTMLCanvasElement 
 }
 
 async function base64Of(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
+  return base64(new Uint8Array(await blob.arrayBuffer()));
 }
 
 /**
@@ -294,18 +293,4 @@ export async function writePicture(
   } catch {
     return null;
   }
-}
-
-/** `run` over `items`, at most `limit` at a time, the results in their order. */
-export async function inTurns<T, R>(items: readonly T[], limit: number, run: (item: T, index: number) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await run(items[i]!, i);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
 }

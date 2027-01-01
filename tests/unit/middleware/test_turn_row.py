@@ -351,8 +351,8 @@ class TestTheMarketLineOnlyRepeatsWhenItMoved:
         name alone would swallow that."""
         friday_night = datetime(2026, 9, 12, 3, 55, tzinfo=UTC)
         saturday = datetime(2026, 9, 12, 4, 5, tzinfo=UTC)
-        assert MARKET_CLOCK.session_at("US", friday_night).name == (
-            MARKET_CLOCK.session_at("US", saturday).name
+        assert MARKET_CLOCK.calendar("US").session_at(friday_night).name == (
+            MARKET_CLOCK.calendar("US").session_at(saturday).name
         )
 
         text = (
@@ -1276,11 +1276,6 @@ class TestAFailureCostsTheRowNeverTheTurn:
         monkeypatch.setattr(prompts, "format_current_time", _boom)
 
         assert await TurnContextMiddleware(now=NOW).abefore_agent({}) is None
-
-    @pytest.mark.asyncio
-    async def test_the_sync_hook_writes_nothing(self):
-        """The async agent never calls it, but the protocol requires it."""
-        assert TurnContextMiddleware(now=NOW).before_agent({}) is None
 
 
 class TestTheFactFormOfTheSessionLine:

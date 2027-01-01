@@ -8,6 +8,9 @@ import type { TFunction } from 'i18next';
 import { orderStatusTone } from '@/components/orders/OrderStatusPill';
 import { ORDER_TYPE_KEY, orderWordKey } from '@/components/orders/labels';
 import { ORDER_MODE_KEY } from '@/components/orders/mode';
+import { orderPlanText } from '@/components/orders/plan';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
+import { useLocale } from '@/hooks/useLocale';
 import { orderStatusLabel, orderStatusShortLabel } from '@/components/orders/status';
 import type { InlineCardProps } from '@/pages/ChatAgent/components/charts/cardReaders';
 import { TermCard, TermKV, TermStatus, TermTag } from '@/pages/ChatAgent/components/charts/TermCard';
@@ -16,6 +19,8 @@ import { DirectToolRowMark } from '@/pages/ChatAgent/components/mcp/DirectToolMa
 import { InstrumentName, OrderPartValue, OrderTargetRef } from './OrderTicket';
 import { ORDER_ACTION_KEY, ORDER_REF_KEY, type OrderPart, type OrderTicketView } from './orderSummary';
 import { useOrderReceipt, type OrderReceiptView } from './useOrderReceipt';
+import { fileKey } from '../../orderRationale/keptFiles';
+import { useOpenKeptFile } from '../../orderRationale/useOpenKeptFile';
 import './orderReceiptCard.css';
 
 /**
@@ -63,6 +68,10 @@ export function OrderReceiptCard({ artifact, onClick }: InlineCardProps): React.
   const word = t(orderStatusShortLabel(status, mode, vendorNamedEnd));
   const modeWord = mode ? t(ORDER_MODE_KEY[mode]) : null;
   const answered = !!(
+    receipt.plan ||
+    receipt.reason ||
+    receipt.follows ||
+    receipt.files.length ||
     receipt.outcome.decisionMessage ||
     receipt.outcome.failure ||
     receipt.outcome.fill.length ||
@@ -295,8 +304,11 @@ function ReceiptFigures({
  */
 function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.ReactElement | null {
   const { t } = useTranslation();
-  const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd } = receipt;
+  const locale = useLocale();
+  const [hidden] = useValuesHidden();
+  const { status, mode, vendorLabel, attemptId, actionUrl, vendorNamedEnd, plan } = receipt;
   const { decisionMessage, failure, fill } = receipt.outcome;
+  const kept = useOpenKeptFile();
   const reason = orderFailureText(t, { vendor: receipt.vendor, status, failure });
   const code = isOwnFailure(failure) ? null : failure?.code;
   const fillSentence = fill.filter((part) => part.field === 'fill');
@@ -309,7 +321,8 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
   const said =
     fillSentence.length === 0 && sentence.toLowerCase() !== word.toLowerCase() ? sentence : null;
   const foot = !!(said || fillSentence.length || actionUrl || attemptId);
-  if (!decisionMessage && !reason && !code && !foot) return null;
+  const { open } = kept;
+  if (!decisionMessage && !reason && !code && !plan && !receipt.reason && !receipt.follows && !receipt.files.length && !foot) return null;
   return (
     <div className="order-term-outcome" data-testid="order-outcome">
       {decisionMessage && (
@@ -318,6 +331,40 @@ function ReceiptOutcome({ receipt }: { receipt: OrderReceiptView }): React.React
           {decisionMessage}
         </p>
       )}
+      {receipt.reason && (
+        <p className="order-term-prose" data-testid="order-rationale-reason">
+          <span className="term-k">{t('orders:rationale.reason')}</span>{' '}
+          {receipt.reason}
+        </p>
+      )}
+      {receipt.files.length > 0 && (
+        <p className="order-term-prose" data-testid="order-rationale-files">
+          <span className="term-k">{t('orders:rationale.basedOn')}</span>{' '}
+          {receipt.files.map((file, i) => (
+            <React.Fragment key={fileKey(file)}>
+              {i > 0 && ', '}
+              {open ? (
+                <button
+                  type="button"
+                  className="order-term-file tap-target"
+                  onClick={(e) => { e.stopPropagation(); open({ by: { kind: 'order', id: attemptId }, file }); }}
+                >
+                  {file.name}
+                </button>
+              ) : file.name}
+              {file.memo && file.seq && <span className="term-t3"> v{file.seq}</span>}
+            </React.Fragment>
+          ))}
+        </p>
+      )}
+      {receipt.follows && (
+        <p className="order-term-prose" data-testid="order-rationale-plan">
+          <span className="term-k">{t('orders:detail.plan')}</span>{' '}
+          {receipt.follows}
+        </p>
+      )}
+      {kept.dialog}
+      {plan && <p className="order-term-prose term-t2" data-testid="order-plan">{orderPlanText(t, plan, { locale, hidden })}</p>}
       {(reason || code) && (
         // The vendor's own sentence first, since it is what a person can act
         // on; the code is for matching against the broker's documentation.
