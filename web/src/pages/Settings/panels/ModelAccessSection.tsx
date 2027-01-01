@@ -26,7 +26,8 @@ import { useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConf
 import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { useSubscriptionUsage } from '@/hooks/useSubscriptionUsage';
+import { useSubscriptionPlanUses } from '@/lib/dalton/useSubscriptionPlanUses'; // DALTON-HOOK(plan-usage)
+import { useCodingPlanUses } from '@/lib/dalton/KeyPlanMeter'; // DALTON-HOOK(plan-usage)
 import { useClaudeCodeCustody } from '@/hooks/useClaudeCodeCustody';
 import { useWorkspaceClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import {
@@ -45,7 +46,7 @@ import { Group, StatusLabel, type RowStatus } from '@/components/modelAccess/par
 import { UsageHeaderRow } from '@/components/modelAccess/PlanUsage';
 import { SUMMARY_WIDTHS, UsageTableContext, useUsageSteps } from '@/components/modelAccess/usageSteps';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
-import { fullerWindow, limitDetail, planWindows, rowLimit } from '@/lib/claudeCodePlan';
+import { fullerWindow, limitDetail, rowLimit } from '@/lib/claudeCodePlan'; // DALTON-HOOK(plan-usage)
 import { cn } from '@/lib/utils';
 import { ProviderChoices } from '@/components/modelAccess/ProviderChoices';
 import { SubscriptionChoices } from '@/components/modelAccess/SubscriptionChoices';
@@ -281,10 +282,10 @@ export function ModelAccessSection({
   // How much of the ChatGPT plan is used, which its row shows as Claude Code's
   // does, naming the limit in place of the account once one holds it.
   const clock = usePlanClock();
-  const chatgpt = useSubscriptionUsage('codex-oauth', { enabled: nativeOAuthEnabled, scope: scope === 'all' ? undefined : scope }).data; // DALTON-HOOK(standalone-core) // DALTON-HOOK(personal-credentials)
-  const chatgptUse = chatgpt && planWindows(chatgpt, clock.now).length > 0
-    ? { maker: 'chatgpt' as const, plan: chatgpt, limit: rowLimit(chatgpt, clock.now) } : null;
-  const planUseOf = (p: ConfiguredProvider) => (p.provider === 'codex-oauth' && p.state === 'connected' ? chatgptUse : null);
+  const oauthPlanUses = useSubscriptionPlanUses(clock, { enabled: nativeOAuthEnabled, scope: scope === 'all' ? undefined : scope }); // DALTON-HOOK(standalone-core) // DALTON-HOOK(personal-credentials) // DALTON-HOOK(plan-usage)
+  const codingPlanUses = useCodingPlanUses(accessView.showSubscriptionRows || accessView.showApiKeysGroup ? providers : [], clock, scope === 'all' ? undefined : scope); // DALTON-HOOK(plan-usage)
+  const planUses = { ...oauthPlanUses, ...codingPlanUses }; // DALTON-HOOK(plan-usage)
+  const planUseOf = (p: ConfiguredProvider) => (p.state === 'connected' ? planUses[p.provider] ?? null : null); // DALTON-HOOK(plan-usage)
 
   const subscriptionDetail = (p: ConfiguredProvider) => {
     const limit = planUseOf(p)?.limit;
@@ -341,7 +342,8 @@ export function ModelAccessSection({
   const rowBadge = createPersonalRowBadge(accessView.isPersonalMode, t);
   const showClaudeCodeRow = showPersonalClaudeCode && (setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled && ownSubscriptions));
   const personalState = resolvePersonalSectionState({ isPersonalMode: accessView.isPersonalMode, showSubscriptionsGroup: accessView.showSubscriptionsGroup, subscriptionRowCount: subscriptionRows.length, showClaudeCodeRow, keyRowCount: keyRows.length, withdrawnCount: withdrawn.length });
-  const showUsageTable = (!!summary && showPersonalClaudeCode) || (accessView.showSubscriptionRows && subscriptionRows.some((p) => p.provider === 'codex-oauth' && p.state === 'connected') && !!chatgptUse); // DALTON-HOOK(personal-credentials)
+  const showUsageTable = (!!summary && showPersonalClaudeCode) || (accessView.showSubscriptionRows && subscriptionRows.some((p) => p.state === 'connected' && !!planUses[p.provider])); // DALTON-HOOK(personal-credentials) // DALTON-HOOK(plan-usage)
+  const showKeyUsageTable = accessView.showApiKeysGroup && keyRows.some((p) => p.state === 'connected' && !!planUses[p.provider]); // DALTON-HOOK(plan-usage)
 
   return (
     <PersonalAccessScopeWrapper enabled={accessView.isPersonalMode}>
@@ -389,7 +391,8 @@ export function ModelAccessSection({
         {[
           ...(showUsageTable ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
           ...(accessView.showSubscriptionRows ? subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
-            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
+            <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} use={planUseOf(p)} // DALTON-HOOK(plan-usage)
+            />
           ) : (
             <AccessRow
               key={p.provider}
@@ -443,10 +446,13 @@ export function ModelAccessSection({
 
       {/* DALTON-HOOK(personal-credentials): scope-gated API keys & personal badge */}
       {accessView.showApiKeysGroup && personalState.showKeys && (
-        <Group title={t('models:modelAccess.apiKeys')} loading={accessLoading} empty={t('models:modelAccess.noneKeys')}>
+        <SummaryTable on={showKeyUsageTable}> {/* DALTON-HOOK(plan-usage) */}
+        <Group subgrid={showKeyUsageTable} title={t('models:modelAccess.apiKeys')} loading={accessLoading} empty={t('models:modelAccess.noneKeys')}>
           {[
+            ...(showKeyUsageTable ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []), // DALTON-HOOK(plan-usage)
             ...keyRows.map((p) => (
-              <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
+              <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} use={planUseOf(p)} // DALTON-HOOK(plan-usage)
+            />
             )),
             // Nothing to manage on a key no provider takes any more: only removing it.
             ...withdrawn.map((p) => (
@@ -469,6 +475,7 @@ export function ModelAccessSection({
             )),
           ]}
         </Group>
+        </SummaryTable>
       )}
 
       {/* DALTON-HOOK(personal-credentials): scope-gated local servers group */}

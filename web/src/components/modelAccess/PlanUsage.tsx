@@ -59,6 +59,7 @@ export interface PlanUse {
   maker: PlanMaker;
   plan: PlanReading;
   limit: ClaudeCodePlanHeld | null;
+  asOf?: { key: string; name?: string }; // DALTON-HOOK(plan-usage)
 }
 
 const AS_OF = { claude: 'models:claudeCodePlan.asOf', chatgpt: 'models:claudeCodePlan.asOfChatGPT' } as const;
@@ -68,12 +69,12 @@ const AS_OF = { claude: 'models:claudeCodePlan.asOf', chatgpt: 'models:claudeCod
  * counts against it, then when each window resets. One trigger per row
  * takes focus, so a keyboard reaches it once.
  */
-function PlanTip({ plan, maker, focusable, children }: { plan: PlanReading; maker: PlanMaker; focusable: boolean; children: ReactNode }) {
+function PlanTip({ plan, maker, asOf, focusable, children }: { plan: PlanReading; maker: PlanMaker; asOf?: PlanUse['asOf']; focusable: boolean; children: ReactNode }) { // DALTON-HOOK(plan-usage)
   const { t } = useTranslation();
   const clock = usePlanClock();
   const resets = resetsText(t, 'models:claudeCodePlan.meter.resets', 'models:claudeCodePlan.meter.resetsOne', planWindows(plan, clock.now), clock);
   const lines = [
-    t(AS_OF[maker], { ago: relativeTime(plan.observed_at, clock.locale, clock.now) }),
+    t(asOf?.key ?? AS_OF[maker], { ago: relativeTime(plan.observed_at, clock.locale, clock.now), ...(asOf?.name ? { name: asOf.name } : {}) }), // DALTON-HOOK(plan-usage)
     ...(resets ? [resets] : []),
   ];
   return (
@@ -111,7 +112,7 @@ function WindowMeter({ use, label = false }: { use: WindowUse; label?: boolean }
 
 /** A row's use in the table's columns: 5h, 7d, and when the fuller window
  *  resets. Empty cells where a window reported nothing. */
-export function UsageCells({ plan, maker }: { plan: PlanReading | null | undefined; maker: PlanMaker }) {
+export function UsageCells({ plan, maker, asOf }: { plan: PlanReading | null | undefined; maker: PlanMaker; asOf?: PlanUse['asOf'] }) { // DALTON-HOOK(plan-usage)
   const { t } = useTranslation();
   const steps = useContext(UsageTableContext);
   const clock = usePlanClock();
@@ -123,7 +124,7 @@ export function UsageCells({ plan, maker }: { plan: PlanReading | null | undefin
     return (
       <span key={window} data-usage-cell className={cn('items-center text-xs', steps.window)}>
         {use && plan && (
-          <PlanTip plan={plan} maker={maker} focusable={use === windows[0]}>
+          <PlanTip plan={plan} maker={maker} asOf={asOf} focusable={use === windows[0]}> {/* DALTON-HOOK(plan-usage) */}
             <span className="sr-only">{shortName(t, window)}</span>
             <WindowMeter use={use} />
           </PlanTip>
@@ -137,7 +138,7 @@ export function UsageCells({ plan, maker }: { plan: PlanReading | null | undefin
       {cell('seven_day')}
       <span data-usage-cell className={cn('text-xs whitespace-nowrap', steps.resets)} style={{ color: 'var(--color-text-tertiary)' }}>
         {fuller && plan && (
-          <PlanTip plan={plan} maker={maker} focusable={false}>
+          <PlanTip plan={plan} maker={maker} asOf={asOf} focusable={false}> {/* DALTON-HOOK(plan-usage) */}
             <span className="sr-only">{t('models:claudeCodePlan.table.resets')}</span>
             {resetsLabel(fuller.resetsAt, clock)}
           </PlanTip>
@@ -176,11 +177,11 @@ export function UsageHeaderRow({ first, aside, windows = true }: { first: string
 
 /** Each window as a short bar on the detail line, its name before it and
  *  its share after, the shares a fixed width so rows line up. */
-function InlineBars({ plan, maker }: { plan: PlanReading; maker: PlanMaker }) {
+function InlineBars({ plan, maker, asOf }: { plan: PlanReading; maker: PlanMaker; asOf?: PlanUse['asOf'] }) { // DALTON-HOOK(plan-usage)
   const { t } = useTranslation();
   const clock = usePlanClock();
   return (
-    <PlanTip plan={plan} maker={maker} focusable>
+    <PlanTip plan={plan} maker={maker} asOf={asOf} focusable> {/* DALTON-HOOK(plan-usage) */}
       <span className="inline-flex items-center gap-x-3 tabular-nums">
         {planWindows(plan, clock.now).map((use) => (
           <span key={use.window} data-plan-window={use.window} className="inline-flex items-center gap-1" style={{ color: tone(use) }}>
@@ -214,10 +215,11 @@ export type DetailTail = 'bars' | 'pending' | null;
  * room left, so its ellipsis ends right before the " · "; CSS's own would
  * leave part of a glyph's width as a gap there. Its whole is in a hover title.
  */
-export function UsageDetail({ text, plan, maker, tail, whole = false }: {
+export function UsageDetail({ text, plan, maker, asOf, tail, whole = false }: { // DALTON-HOOK(plan-usage)
   text: ReactNode;
   plan: PlanReading | null | undefined;
   maker: PlanMaker;
+  asOf?: PlanUse['asOf']; // DALTON-HOOK(plan-usage)
   tail: DetailTail;
   whole?: boolean;
 }) {
@@ -230,7 +232,7 @@ export function UsageDetail({ text, plan, maker, tail, whole = false }: {
   const yields = tail === 'pending';
   const cut = useFittedText(line, full, yields ? null : tailEl);
   const shown = yields ? t('models:claudeCodePlan.pending')
-    : tail === 'bars' && plan && planWindows(plan, clock.now).length > 0 ? <InlineBars plan={plan} maker={maker} /> : null;
+    : tail === 'bars' && plan && planWindows(plan, clock.now).length > 0 ? <InlineBars plan={plan} maker={maker} asOf={asOf} /> : null; // DALTON-HOOK(plan-usage)
   if (whole) return <span data-usage-whole className="block truncate">{text}</span>;
   return (
     <span ref={setLine} data-usage-line className="flex min-w-0 items-center whitespace-nowrap">
@@ -309,7 +311,7 @@ export interface PickerMeter {
  *  `empty` where no window is known, and `aside` in the stars' column.
  *  Two lines: the picker's width holds the name or the meter, not both, so
  *  what else heads the list (`beside`) shares the name's. */
-function MeterHeader({ title, beside, plan, empty, aside }: {
+export function MeterHeader({ title, beside, plan, empty, aside }: { // DALTON-HOOK(plan-usage): reused by KeyPlanMeter
   title: string;
   beside?: ReactNode;
   plan: PlanReading | null | undefined;
@@ -374,10 +376,11 @@ export function PickerPlanMeter({ meter: { name, plan, credential, checkAfter },
 
 /** The model picker's header over a sign-in's models: the plan and its use,
  *  read as the picker opens, or `fallback` for a sign-in with none to read. */
-export function PickerSubscriptionMeter({ provider, beside, fallback }: {
+export function PickerSubscriptionMeter({ provider, beside, fallback, unread }: { // DALTON-HOOK(plan-usage)
   provider: SubscriptionProvider;
   beside?: ReactNode;
   fallback: ReactNode;
+  unread?: string; // DALTON-HOOK(plan-usage)
 }) {
   const { t } = useTranslation();
   const tier = useOAuthStatus(provider).data?.plan_name;
@@ -390,7 +393,7 @@ export function PickerSubscriptionMeter({ provider, beside, fallback }: {
       title={t('payer.plan', { plan })}
       beside={beside}
       plan={data}
-      empty={t(data || isError ? 'models:claudeCodePlan.meter.unread' : 'models:claudeCodePlan.meter.reading')}
+      empty={data || isError ? unread ?? t('models:claudeCodePlan.meter.unread') : t('models:claudeCodePlan.meter.reading')} // DALTON-HOOK(plan-usage)
     />
   );
 }

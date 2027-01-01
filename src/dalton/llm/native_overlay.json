@@ -1474,7 +1474,7 @@
         "billing": "subscription",
         "use_response_api": true,
         "prompt_cache_key": true,
-        "display_name": "xAI Grok (SuperGrok OAuth)"
+        "display_name": "xAI Grok (OAuth)"
       },
       "volcengine": {
         "env_key": "VOLCENGINE_API_KEY",

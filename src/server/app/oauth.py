@@ -339,12 +339,13 @@ async def oauth_usage(key: str, user_id: CurrentUserId) -> SubscriptionUsage | N
     not answer, so a client keeps the reading it has."""
     from src.dalton.personal_credentials import read_route_subscription_usage  # DALTON-HOOK(personal-credentials)
 
-    flow = _device_flow(key)
+    provider = _subscription(key)  # DALTON-HOOK(plan-usage)
+    upstream = _DEVICE_FLOWS[key].upstream if key in _DEVICE_FLOWS else SUBSCRIPTIONS[provider].account_name  # DALTON-HOOK(plan-usage)
     try:
-        return await read_route_subscription_usage(user_id, flow.provider, fetch=subscription_usage)  # DALTON-HOOK(personal-credentials)
+        return await read_route_subscription_usage(user_id, provider, fetch=subscription_usage)  # DALTON-HOOK(personal-credentials)
     except UsageUnavailable:
         raise OAuthRefusal(
-            502, "usage_unavailable", f"{flow.upstream} did not say how much of the plan is used. Try again shortly.",
+            502, "usage_unavailable", f"{upstream} did not say how much of the plan is used. Try again shortly.",  # DALTON-HOOK(plan-usage)
             retryable=True,
         )
 

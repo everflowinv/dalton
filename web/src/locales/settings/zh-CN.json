@@ -661,7 +661,7 @@
   "helpDocsDesc": "查看使用指南、新功能与更新日志。",
   "pageTabs": "顶部页面标签",
   "pageTabsDesc": "在窗口顶部以标签栏展示已打开的页面，方便在对话、行情和仪表盘之间切换。",
-  "xaiConnectTitle": "连接 xAI Grok（SuperGrok）",
+  "xaiConnectTitle": "连接 Grok",
   "connectedAccounts": "已连接账户",
   "connectedAccountsDesc": "连接外部账户，用你的现有订阅使用模型。",
   "connect": "连接",

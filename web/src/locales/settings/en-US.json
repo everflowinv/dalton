@@ -542,7 +542,7 @@
   "helpDocsDesc": "Guides, release notes and changelog.",
   "pageTabs": "Top page tabs",
   "pageTabsDesc": "Show open pages as tabs along the top of the window for switching between chats, market views, and the dashboard.",
-  "xaiConnectTitle": "Connect xAI Grok (SuperGrok)",
+  "xaiConnectTitle": "Connect Grok",
   "connectedAccounts": "Connected Accounts",
   "connectedAccountsDesc": "Connect external accounts to use models through your existing subscriptions.",
   "connect": "Connect",

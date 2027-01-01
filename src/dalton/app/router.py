@@ -57,6 +57,7 @@ from src.dalton.deployment_credentials.auth import (
     require_web_session_user,
 )
 from src.server.dependencies.principal import CurrentPrincipal
+from src.server.models.plan_use import PlanReading
 from src.server.utils.api import (
     CurrentUserId,
     get_current_user_id,
@@ -892,6 +893,33 @@ async def get_available_models_endpoint(
     user_id: CurrentUserId,
 ) -> dict[str, Any]:
     return await get_available_models_report(user_id=user_id)
+
+
+@router.get("/plan-usage/{provider}", response_model=PlanReading | None)
+async def get_key_plan_usage_endpoint(
+    provider: str,
+    request: Request,
+    user_id: CurrentUserId,
+    scope: Literal["personal", "team"] | None = Query(default=None),
+    credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False)),
+) -> PlanReading | None:
+    """How much of a key-based coding plan is used, or null when unregistered,
+    unconfigured, custom-routed, or outside the caller's visibility scope."""
+    from src.dalton.llm.plan_usage import key_plan_usage
+    from src.server.services.oauth_signin import OAuthRefusal
+    from src.server.services.subscription_usage import UsageUnavailable
+
+    if scope == "team":
+        user_id = await require_deployment_admin_session(request, credentials)
+    try:
+        return await key_plan_usage(user_id, provider, scope=scope)
+    except UsageUnavailable:
+        raise OAuthRefusal(
+            502,
+            "usage_unavailable",
+            f"{provider} did not say how much of the plan is used. Try again shortly.",
+            retryable=True,
+        )
 
 
 # ---------------------------------------------------------------------------

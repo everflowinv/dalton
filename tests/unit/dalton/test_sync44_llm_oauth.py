@@ -163,9 +163,13 @@ def test_muse_does_not_compress_large_requests_over_512kib() -> None:
     [
         ("codex-oauth", "plus", "Plus"),
         ("claude-oauth", "max", "Max"),
-        ("antigravity-oauth", "antigravity", "Google Antigravity"),
-        ("muse-oauth", "muse", "Muse Code"),
-        ("xai-oauth", "supergrok", "SuperGrok"),
+        ("claude-oauth", "claude", None),
+        ("antigravity-oauth", "antigravity", None),
+        ("antigravity-oauth", "Google AI Ultra", "Google AI Ultra"),
+        ("muse-oauth", "muse", None),
+        ("xai-oauth", "supergrok", None),
+        ("xai-oauth", "SuperGrok", "SuperGrok"),
+        ("xai-oauth", "SuperGrok Plus", "SuperGrok Plus"),
     ],
 )
 def test_oauth_status_from_row_returns_plan_name_for_all_five_dalton_subscriptions(
@@ -272,21 +276,50 @@ async def test_team_subscription_usage_visibility_scope(
     assert res_personal is not None
     assert res_personal.account_id == "acct-of-member-1"
 
-    # 5. Personal route falling back to team connection -> non-admin gets None, admin gets stripped usage.
+    # 5. Personal route falling back to team connection -> internal & admin get stripped usage; external gets None.
+    from src.dalton import access_tiers as access_tiers_mod
+
+    orig_is_internal_or_admin = access_tiers_mod.is_internal_or_admin
+
     async def conn_team_only(_actor: str, _provider: str, *, owner_user_id: str | None = None):
         if owner_user_id == pc.TEAM_CREDENTIAL_OWNER_ID:
             return {"needs_reauth_at": None}
         return None
 
+    monkeypatch.setattr(
+        pc,
+        "is_caller_admin_for_credential_details",
+        create_autospec(orig_is_admin, return_value=False),
+    )
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "is_internal_or_admin",
+        create_autospec(orig_is_internal_or_admin, return_value=False),
+    )
     assert (
         await pc.read_route_subscription_usage(
-            "member-1",
+            "external-1",
             "codex-oauth",
             fetch=fake_fetch,
             get_connection=conn_team_only,
         )
         is None
     )
+
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "is_internal_or_admin",
+        create_autospec(orig_is_internal_or_admin, return_value=True),
+    )
+    res_fallback_internal = await pc.read_route_subscription_usage(
+        "member-1",
+        "codex-oauth",
+        fetch=fake_fetch,
+        get_connection=conn_team_only,
+    )
+    assert res_fallback_internal is not None
+    assert res_fallback_internal.account_id is None
+    assert res_fallback_internal.five_hour is not None and res_fallback_internal.five_hour.used == 0.25
 
     monkeypatch.setattr(
         pc,
@@ -395,11 +428,18 @@ async def test_oauth_usage_route_uses_real_oauth_owner_id_for_personal_vs_team(
             observed_at=datetime.now(timezone.utc),
         )
 
+    from src.dalton import access_tiers as access_tiers_mod
+
     monkeypatch.setattr(pc, "is_dalton_auth_enabled", create_autospec(pc.is_dalton_auth_enabled, return_value=True))
     monkeypatch.setattr(
         pc,
         "is_caller_admin_for_credential_details",
         create_autospec(pc.is_caller_admin_for_credential_details, return_value=False),
+    )
+    monkeypatch.setattr(
+        access_tiers_mod,
+        "is_internal_or_admin",
+        create_autospec(access_tiers_mod.is_internal_or_admin, return_value=False),
     )
     monkeypatch.setattr(oauth_tokens_db, "get_db_connection", _fake_get_db_connection)
     monkeypatch.setattr(oauth_tokens_db, "get_encryption_key", lambda: "test-key")

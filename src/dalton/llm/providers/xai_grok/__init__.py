@@ -13,7 +13,6 @@ from src.dalton.llm.providers.xai_grok.client import (
 )
 from src.dalton.llm.providers.xai_grok.oauth import (
     XAI_OAUTH_CLIENT_ID,
-    XAI_PLAN_TYPE,
     XAI_PROVIDER,
     XAI_REFRESH_HARD_TIMEOUT_S,
     XAI_SCOPE,
@@ -33,7 +32,6 @@ from src.dalton.llm.providers.xai_grok.oauth import (
 __all__ = [
     "ChatGrokOpenAI",
     "XAI_OAUTH_CLIENT_ID",
-    "XAI_PLAN_TYPE",
     "XAI_PROVIDER",
     "XAI_REFRESH_HARD_TIMEOUT_S",
     "XAI_SCOPE",
