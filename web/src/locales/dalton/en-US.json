@@ -326,13 +326,13 @@
     "ownCard": "Your own computer",
     "otherCard": "Another computer",
     "ownCardDesc": "Windows, Mac or Linux; files stay on that computer",
-    "moveNotice": "Before moving, files are first backed up to the company server regardless of this computer's backup toggle; shared workspaces on this computer will stop being shared.",
+    "moveNotice": "Files are first copied to the server, even if backup is off. That copy stays there after the move. Shared workspaces stop being shared.",
     "nodeMissing": "You can add it now. This computer has no Node.js 20 or newer: chats, files and research all work, but the agent cannot manage workspaces and automations by command here.",
     "macOnSsh": "On a Mac, first turn on Remote Login in System Settings → General → Sharing, then run this command.",
     "macOnHelper": "To connect a Mac, choose “Use SSH instead” below.",
     "files": "Chats are kept on the server, and by default workspace files stay on this computer. To keep a copy on the server, tick “Back up workspace files” when you add it.",
-    "access": "Only you can see the workspaces on this computer. To share one with colleagues, keep it on a cloud computer.",
-    "research": "Internal research sources work normally with the same access as on the cloud. Results are sent to this computer and stay there once saved to files; handle them under company policy.",
+    "access": "Only you can see the workspaces on this computer.",
+    "research": "Research sources work normally with the same access as on the cloud. Results are sent to this computer and stay there once saved to files; keep them safe.",
     "secrets": "Keys used in these workspaces are placed on this computer."
   },
   "personalIntegrationApproval": {

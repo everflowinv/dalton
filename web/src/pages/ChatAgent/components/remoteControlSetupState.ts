@@ -163,13 +163,15 @@ export interface RemoteControlSetupOptions {
   computerId?: string | null;
   /** Adds a computer beside the user's others, for a setup that a restart carries on. */
   adding?: boolean;
+  /** Home moves to the machine next. */
+  takesHome?: boolean; // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
   /** The setup a restart left, which starts by itself, once, as it was agreed to. */
   resume?: SetupUnderWay | null;
 }
 
 export function useRemoteControlSetup(
   active: boolean,
-  { computerId = null, adding = false, resume = null }: RemoteControlSetupOptions = {},
+  { computerId = null, adding = false, takesHome = false, resume = null }: RemoteControlSetupOptions = {},
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -183,7 +185,7 @@ export function useRemoteControlSetup(
   const pairingStatus = useSshPairingStatus(token, { enabled: active, paused: false });
   const pairing = token ? pairingStatus.data : undefined;
   const phase = remoteControlPhase(attempt, pairing);
-  const fields = useSshReadyFields(phase.kind === 'ready' ? phase.ready : null);
+  const fields = useSshReadyFields(phase.kind === 'ready' ? phase.ready : null, takesHome); // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
 
   // A try is numbered, so the answer to one the user moved on from changes
   // nothing. `touched` is whether the helper took a pairing from this dialog,

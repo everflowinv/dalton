@@ -241,10 +241,11 @@ function CreateComputerDialog({
   // This PC is paired as any machine over SSH is, by a command of its own.
   const pairs = source === 'ssh' || source === 'pcByCommand';
   // Each has a pairing and a way in of its own, so nothing of one shows for the other.
-  const overSsh = useSshSetup(source === 'ssh');
-  const pc = useSshSetup(source === 'pcByCommand', { thisPc: true });
+  const takesHome = !!moving?.computer.is_primary; // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
+  const overSsh = useSshSetup(source === 'ssh', { takesHome });
+  const pc = useSshSetup(source === 'pcByCommand', { thisPc: true, takesHome });
   const ssh = source === 'pcByCommand' ? pc : overSsh;
-  const addThisMac = useAddThisMac(source === 'thisMac', { adding: true });
+  const addThisMac = useAddThisMac(source === 'thisMac', { adding: true, takesHome });
   const mac = addThisMac.setup;
   // A machine the user brings is sized by them, so its tier is never a pick,
   // and left unnamed it goes by its hostname once it has answered.

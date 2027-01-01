@@ -38,7 +38,7 @@ import { useComputerSource } from '../hooks/useComputerSource';
 import { useProviderGate } from '../hooks/useProviderGate';
 import { useThisMacAvailability } from '../hooks/useRemoteControl';
 import { isDaltonBuild } from '@/config/brand'; // DALTON-HOOK(dalton-setup)
-import { MoveToOwnComputerNoticeSlot } from '@/lib/dalton/OwnComputerNoticeSlot'; // DALTON-HOOK(own-computers)
+import MoveToOwnComputerNotice from '@/lib/dalton/MoveToOwnComputerNotice'; // DALTON-HOOK(own-computers)
 import { useTierQuota } from '../hooks/useTierQuota';
 import { useShowMove } from '../hooks/useWorkspaceMove';
 import { computerNameTakenMessage } from '../utils/computerName';
@@ -251,7 +251,7 @@ function MoveComputerDialog({ computer, back = false, stacked = false, onClose }
         ? (
           <>
             <ComputerSelect options={options} value={selected} onChange={setPicked} label={t('computers:computer.move.to')} disabled={busy} />
-            <MoveToOwnComputerNoticeSlot target={computers.find((c) => c.computer_id === selected) ?? null} /> {/* DALTON-HOOK(own-computers) */}
+            <MoveToOwnComputerNotice target={computers.find((c) => c.computer_id === selected) ?? null} /> {/* DALTON-HOOK(own-computers) */}
           </>
         )
         : <Status icon={<Failed />} title={t('computers:computer.move.nowhere')} detail="" />;
