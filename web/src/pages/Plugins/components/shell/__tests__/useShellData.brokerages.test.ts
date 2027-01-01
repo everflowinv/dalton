@@ -13,6 +13,7 @@ vi.mock('@/hooks/useMcpServers', () => ({
   useMcpCatalog: () => ({ data: { servers } }),
   useBuiltinMcpServers: () => ({ data: { servers: [] } }),
   useBrokerages: () => useBrokeragesSpy(),
+  useOrgConnectors: () => ({ data: undefined }),
 }));
 vi.mock('@/hooks/usePlugins', () => ({ usePlugins: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useSkills', () => ({ useSkills: () => ({ data: undefined }) }));

@@ -9,6 +9,7 @@ const OwnComputerNotice = lazy(withCopy(() => import('./OwnComputerNotice'), ['d
 const MissingNode = lazy(withCopy(() => import('./MissingNode'), ['dalton']));
 const WorkspaceFolder = lazy(withCopy(() => import('./WorkspaceFolder'), ['dalton']));
 const MacCommandHint = lazy(withCopy(() => import('./MacCommandHint'), ['dalton']));
+const MoveToOwnComputerNotice = lazy(withCopy(() => import('./MoveToOwnComputerNotice'), ['dalton']));
 
 export function OwnComputerNoticeSlot() {
   return isDaltonBuild ? <Suspense fallback={null}><OwnComputerNotice /></Suspense> : null;
@@ -33,4 +34,10 @@ export function ComputerProblemSlot({ text }: { text: string }) {
 export function WorkspaceFolderSlot({ computer, dirName }: { computer?: Computer | null; dirName?: string | null }) {
   return isDaltonBuild && computer?.root_dir && dirName && providerIsOwnMachine(computer.kind)
     ? <Suspense fallback={null}><WorkspaceFolder computer={computer} dirName={dirName} /></Suspense> : null;
+}
+
+/** Notice shown in MoveComputerDialog when moving workspaces onto the member's own machine. */
+export function MoveToOwnComputerNoticeSlot({ target }: { target?: Computer | null }) {
+  return isDaltonBuild && target && providerIsOwnMachine(target.kind)
+    ? <Suspense fallback={null}><MoveToOwnComputerNotice target={target} /></Suspense> : null;
 }

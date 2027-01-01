@@ -129,14 +129,15 @@ def _gzip_exempt(path: str) -> bool:
     for one) asks for gzip whatever its client asked, and decompressing for
     the daemon, which asks for no encoding, weakens or drops that tag.
 
-    The Drive's file content answers ranges, whose Content-Range counts the
-    stored bytes: compressed, the bytes sent no longer match it.
+    The Drive's file content and the files on a chat's posts answer ranges,
+    whose Content-Range counts the stored bytes: compressed, the bytes sent no
+    longer match it.
 
     A pack adds the prefixes of its own such responses.
     """
     return (
         path.endswith("/files/download")
-        or (path.startswith("/api/v1/drive/") and path.endswith("/content"))
+        or (path.startswith(("/api/v1/drive/", "/api/v1/threads/")) and path.endswith("/content"))
         or path.startswith("/api/v1/drive-pages/")
         or path.startswith(f"{LIVEFS_PREFIX}/")
         # DALTON-HOOK(drive-download-ticket): the ticketed workspace and Drive downloads, for the same reasons
@@ -290,7 +291,10 @@ def install_middleware(app: FastAPI) -> None:
     """Add the app's middleware, CORS last so it runs first, then put the
     preview proxy around the built stack."""
     # Register GZip compression middleware (compresses JSON responses >= 1KB)
-    app.add_middleware(_SelectiveGZip, minimum_size=1000)
+    # at zlib's own default level: Starlette's level 9 spends up to six times as
+    # long on a chart's bars to save 6%.
+    # DALTON-HOOK(starlette-async-gzip): our Starlette compresses large bodies in a thread itself
+    app.add_middleware(_SelectiveGZip, minimum_size=1000, compresslevel=6, thread_minimum_size=64 * 1024)
 
     # TEMP (malformed-id-diag): log malformed workspace/thread ids + Referer so the next
     # real prod occurrence names the SPA route that built the bad request.
@@ -312,13 +316,10 @@ def install_middleware(app: FastAPI) -> None:
     # (src/server/utils/request_client.py).
     app.add_middleware(RequestClientMiddleware)
 
-    # Register request ID middleware (will be executed after CORS)
-    # Note: In FastAPI, middleware is executed in reverse order (last added = first executed)
-    # So we add RequestIDMiddleware first, then CORS, so CORS executes first
     app.add_middleware(RequestIDMiddleware)
 
-    # Add CORS middleware LAST (will be executed FIRST)
-    # This ensures CORS headers are properly set for all requests including OPTIONS preflight
+    # Outside the ones above, so every response carries CORS headers, an OPTIONS
+    # preflight's included.
     # Allowed origins loaded from config.yaml
     cors = cors_options(get_allowed_origins())
     # Logged by the lifespan: an INFO line logged while the app is built is dropped.

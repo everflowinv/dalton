@@ -38,10 +38,24 @@ from src.server.database.pool import get_db_connection
 from src.server.database.user_lock import lock_user_writes
 from src.server.database.workspace import SANDBOX_STAMP_KEYS
 from src.server.database.workspace_names import (
-    first_free_name,
     suffixed_name,
     workspace_name_key,
 )
+
+
+def first_free_name(
+    name: str, taken_keys: set[str], *, pattern: str = " ({n})"
+) -> str:
+    """``name`` if free, else the first ``name (2)``-style spelling nobody holds."""
+    taken = set(taken_keys)
+    if workspace_name_key(name) not in taken:
+        return name
+    n = 2
+    while True:
+        candidate = suffixed_name(name, pattern.format(n=n))
+        if workspace_name_key(candidate) not in taken:
+            return candidate
+        n += 1
 
 TRANSFER_STEP_ORDER: tuple[str, ...] = (
     "stop_and_backup",

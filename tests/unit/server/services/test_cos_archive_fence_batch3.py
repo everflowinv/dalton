@@ -2367,8 +2367,6 @@ async def test_await_stop_and_retry_and_failed_stop_reconcile_suppress_daytona_r
     with pytest.raises(DaytonaError):
         await cm._await_stop_and_retry(
             binding,
-            user_id=USER_ID,
-            workspace_user_id=USER_ID,
             on_state_observed=None,
             attempt=0,
         )

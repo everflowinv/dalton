@@ -39,7 +39,7 @@ import {
 // DALTON-HOOK(share-redaction): replay steering follow-ups and notices in shared chats
 import { handleHistorySteeringDelivered } from '../ChatAgent/hooks/utils/historyEventHandlers';
 // DALTON-HOOK(shared-widgets): replay inline widgets in shared chats
-import { handleHistoryHtmlWidget } from '../ChatAgent/hooks/utils/historyEventHandlers';
+import { applyHtmlWidget } from '../ChatAgent/session/stream/htmlWidget';
 import type { PairState } from '../ChatAgent/hooks/utils/historyEventHandlers';
 // DALTON-HOOK(share-redaction): permission-downgrade detection, shared image/file cache revocation, and redaction context
 import { apiErrorStatus } from '@/api/errors';
@@ -297,15 +297,16 @@ async function replaySharedPage(
       // DALTON-HOOK(share-redaction): ensure report-back turn widgets render even without a preceding user_message
       const { assistantMessageId: currentAssistantMessageId, pairState } = ensureAssistantTurn(pairIndex, event.timestamp);
       if (!currentAssistantMessageId || !pairState) return;
-      handleHistoryHtmlWidget({
-        assistantMessageId: currentAssistantMessageId,
-        artifactType: 'html_widget',
-        artifactId: event.artifact_id as string,
-        payload: (event.payload as HtmlWidgetData | null) ?? null,
-        pairState,
-        setMessages: setPageMessages,
-        eventId: null,
-      });
+      const payload = (event.payload as Partial<HtmlWidgetData> | null) ?? null;
+      if (payload) {
+        applyHtmlWidget(
+          setPageMessages,
+          currentAssistantMessageId,
+          event.artifact_id as string,
+          payload,
+          ++pairState.contentOrderCounter,
+        );
+      }
       return;
     }
 
@@ -339,7 +340,6 @@ async function replaySharedPage(
           artifact: event.artifact,
           status: event.status,
         },
-        pairState,
         setMessages: setPageMessages,
       });
     }
@@ -659,15 +659,13 @@ export default function SharedChatView({
     readFileFull: (path: string) => guardFileRead('read', (signal) => readSharedFile(access, path, { signal })),
     // Previews read under the serve prefix (allow_files), matching the rendered
     // report; only the explicit save uses the download endpoint (allow_download).
-    downloadFile: (path: string) =>
-      guardFileRead('serve', (signal) => servedObjectUrl(servePrefix, path, { refreshStamp, signal }), revokeLateObjectUrl),
     downloadFileAsArrayBuffer: (path: string) =>
       guardFileRead('serve', (signal) => servedBytes(servePrefix, path, { refreshStamp, signal })),
     triggerDownload: (path: string) => guardFileRead('download', (signal) => downloadSharedFile(access, path, { signal })),
     servePrefix,
     resolveFile: (candidates: string[], recentWrites: string[]) =>
       guardFileRead('resolve', (signal) => resolveSharedFile(access, candidates, recentWrites, { signal })),
-  }), [access, servePrefix, refreshStamp, guardFileRead, revokeLateObjectUrl]);
+  }), [access, servePrefix, refreshStamp, guardFileRead]);
 
   const imageDownloader = useCallback(
     (path: string) =>

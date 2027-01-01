@@ -183,7 +183,7 @@
   background: var(--color-shell-fill, var(--color-bg-card));
   container-type: inline-size;
 }
-.settings-card > * + * { border-top: 1px var(--cs-rule-style, solid) var(--color-shell-divider, var(--color-border-muted)); }
+.settings-card > :where(:not(:first-child)) { border-top: 1px var(--cs-rule-style, solid) var(--color-shell-divider, var(--color-border-muted)); }
 
 .settings-row {
   display: flex;
@@ -572,4 +572,13 @@ label.settings-row-label { cursor: pointer; }
   color: var(--color-graphite);
   text-decoration: underline;
   font-weight: 500;
+}
+
+/* A row held for a page the account portal has yet to list. */
+.settings-rail-awaited { pointer-events: none; }
+.settings-rail-awaited > span {
+  width: 60%;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-bg-hover);
 }

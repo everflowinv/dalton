@@ -32,6 +32,7 @@ from harness.core.sandbox.runtime import SandboxRuntime
 
 from src.server.database.runs import command_runs as cr_db
 from src.server.database.runs.command_runs import Outcome
+from src.server.ports.outbox import nudge
 from src.server.services.commands import outbox as job_outbox
 from src.server.services.commands.mirror import mirror_after_end
 from src.server.services.job_progress import address_from_row, end_job
@@ -44,6 +45,12 @@ AFTER_TURN = timedelta(hours=1)
 #: The stop mark of the after-turn hour. Only ever on a running row: such a
 #: command finalizes as failed ``after_turn_limit``, which clears it.
 AFTER_TURN_LIMIT = "after_turn_limit"
+
+
+#: How long past its hour a command still running holds its computer up: time
+#: for the watcher to stop it. One it cannot stop, since every read of its job
+#: fails, goes with the computer instead, or the computer would never stop.
+STOP_OVERDUE = timedelta(minutes=10)
 
 
 class Verdict(enum.Enum):
@@ -110,6 +117,18 @@ def hour_ends_at(row: Mapping[str, Any], cov: Coverage) -> Optional[datetime]:
 def is_covered(row: Mapping[str, Any], cov: Coverage, at: datetime) -> bool:
     end = hour_ends_at(row, cov)
     return end is None or at < end
+
+
+async def command_holds(computer_id: str) -> bool:
+    """Whether a command running on the computer holds off its idle stop."""
+    rows = await cr_db.running_on(computer_id)
+    if not rows:
+        return False
+    found = await cr_db.thread_coverage({str(r["conversation_thread_id"]) for r in rows})
+    at = datetime.now(UTC) - STOP_OVERDUE
+    return any(
+        is_covered(r, Coverage.of(found.get(str(r["conversation_thread_id"]))), at) for r in rows
+    )
 
 
 def decide(
@@ -276,18 +295,20 @@ async def settle(
                 exc_info=True,
             )
     await end_job(address_from_row(ended))
+    # Before the computer is asked again, which can outlast the caller's time:
+    # an ended command does not come round for a mirror it missed.
+    if runtime is not None:
+        await mirror_after_end(ended)
     if found:
         try:
             await jobs.discard_jobs(runtime.exec, [ref])
         except Exception as e:  # noqa: BLE001 - a later launch prunes it
             logger.debug(f"[COMMANDS] discard after {row['command_id']} ended failed: {e}")
     if outcome.report == "now":
-        _nudge_hook_drainer()
+        nudge()
     else:
         # DALTON-HOOK(automation-continuation-identity): settle execution if final command closed without a report-back turn
         await _settle_thread_execution_if_idle(ended)
-    if runtime is not None:
-        await mirror_after_end(ended)
     return ended
 
 
@@ -306,14 +327,3 @@ async def _settle_thread_execution_if_idle(ended: Mapping[str, Any]) -> None:
             f"[COMMANDS] Idle automation settle check failed for thread {thread_id}",
             exc_info=True,
         )
-
-
-def _nudge_hook_drainer() -> None:
-    """Post-commit hint that a report-back was enqueued; the drainer's poll
-    in every worker is what delivers it, so a failed nudge is not an error."""
-    try:
-        from src.server.ports.outbox import nudge
-
-        nudge()
-    except Exception:
-        logger.debug("[COMMANDS] hook drainer nudge failed", exc_info=True)

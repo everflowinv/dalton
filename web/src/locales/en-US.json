@@ -354,6 +354,7 @@
     },
     "tierFact": {
       "cpu": "{{count}} vCPU",
+      "gb": "{{count}} GB",
       "memory": "{{count}} GB RAM",
       "disk": "{{count}} GB disk"
     },
@@ -379,12 +380,12 @@
       "failedTitle": "Couldn't move {{name}}",
       "failed": "Couldn't move this workspace. Try again.",
       "fromBackup": {
-        "offer": "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup taken {{time}}.",
-        "offerUndated": "{{computer}} didn't answer, so the files couldn't be copied from it. If it's gone for good, you can restore this workspace on {{target}} from its backup.",
+        "offer": "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup taken {{time}}.",
+        "offerUndated": "The files couldn't be copied from {{computer}}. If you can't get it working, you can restore this workspace on {{target}} from its backup.",
         "button": "Restore from backup",
         "confirm": "Restore this workspace on {{target}} from its backup taken {{time}}?",
         "confirmUndated": "Restore this workspace on {{target}} from its backup?",
-        "caveats": "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it answers again.",
+        "caveats": "Files changed since that backup aren't included. The folder on {{computer}} is kept, moved to _internal/leftovers once it connects again.",
         "restoring": "Restoring files from backup…"
       }
     },
@@ -429,11 +430,10 @@
     "primaryOption": "{{name}} (Primary)",
     "provider": {
       "label": "Provider",
-      "daytonaDesc": "Container-based sandbox",
-      "daytonaV2Desc": "MicroVM, picks up where it left off",
-      "e2bDesc": "MicroVM",
+      "daytonaDesc": "Container",
+      "microVmDesc": "MicroVM",
       "dockerDesc": "Runs on this machine",
-      "sshDesc": "Any Linux server or Mac",
+      "sshDesc": "Linux or Mac",
       "sshLabel": "Your machine (SSH)",
       "localLabel": "This computer",
       "localDesc": "The agent runs on this machine as you, with no isolation",
@@ -482,6 +482,7 @@
     "statusConnected": "Connected",
     "statusDisconnecting": "Disconnecting",
     "statusDisconnected": "Disconnected",
+    "statusNotReady": "Not ready",
     "renameFailed": "Could not rename computer",
     "filesDeleted": "Its files were deleted from the machine.",
     "filesRootKept": "{{folder}} stays, since it holds files of yours.",
@@ -609,8 +610,7 @@
     "ssh": {
       "filesBackup": "Back up workspace files",
       "filesBackupHint": "A copy on the server, so a lost folder can be restored.",
-      "previewLabel": "Preview",
-      "previewNotice": "The agent will be able to do anything your account there can.",
+      "accessNotice": "The agent will be able to do anything your account there can.",
       "pairIntro": "Run this on your Linux computer or Mac",
       "existingHelper": "Existing helper",
       "existingSSH": "SSH server",
@@ -721,7 +721,6 @@
     },
     "remoteControl": {
       "cardTitle": "This Mac",
-      "cardDesc": "Works even with {{brand}} closed",
       "alreadyAdded": "Already added",
       "turnOn": "Turn on remote control",
       "tryAgain": "Try again",
@@ -732,7 +731,7 @@
       "asAccount": "as {{account}}",
       "cardTitlePc": "This PC",
       "needsApp": "Needs the desktop app",
-      "needsAppHint": "To add this Mac, <download>get the desktop app</download> and open this form there."
+      "getApp": "Get the desktop app"
     },
     "thisMac": {
       "stopped": "Connection stopped",
@@ -1594,7 +1593,8 @@
       "keysOff": "{{who}} doesn't allow your own API keys.",
       "subscriptionsOff": "{{who}} doesn't allow your own subscriptions.",
       "provided": "Turns run on the models {{who}} provides.",
-      "savedStays": "What you saved stays here, unused, in case that changes."
+      "savedStays": "What you saved stays here, unused, in case that changes.",
+      "providedByIt": "Turns run on the models it provides."
     },
     "picker": {
       "row": {

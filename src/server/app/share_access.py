@@ -10,7 +10,6 @@ shared workspace's file does so for the people in the workspace.
 
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -22,6 +21,7 @@ from src.dalton.access_tiers import get_user_tier as _default_get_user_tier
 from src.server.app.drive_http import http_error
 from src.server.app.workspace_files._shared import work_dir_for
 from src.server.database.conversation import get_thread_by_share_token
+from src.server.database.conversation.thread_reach import share_permissions
 from src.server.database.drive.records import DriveError
 from src.server.database.share_codes import is_share_code
 from src.server.database.share_links import KIND_DRIVE, KIND_FILE, ShareLink, get_link
@@ -130,10 +130,7 @@ async def get_shared_thread(
 
 def get_permissions(thread: dict[str, Any]) -> dict[str, Any]:
     """Extract permissions dict from thread record."""
-    perms = thread.get("share_permissions") or {}
-    if isinstance(perms, str):
-        perms = json.loads(perms)
-    return perms
+    return share_permissions(thread.get("share_permissions"))
 
 
 get_user_tier = _default_get_user_tier

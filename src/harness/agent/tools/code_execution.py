@@ -17,7 +17,7 @@ from harness.agent.backends.sandbox import SandboxBackend
 from harness.agent.tools import command_handoff
 from harness.agent.tools.code_admission import (
     code_run_slot,
-    resource_tiers_of,
+    code_run_tiers_of,
 )
 from harness.agent.tools.command_handoff import CommandCall, HandOff
 from harness.agent.tools.command_wake import Wake
@@ -164,16 +164,6 @@ def create_execute_code_tool(
         call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
         return await _guarded(code, config, lambda call_id: _run(call, call_id))
 
-    async def subagent_execute_code(
-        code: str,
-        description: str | None = None,
-        *,
-        config: RunnableConfig,
-        tool_call_id: Annotated[str, InjectedToolCallId],
-    ) -> tuple[str, dict[str, Any]]:
-        call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
-        return await _guarded(code, config, lambda call_id: _run(call, call_id))
-
     async def _guarded(code: str, config: RunnableConfig, run: Any) -> tuple[str, dict[str, Any]]:
         return await run_guarded(
             backend,
@@ -197,7 +187,7 @@ def create_execute_code_tool(
         return code_run_slot(
             getattr(session, "computer_id", None),
             tier=getattr(session, "resource_tier", None),
-            resource_tiers=resource_tiers_of(session),
+            resource_tiers=code_run_tiers_of(session),
         )
 
     async def _run(call: CommandCall, call_id: str | None) -> tuple[str, dict[str, Any]]:
@@ -262,11 +252,10 @@ def create_execute_code_tool(
         mark_tool_failed(e.cause if isinstance(e, JobExecFailed) else e)
         return f"ERROR: {e!s}", {"mcp_trace": []}
 
-    run = execute_code if hand_off is not None else subagent_execute_code
     tool = StructuredTool.from_function(
-        coroutine=run,
+        coroutine=execute_code,
         name="ExecuteCode",
-        args_schema=input_schema("ExecuteCode", run),
+        args_schema=input_schema("ExecuteCode", execute_code),
         description=code_description(hand_off),
         response_format="content_and_artifact",
     )

@@ -55,7 +55,6 @@ import { loadPref, savePref } from './utils/prefs';
 import { recordRecentTicker } from '@/lib/recentTickers';
 import { useRestoredWorkspace } from './hooks/useRestoredWorkspace';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { downloadBlob } from '@/lib/inertUrl'; // DALTON-HOOK(native-clients)
 import { ChartComposerContext, createChartComposer, useChartAskHandler, useChartComposer } from '@/components/chart/chartComposer';
 
 import { useStockData } from './hooks/useStockData';
@@ -140,7 +139,6 @@ function MarketViewInner() {
     marketStatus,
   } = useStockData(selectedStock);
 
-  const [chartMeta, setChartMeta] = useState<Record<string, unknown> | null>(null);
   // Venue market phase reported by the chart's bars responses (calendar-derived
   // server-side); drives the header's Closed badge. Null until the first load.
   const [marketPhase, setMarketPhase] = useState<string | null>(null);
@@ -331,7 +329,6 @@ function MarketViewInner() {
     if (sym !== selectedStock) {
       setSelectedStock(sym);
       setSelectedStockDisplay(null);
-      setChartMeta(null);
       setShowOverview(false);
     }
     if (timeframe) {
@@ -422,7 +419,6 @@ function MarketViewInner() {
     if (follow && symbol) {
       setSelectedStock(symbol);
       setSelectedStockDisplay(null);
-      setChartMeta(null);
     } else if (!showWatchlistView && symbol !== selectedStock) {
       // DALTON-HOOK(watchlist): do not stamp ?symbol= onto /market while showing the watchlist view
       editSearchParams((params) => params.set('symbol', selectedStock), { replace: true });
@@ -477,7 +473,6 @@ function MarketViewInner() {
     setSelectedStockDisplay(
       searchResult ? displayOverrideFromHit(searchResult) : null
     );
-    setChartMeta(null);
     setShowOverview(false);
     // DALTON-HOOK(watchlist): reflect symbol switches in the URL while preserving history state
     daltonWatchlist.syncDaltonMarketSymbolParam(setSearchParams, nextSym, location.state);
@@ -541,20 +536,6 @@ function MarketViewInner() {
 
 
   const mobileChatInputRef = useRef<ChatInputHandle>(null);
-
-  const handleCaptureChart = useCallback(async () => {
-    if (!chartRef.current) return;
-    try {
-      const blob = await chartRef.current.captureChart();
-      if (blob) {
-        // DALTON-HOOK(native-clients): route chart snapshot through downloadBlob so iOS standalone uses the system share sheet
-        downloadBlob(blob, `${selectedStock}_chart_${new Date().getTime()}.png`);
-      }
-    } catch (error) {
-      console.error('Chart capture failed:', error);
-    }
-  }, [selectedStock]);
-
   const captureRequest = useRef(0);
   const [capturing, setCapturing] = useState(false);
   const cancelCapture = useCallback(() => {
@@ -716,7 +697,6 @@ function MarketViewInner() {
     const nextSym = displaySpelling(symbol);
     setSelectedStock(nextSym);
     setSelectedStockDisplay(null);
-    setChartMeta(null);
     setShowOverview(false);
     // DALTON-HOOK(watchlist): sync symbol picks to URL while preserving history state
     daltonWatchlist.syncDaltonMarketSymbolParam(setSearchParams, nextSym, location.state);
@@ -764,11 +744,6 @@ function MarketViewInner() {
     // DALTON-HOOK(watchlist): reflect timeframe changes in URL `?tf=` while preserving history state
     daltonWatchlist.syncDaltonMarketTimeframeParam(setSearchParams, interval, location.state);
   }, [setSearchParams, location.state]);
-
-  const handleStockMeta = useCallback((meta: Record<string, unknown> | null) => {
-    setChartMeta(meta);
-  }, []);
-
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     isDragging.current = true;
@@ -814,17 +789,13 @@ function MarketViewInner() {
       workspaceId={activeWorkspaceId}
       workspace={activeWorkspace}
       onIntervalChange={handleIntervalChange}
-      onCapture={handleCaptureChart}
-      onStockMeta={handleStockMeta as any}
       onMarketPhase={setMarketPhase}
       onChartFreshness={setChartFreshness}
       quoteData={overviewData?.quote || null}
       earningsData={overviewData?.earningsSurprises || null}
       overlayData={overlayData as Record<string, unknown> | null}
-      stockMeta={chartMeta}
       snapshot={snapshotData}
       liveTick={wsPrices.get(selectedStock)?.barData || null}
-      wsStatus={wsStatus}
       marketStatus={marketStatus}
       modeSwitcher
       comments={chartComments}

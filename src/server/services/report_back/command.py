@@ -221,31 +221,24 @@ async def execute_command_report_back(job: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def _exec_command_report_back(job: dict) -> None:
-    await execute_command_report_back(job)
-
-
 async def _on_command_report_back_closed(job: dict) -> None:
-    # Pendingness is the open row; tell watchers to reconcile now that it
-    # closed, as the subagent pipeline does.
-    from src.server.services.report_back.subagent import publish_cleared_wake
+    from src.server.services.report_back.subagent import wake_on_report_closed
 
+    await wake_on_report_closed(job)
     thread_id = job.get("conversation_thread_id")
-    if thread_id:
-        await publish_cleared_wake(str(thread_id))
-        # DALTON-HOOK(automation-continuation-identity): settle open execution when last report closes without a turn
-        if not (job.get("payload") or {}).get("dispatched_run_id"):
-            try:
-                from src.server.services.automation_settlement import (
-                    settle_thread_execution_if_idle,
-                )
+    # DALTON-HOOK(automation-continuation-identity): settle open execution when last report closes without a turn
+    if thread_id and not (job.get("payload") or {}).get("dispatched_run_id"):
+        try:
+            from src.server.services.automation_settlement import (
+                settle_thread_execution_if_idle,
+            )
 
-                await settle_thread_execution_if_idle(str(thread_id))
-            except Exception:
-                logger.debug(
-                    f"{_LOG_PREFIX} Idle automation settle check failed for thread {thread_id}",
-                    exc_info=True,
-                )
+            await settle_thread_execution_if_idle(str(thread_id))
+        except Exception:
+            logger.debug(
+                f"{_LOG_PREFIX} Idle automation settle check failed for thread {thread_id}",
+                exc_info=True,
+            )
 
 
 def register_outbox_executors() -> None:
@@ -253,6 +246,6 @@ def register_outbox_executors() -> None:
 
     register_hook_executor(
         HOOK_TYPE,
-        _exec_command_report_back,
+        execute_command_report_back,
         on_closed=_on_command_report_back_closed,
     )

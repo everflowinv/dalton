@@ -42,7 +42,7 @@ interface PrintPreset {
 // Constants
 // ---------------------------------------------------------------------------
 
-export const PRINT_FONTS: PrintFont[] = [
+const PRINT_FONTS: PrintFont[] = [
   // Sans-serif
   { value: 'system-ui, -apple-system, sans-serif', group: 'sans' },
   { value: '"Inter", sans-serif', label: 'Inter', group: 'sans', google: 'Inter' },
@@ -60,14 +60,14 @@ export const PRINT_FONTS: PrintFont[] = [
   { value: '"Source Code Pro", monospace', label: 'Source Code Pro', group: 'mono', google: 'Source+Code+Pro' },
 ];
 
-export const GOOGLE_FONTS_URL =
+const GOOGLE_FONTS_URL =
   'https://fonts.googleapis.com/css2?' +
   PRINT_FONTS.filter((f) => f.google)
     .map((f) => `family=${f.google}:wght@400;600;700`)
     .join('&') +
   '&display=swap';
 
-export const PRINT_PRESETS: PrintPreset[] = [
+const PRINT_PRESETS: PrintPreset[] = [
   { id: 'equityResearch', font: '"Inter", sans-serif', size: 11, height: 1.4 },
   { id: 'academic', font: '"Source Serif 4", serif', size: 12, height: 1.6 },
   { id: 'technical', font: '"JetBrains Mono", monospace', size: 12, height: 1.5 },
@@ -167,17 +167,7 @@ export default function ExportPreviewModal({
 
   // ---- Open / close lifecycle ----
   useEffect(() => {
-    if (!open) {
-      // Reset on close, abort any in-flight request
-      abortRef.current?.abort();
-      setFullContent(null);
-      setLoading(false);
-      setError(false);
-      setPageCount(0);
-      setRendering(false);
-      return;
-    }
-
+    if (!open) return;
     fetchContent();
     return () => abortRef.current?.abort();
   }, [open, fetchContent]);
@@ -194,18 +184,16 @@ export default function ExportPreviewModal({
   }, [open]);
 
   // ---- Debounced typography values (avoid re-paginating on every stepper click) ----
-  const typoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [debouncedTypo, setDebouncedTypo] = useState({
     font: printFontFamily,
     size: printFontSize,
     height: printLineHeight,
   });
   useEffect(() => {
-    if (typoTimerRef.current) clearTimeout(typoTimerRef.current);
-    typoTimerRef.current = setTimeout(() => {
+    const timer = setTimeout(() => {
       setDebouncedTypo({ font: printFontFamily, size: printFontSize, height: printLineHeight });
     }, 300);
-    return () => { if (typoTimerRef.current) clearTimeout(typoTimerRef.current); };
+    return () => clearTimeout(timer);
   }, [printFontFamily, printFontSize, printLineHeight]);
 
   // ---- Paged.js preview rendering ----
@@ -217,7 +205,7 @@ export default function ExportPreviewModal({
   const renderGenRef = useRef(0);
   // Before paint: Save must not show as ready between the file and its preview.
   useLayoutEffect(() => {
-    if (!fullContent || loading || error) return;
+    if (fullContent === null || loading || error) return;
     const sourceEl = printRef.current;
     const container = pagedContainerRef.current;
     if (!sourceEl || !container) return;
@@ -602,7 +590,7 @@ export default function ExportPreviewModal({
       ) : (
         <>
           {/* Skeleton overlay — shown during fetch AND Paged.js rendering */}
-          {(loading || !fullContent || rendering) && (
+          {(loading || fullContent === null || rendering) && (
             <div className="export-preview-skeleton">
               {[80, 60, 90, 40, 75].map((w, i) => (
                 <div
@@ -673,6 +661,8 @@ export default function ExportPreviewModal({
       <DialogContent
         className="export-preview-modal w-[90vw]! max-w-7xl! p-0! overflow-hidden!"
         variant="centered"
+        // The preview scrolls, not the dialog, so its header has no edge to hold.
+        data-dialog-body={undefined}
         aria-describedby={undefined}
       >
         <DialogHeader className="px-6 pt-6 pb-0">

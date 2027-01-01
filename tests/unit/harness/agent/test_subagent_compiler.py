@@ -130,21 +130,6 @@ class TestSubagentCompilerClientInjection:
             "system_prompt"
         ] == own["system_prompt"]
 
-    def test_consumption_shape(self):
-        """agent_.get('model', default_model) returns the injected instance (exact consumer expression)."""
-        stored = _FakeClient(name="byok-subagent-model")
-        cfg = _config(subsidiary_llm_clients={"subagent:worker": stored})
-        compiler = _compiler(config=cfg)
-
-        agent_ = compiler.compile(_defn(name="worker", model="cheap-placeholder"))
-        default_model = "default-placeholder"
-
-        # This is the exact expression from subagent.py:432
-        subagent_model = agent_.get("model", default_model)
-
-        assert isinstance(subagent_model, _FakeClient)
-        assert subagent_model.name == stored.name
-
 
 # ── Prompt feature gating ─────────────────────────────────────────────────────
 
@@ -280,7 +265,7 @@ class TestUserVisibleTextReachesSubagents:
         from harness.agent.prompts import get_loader
         from harness.agent.prompts.loader import PromptLoader
 
-        rule = get_loader().get_component("user_visible_text").strip()
+        rule = get_loader().render("components/user_visible_text.md.j2").strip()
         original = PromptLoader.render
 
         def render(self, template_name, **kwargs):
@@ -399,7 +384,7 @@ class TestSubagentDeliveryReachesSubagents:
         from harness.agent.prompts import get_loader
         from harness.agent.prompts.loader import PromptLoader
 
-        rule = get_loader().get_component("subagent_delivery").strip()
+        rule = get_loader().render("components/subagent_delivery.md.j2").strip()
         original = PromptLoader.render
 
         def render(self, template_name, **kwargs):

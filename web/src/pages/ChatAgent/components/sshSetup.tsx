@@ -9,7 +9,7 @@
  * that gets pinned is the one that answered. The state is `sshSetupState.ts`.
  */
 import { useId, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
@@ -20,6 +20,7 @@ import { CheckboxChoice } from '@/components/ui/choice';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { formatBytes } from '@/lib/format';
+import { isImeComposing } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
@@ -106,7 +107,7 @@ function AddressField({
   const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined;
   // Enter connects rather than submitting the dialog, which is closed until then anyway.
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || isImeComposing(e)) return;
     e.preventDefault();
     onConnect();
   };
@@ -235,8 +236,8 @@ function AgentAccess() {
   const { t } = useTranslation();
   return (
     <>
-      <p style={mutedStyle} data-testid="ssh-preview-notice">
-        {t('computer.ssh.previewNotice', 'The agent will be able to do anything your account there can.')}
+      <p style={mutedStyle} data-testid="ssh-access-notice">
+        {t('computer.ssh.accessNotice', 'The agent will be able to do anything your account there can.')}
       </p>
       <OwnComputerNoticeSlot /> {/* DALTON-HOOK(own-computers) */}
     </>
@@ -511,6 +512,7 @@ export function ReadySummary({
   busy,
   keeps,
   moving = false,
+  takesHome = false,
 }: {
   step: SshReadyStep;
   ready: SshReady;
@@ -523,6 +525,8 @@ export function ReadySummary({
   keeps?: string;
   /** The machine holds nothing of that computer, which moves there: its folder is filled from backup. */
   moving?: boolean;
+  /** Home moves here next, which only a computer with backup on may hold. */
+  takesHome?: boolean;
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
@@ -640,7 +644,7 @@ export function ReadySummary({
           <CheckboxChoice
             checked={step.filesBackup}
             onCheckedChange={step.setFilesBackup}
-            disabled={busy}
+            disabled={busy || takesHome}
             aria-describedby={backupHintId}
             className="items-center gap-2 rounded-md text-xs"
             style={labelStyle}
@@ -648,7 +652,7 @@ export function ReadySummary({
             <span>{t('computer.ssh.filesBackup', 'Back up workspace files')}</span>
           </CheckboxChoice>
           <span id={backupHintId} style={mutedStyle}>
-            {t(
+            {takesHome ? t('computers:computer.move.homeBackup') : t(
               'computer.ssh.filesBackupHint',
               'A copy on the server, so a lost folder can be restored.',
             )}
@@ -667,34 +671,17 @@ export function ReadySummary({
   );
 }
 
-/** Same callout as the experiments trade-off: tinted, never an error. */
-export function PreviewNotice({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
-  const { t } = useTranslation();
-  return (
-    <div
-      className={cn('flex items-start gap-2 rounded-md px-3 py-2 text-xs leading-relaxed', className)}
-      style={{ backgroundColor: 'var(--color-warning-soft)' }}
-      data-testid={testId}
-    >
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-warning)' }} aria-hidden="true" />
-      <p style={labelStyle}>
-        <span className="font-medium" style={{ color: 'var(--color-warning)' }}>
-          {t('computer.ssh.previewLabel', 'Preview')}
-        </span>{' '}
-        {children}
-      </p>
-    </div>
-  );
-}
-
 export function SshSetup({
   state,
   busy,
   reconnecting,
   only,
+  takesHome,
 }: {
   state: SshSetupState;
   busy: boolean;
+  /** Home moves to the machine next. */
+  takesHome?: boolean;
   /** The system the machine is known to run, whose command alone is shown. */
   only?: 'windows' | 'linux';
   /**
@@ -715,6 +702,7 @@ export function SshSetup({
           busy={busy}
           keeps={reconnecting?.folder}
           moving={reconnecting?.moving}
+          takesHome={takesHome}
         />
       ) : state.view === 'pairing' && !lacking ? (
         <PairingView state={state} busy={busy} focusTarget={state.setEntry} reconnecting={reconnecting} only={only} />

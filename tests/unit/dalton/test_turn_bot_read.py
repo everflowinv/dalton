@@ -34,6 +34,7 @@ async def test_a_turn_off_the_web_reads_its_bot_with_the_threads_chat():
         patch(f"{AGENT_RUN}.WorkspaceManager"),
         patch(f"{AGENT_RUN}.ensure_thread", new=create_autospec(agent_run.ensure_thread, return_value=PriorThread(bot_id="b-1", chat=chat))),
         patch(f"{AGENT_RUN}.TurnBot.read", new=read),
+        patch(f"{AGENT_RUN}.moving_with_computer", new=create_autospec(agent_run.moving_with_computer, return_value=False)),
         patch(f"{AGENT_RUN}.wait_or_steer", new=create_autospec(agent_run.wait_or_steer, return_value=(True, None))),
         patch(f"{AGENT_RUN}.init_tracking", return_value=(MagicMock(), MagicMock())),
         patch.object(lifecycle, "get_latest_attempt", new=create_autospec(lifecycle.get_latest_attempt, return_value=None)),

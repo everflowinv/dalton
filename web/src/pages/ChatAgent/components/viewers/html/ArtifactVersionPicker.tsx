@@ -134,10 +134,10 @@ export function ArtifactVersionPicker({ view, variant }: ArtifactVersionPickerPr
               data-artifact-version-picker=""
               data-version-status={isMobile ? (compactStatus ?? 'snapshot') : undefined}
               variant="outline"
-              size="sm"
+              size="compact"
               aria-label={isMobile ? mobileAriaLabel : name}
               title={isMobile ? mobileAriaLabel : t('filePanel:pageVersions')}
-              className="h-[30px] gap-1 px-2 text-xs sm:px-2.5"
+              className="px-2 text-xs sm:px-2.5"
             >
               {face}
               <ChevronDown className="h-3.5 w-3.5" />

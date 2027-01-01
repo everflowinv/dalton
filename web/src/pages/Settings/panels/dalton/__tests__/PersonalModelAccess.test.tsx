@@ -47,6 +47,8 @@ const h = vi.hoisted(() => ({
   },
   apiKeysProviders: [] as ByokProvider[],
   oauthByProvider: {} as Partial<Record<SubscriptionProvider, Partial<OAuthStatus>>>,
+  oauthByScope: {} as Partial<Record<'personal' | 'team', Partial<Record<SubscriptionProvider, Partial<OAuthStatus>>>>>,
+  usageByScope: {} as Partial<Record<'personal' | 'team', unknown>>,
 }));
 
 vi.mock('@/config/daltonAuth', () => ({
@@ -86,19 +88,25 @@ vi.mock('@/api/oauth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/oauth')>();
   return {
     ...actual,
-    getOAuthStatus: vi.fn(async (provider: SubscriptionProvider) => {
-      const override = h.oauthByProvider[provider];
+    getOAuthStatus: vi.fn(async (provider: SubscriptionProvider, scope?: 'personal' | 'team') => {
+      const scoped = h.oauthByScope[scope ?? 'personal']?.[provider];
+      const override = scoped ?? h.oauthByProvider[provider];
       return {
         connected: false,
         state: 'disconnected',
         account_id: null,
         email: null,
+        plan_name: null,
         plan_type: null,
         expires_at: null,
         needs_reauth_at: null,
         last_error_code: null,
         ...override,
       } satisfies OAuthStatus;
+    }),
+    getSubscriptionUsage: vi.fn(async (_provider: SubscriptionProvider, scope?: 'personal' | 'team') => {
+      const key = scope ?? 'personal';
+      return (h.usageByScope[key] as Record<string, unknown> | null | undefined) ?? null;
     }),
   };
 });
@@ -225,6 +233,8 @@ describe('Personal model access (3b)', () => {
     };
     h.apiKeysProviders = [];
     h.oauthByProvider = {};
+    h.oauthByScope = {};
+    h.usageByScope = {};
   });
 
   it('keeps a personal_needs_reauth team-fallback row in personal view with Personal badge, fallback notice, and reconnect action while hiding pure team rows', async () => {
@@ -422,5 +432,78 @@ describe('Personal model access (3b)', () => {
     // Single-user mode keeps upstream custom endpoint wording
     fireEvent.click(screen.getByRole('button', { name: /Add API key/i }));
     expect(screen.getByRole('button', { name: /Add your own endpoint/i })).toBeInTheDocument();
+  });
+
+  it('shows team usage on team page and personal usage on personal page when admin has both accounts', async () => {
+    h.teamCreds = {
+      ...h.teamCreds,
+      canDisconnect: true,
+      canManage: true,
+      isPm: true,
+      callerTier: 'admin',
+    };
+    h.oauthByScope = {
+      personal: {
+        'codex-oauth': { connected: true, state: 'connected', account_id: 'acct-personal', email: 'me@example.com' },
+      },
+      team: {
+        'codex-oauth': { connected: true, state: 'connected', account_id: 'acct-team', email: 'team@example.com' },
+      },
+    };
+    h.usageByScope = {
+      personal: {
+        account_id: 'acct-personal',
+        five_hour: { used: 0.17, resets_at: '2099-01-01T00:00:00Z' },
+        seven_day: null,
+        limits: [],
+        observed_at: '2027-01-01T00:00:00Z',
+      },
+      team: {
+        account_id: null,
+        five_hour: { used: 0.83, resets_at: '2099-01-01T00:00:00Z' },
+        seven_day: null,
+        limits: [],
+        observed_at: '2027-01-01T00:00:00Z',
+      },
+    };
+
+    const { unmount } = renderWithProviders(<ModelAccessSection scope="personal" />);
+    await waitFor(() => expect(screen.getAllByText(/17%/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/83%/)).toBeNull();
+    unmount();
+
+    renderWithProviders(<ModelAccessSection scope="team" />);
+    await waitFor(() => expect(screen.getAllByText(/83%/).length).toBeGreaterThan(0));
+    expect(screen.queryByText(/17%/)).toBeNull();
+  });
+
+  it('hides the usage header on personal page when admin has only a team codex-oauth account', async () => {
+    h.teamCreds = {
+      ...h.teamCreds,
+      canDisconnect: true,
+      canManage: true,
+      isPm: true,
+      callerTier: 'admin',
+    };
+    h.oauthByProvider = {
+      'codex-oauth': { connected: true, state: 'connected', account_id: 'acct-team', source: 'team' },
+    };
+    h.usageByScope = {
+      personal: {
+        account_id: null,
+        five_hour: { used: 0.61, resets_at: '2099-01-01T00:00:00Z' },
+        seven_day: null,
+        limits: [],
+        observed_at: '2027-01-01T00:00:00Z',
+      },
+    };
+
+    renderWithProviders(<ModelAccessSection scope="personal" />);
+    await waitFor(() => {
+      expect(screen.getByText('Connect your own credentials to use them first.')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('ChatGPT')).toBeNull();
+    expect(screen.queryByText(/61%/)).toBeNull();
+    expect(screen.queryByText(/^Account$/i)).toBeNull();
   });
 });

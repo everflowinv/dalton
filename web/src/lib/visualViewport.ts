@@ -12,6 +12,7 @@
  * a shrunken shell would leave the page too short to pan.
  */
 
+import { createEmitter } from '@/lib/emitter';
 import { isNativeKeyboardUp } from './dalton/nativeKeyboard'; // DALTON-HOOK(native-clients)
 
 /** More than Safari's toolbars can account for, less than any keyboard. */
@@ -53,16 +54,13 @@ export function roomAboveKeyboard(el: Element): number | null {
   return viewport.height - KEYBOARD_CLEARANCE_PX - el.getBoundingClientRect().bottom;
 }
 
-const fitListeners = new Set<() => void>();
+const keyboardFit = createEmitter();
 
 /**
  * Called once the shell has taken a new height for the keyboard or given it back,
  * and when focus moves to another field under the same keyboard.
  */
-export function onKeyboardFit(listener: () => void): () => void {
-  fitListeners.add(listener);
-  return () => fitListeners.delete(listener);
-}
+export const onKeyboardFit = keyboardFit.subscribe;
 
 // A composer's picker opens from the fitted composer and is measured from it,
 // wherever it portals; any other dialog floats over the shell.
@@ -84,7 +82,7 @@ export function trackVisualViewport(): void {
 
   const notify = (height: number | null) => {
     fittedTo = height;
-    for (const listener of fitListeners) listener();
+    keyboardFit.emit();
   };
 
   const sync = () => {
@@ -131,7 +129,7 @@ export function trackVisualViewport(): void {
         && active instanceof Element
         && active !== revealedOverlay
         // DALTON-HOOK(native-clients): also scroll focused fields into view inside the setup wizard (.wizard-shell)
-        && active.closest('.login-page, [data-sheet], .cwm-modal, .wizard-shell')
+        && active.closest('.login-page, [data-sheet], .wizard-shell')
       ) {
         active.scrollIntoView({ block: 'nearest' });
         revealedOverlay = active;

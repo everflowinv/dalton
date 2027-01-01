@@ -138,11 +138,6 @@ def validate(raw: object) -> Table:
     return Table(revision, tuple(units))
 
 
-def version(table: Table | None = None) -> str:
-    """*table*'s version, the shipped table's by default."""
-    return (table if table is not None else load()).version
-
-
 def without(table: Table, excluded: Collection[str]) -> Table:
     """DALTON-HOOK(browser-kill-switch): *table* with units named in *excluded* removed."""
     if not excluded:
@@ -152,6 +147,7 @@ def without(table: Table, excluded: Collection[str]) -> Table:
     if not kept:
         raise UnitsError("units is a non-empty list")
     return Table(table.revision, kept)
+
 
 
 def canonical(value: object) -> bytes:

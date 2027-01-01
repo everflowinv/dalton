@@ -12,6 +12,9 @@ import type {
   ComputerActionResponse,
   ComputerBrowser,
   ComputerCreate,
+  ComputerMove,
+  ComputerMoveNeeds,
+  ComputerMoveTarget,
   ComputerProvidersResponse,
   ComputerReconnectTarget,
   ComputerReinstall,
@@ -26,6 +29,7 @@ import type {
   SshPairingStatus,
   SshProbeResult,
   SshTarget,
+  ComputerSize,
   ResourceTier,
   UnsavedFile,
 } from '@/types/api';
@@ -72,6 +76,7 @@ export async function createComputer(body: ComputerCreate = {}): Promise<Compute
     {
       ...(body.name ? { name: body.name } : {}),
       ...(body.resource_tier ? { resource_tier: body.resource_tier } : {}),
+      ...(body.spec ? { spec: body.spec } : {}),
       ...(body.kind ? { kind: body.kind } : {}),
       ...(body.ssh ? { ssh: body.ssh } : {}),
       ...(body.files_backup !== undefined ? { files_backup: body.files_backup } : {}),
@@ -324,7 +329,7 @@ export function specConflictDetail(err: unknown): SpecConflictDetail | null {
 }
 
 /**
- * Ask for a tier change. The server answers 202 once the change is accepted
+ * Ask for a size change, to a named size or to the numbers of the user's own. The server answers 202 once the change is accepted
  * and runs it afterwards (a backup and a recreate take minutes), so the
  * returned row carries `spec_change` in progress and its outcome is read back
  * from the computer. A 200 means the machine is already at that tier. Up-front
@@ -333,13 +338,61 @@ export function specConflictDetail(err: unknown): SpecConflictDetail | null {
  * in progress, a backup that could not finish). `planChanged`: the user is back
  * from the plan page, so the server reads the plan again before it refuses.
  */
-export async function setComputerSpec(computerId: string, tier: ResourceTier, planChanged = false): Promise<Computer> {
+export async function setComputerSpec(computerId: string, size: ResourceTier | ComputerSize, planChanged = false): Promise<Computer> {
   if (!computerId) throw new Error('Computer ID is required');
   const { data } = await api.post<Computer>(
     `/api/v1/computers/${computerId}/spec`,
-    { tier },
+    typeof size === 'string' ? { tier: size } : { spec: size },
     { params: planChanged ? { plan_changed: true } : undefined, timeout: COMPUTER_MUTATION_TIMEOUT_MS },
   );
+  return data;
+}
+
+/**
+ * Move a whole computer. The server first backs it up and reports what the
+ * backup misses, which `getComputerMove` reads back; nothing moves until
+ * `goOnWithComputerMove`. A refusal is a 409 with a `{code, message}`: one for
+ * work running on it names its threads in `running`, which `stopRunning` stops
+ * first, and one for a computer out of reach (`source_unavailable`) says in
+ * `backup_at` which backup `fromBackup` would move from.
+ */
+export async function moveComputer(
+  computerId: string,
+  target: ComputerMoveTarget,
+  { fromBackup = false, stopRunning = false }: { fromBackup?: boolean; stopRunning?: boolean } = {},
+): Promise<ComputerMove> {
+  const { data } = await api.post<ComputerMove>(
+    `/api/v1/computers/${computerId}/move`,
+    { ...target, ...(fromBackup ? { from_backup: true } : {}), ...(stopRunning ? { stop_running: true } : {}) },
+    { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+/** The computer's last move, its report included; null when none was asked. */
+export async function getComputerMove(computerId: string): Promise<ComputerMove | null> {
+  const { data } = await api.get<ComputerMove | null>(`/api/v1/computers/${computerId}/move`);
+  return data ?? null;
+}
+
+export async function getComputerMoveNeeds(computerId: string): Promise<ComputerMoveNeeds> {
+  const { data } = await api.get<ComputerMoveNeeds>(`/api/v1/computers/${computerId}/move/needs`);
+  return data;
+}
+
+/** Go on from the report of `moveId`. `without` is how many unsaved files it said, which the user agreed to leave; one that changed since, or another move's, is refused (`not_ready`). */
+export async function goOnWithComputerMove(computerId: string, moveId: string, without: number, stopRunning = false): Promise<ComputerMove> {
+  const { data } = await api.post<ComputerMove>(
+    `/api/v1/computers/${computerId}/move/go`,
+    { move_id: moveId, without, ...(stopRunning ? { stop_running: true } : {}) },
+    { timeout: COMPUTER_MUTATION_TIMEOUT_MS },
+  );
+  return data;
+}
+
+/** Cancel a move while the computer itself has not changed. A workspace already moved stays where it went. */
+export async function cancelComputerMove(computerId: string, moveId: string): Promise<ComputerMove> {
+  const { data } = await api.delete<ComputerMove>(`/api/v1/computers/${computerId}/move`, { params: { move_id: moveId }, timeout: COMPUTER_MUTATION_TIMEOUT_MS });
   return data;
 }
 

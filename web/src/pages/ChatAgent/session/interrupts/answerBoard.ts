@@ -38,6 +38,8 @@ export interface ToolApprovalDecisionExtra {
   secondConfirmAcknowledged?: boolean;
   confirmedPayloadSha256?: string;
   elicitationResponses?: Record<string, ElicitationResponseEntry>;
+  // DALTON-HOOK(personal-integrations): allow forwarding pack approval card terms through ToolApprovalCard.
+  terms?: Record<string, unknown>;
 }
 
 export interface ApprovalClick extends ToolApprovalDecisionExtra {
@@ -46,6 +48,8 @@ export interface ApprovalClick extends ToolApprovalDecisionExtra {
   message?: string;
   // DALTON-HOOK(notify-routes): optional confirm_token for Dalton notify cards.
   confirmToken?: string;
+  /** The proposal as the approved card showed it, where its terms can change. */
+  terms?: Record<string, unknown>;
 }
 
 /**
@@ -233,7 +237,10 @@ function decisionOf(click: ApprovalClick): {
     extra.elicitation_responses = click.elicitationResponses;
   }
   if (click.approved) {
-    return { status: 'approved', reason: null, body: { type: 'approve', ...extra } };
+    const body: HitlDecisionBody = click.terms
+      ? { type: 'approve', overrides: { terms: click.terms }, ...extra }
+      : { type: 'approve', ...extra };
+    return { status: 'approved', reason: null, body };
   }
   const reason = click.message?.trim() || null;
   return {

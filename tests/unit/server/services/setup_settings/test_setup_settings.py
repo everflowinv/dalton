@@ -331,7 +331,7 @@ class TestRefresh:
 
         return MagicMock(
             sandbox=SandboxConfig(provider="docker"),
-            mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
+            mcp=MCPConfig(servers=[]),
             search_api="tavily",
         )
 
@@ -383,6 +383,23 @@ class TestRefresh:
             await apply.refresh()
         assert config.mcp is old_mcp
         assert "mcp.relay is not an MCP setting" in caplog.text
+
+    async def test_an_empty_mcp_section_takes_a_new_key_too(self, monkeypatch):
+        config = self._config()
+        old_mcp = config.mcp
+        # DALTON-HOOK(deployment-credentials): patch Dalton settings snapshot via _patch_snapshot
+        self._patch_snapshot(monkeypatch, {"TAVILY_API_KEY": "t"})
+        with (
+            patch.object(apply, "_current_config", return_value=config),
+            patch(
+                "harness.config.file_utils.load_agent_config",
+                return_value={"sandbox": {}, "search_api": "tavily", "mcp": {}},
+            ),
+            patch("harness.core.mcp_registry.follow_config", AsyncMock()) as follow,
+        ):
+            await apply.refresh()
+        assert config.mcp is not old_mcp
+        follow.assert_awaited_once()
 
     # DALTON-HOOK(deployment-credentials): patch Dalton settings snapshot via _patch_snapshot
     async def test_a_refresh_that_failed_partway_is_finished_by_the_next(self, monkeypatch):
@@ -856,7 +873,7 @@ class TestDaltonDeploymentSettingsHooks:
 
         cfg = SimpleNamespace(
             sandbox=SandboxConfig(provider="docker"),
-            mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
+            mcp=MCPConfig(servers=[]),
             search_api="tavily",
         )
         await apply._rebuild_config(cfg, {}, set())
@@ -914,7 +931,7 @@ class TestDaltonDeploymentSettingsHooks:
 
         cfg = SimpleNamespace(
             sandbox=SandboxConfig(provider="docker"),
-            mcp=MCPConfig(servers=[], tool_discovery_enabled=False),
+            mcp=MCPConfig(servers=[]),
             search_api="tavily",
         )
         monkeypatch.setattr(

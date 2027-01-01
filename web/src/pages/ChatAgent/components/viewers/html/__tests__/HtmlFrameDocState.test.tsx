@@ -1296,7 +1296,6 @@ describe('Desktop pending ArtifactCrumbs and linked-doc CommentTools parity', ()
           selectedFile="reports/a.html"
           isEditing={false}
           workspaceId="ws-1"
-          fileContent="<h1>A</h1>"
           fileMime="text/html"
           canEdit={false}
           onStartEdit={vi.fn()}

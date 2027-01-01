@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../lib/queryKeys';
+import { tradingPlanKeys } from '@/packs/finance/tradingPlans/keys';
 import { getTradingPermission, updateTradingPermission } from '../api/tradingPermission';
 import type { TradingPermission, TradingPermissionUpdate } from '../types/api';
 
@@ -33,6 +34,8 @@ export function useUpdateTradingPermission() {
   const queryClient = useQueryClient();
   const key = queryKeys.user.tradingPermission();
   return useMutation({
+    // One at a time, in the order picked, so the last pick is the one kept.
+    scope: { id: 'trading-permission' },
     mutationFn: (body: TradingPermissionUpdate) => updateTradingPermission(body),
     // A read already on its way left before the write and would land the
     // level from before over this answer, so it is dropped first.
@@ -48,6 +51,8 @@ export function useUpdateTradingPermission() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.mcp.all });
+      // A stricter level pauses the plans it no longer takes.
+      void queryClient.invalidateQueries({ queryKey: tradingPlanKeys.all });
     },
   });
 }

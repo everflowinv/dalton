@@ -7,7 +7,8 @@ import { api } from '@/api/client';
 import { isDaltonLocalAuth } from '@/config/daltonAuth'; // DALTON-HOOK(standalone-core): single 401 token refresh & retry for SSE streams in local auth mode
 import { authSessionCheck } from '@/lib/authResets';
 import { authGeneration, bearerTokenOf, getAuthHeaders, refreshAccessToken } from '@/lib/authToken';
-import { holdReload } from '@/lib/reloadHolds';
+import { sseEvent, sseReader, type SseFrame } from '@/lib/sse';
+import { holdPageLeave, holdReload } from '@/lib/reloadHolds';
 import { RUN_STREAM_BEAT_MS, watchStreamSilence, type StreamSilenceWatch } from '@/lib/streamSilence';
 import { noteIfSuspended } from '@/lib/accountSuspension';
 import { edgeBlockKind, edgeBlockMessage, noteEdgeBlock, type EdgeBlockKind } from '@/lib/edgeBlock';
@@ -50,13 +51,7 @@ export function parseRunIdFromContentLocation(
   if (!contentLocation) return null;
   const qIdx = contentLocation.indexOf('?');
   if (qIdx === -1) return null;
-  try {
-    const params = new URLSearchParams(contentLocation.slice(qIdx + 1));
-    const runId = params.get('run_id');
-    return runId && runId.length > 0 ? runId : null;
-  } catch {
-    return null;
-  }
+  return new URLSearchParams(contentLocation.slice(qIdx + 1)).get('run_id') || null;
 }
 
 /**
@@ -161,13 +156,7 @@ export async function streamFetch(
   // so the run_id can be latched before the first `metadata` event arrives.
   // Closes the reconnect race window between "clear stale run_id" and "new
   // turn's first metadata frame" (see useChatMessages.resumeWithHitlResponse).
-  if (onHeaders) {
-    try {
-      onHeaders(contentLocation);
-    } catch (e) {
-      console.warn('[api] onHeaders callback threw', e);
-    }
-  }
+  onHeaders?.(contentLocation);
   if (!res.ok) {
     // Handle 429 (rate limit) with structured detail
     if (res.status === 429) {
@@ -232,9 +221,7 @@ export async function streamFetch(
   }
 
   const reader = res.body!.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let ev: { id?: string; event?: string } = {};
+  const sse = sseReader();
   let silent = false;
   let silentOnReturn = false;
   const silence: StreamSilenceWatch | null = keptAlive
@@ -244,20 +231,14 @@ export async function streamFetch(
         void reader.cancel().catch(() => undefined);
       })
     : null;
-  const processLine = (line: string) => {
-    if (line.startsWith('id: ')) ev.id = line.slice(4).trim();
-    else if (line.startsWith('event: ')) ev.event = line.slice(7).trim();
-    else if (line.startsWith('data: ')) {
-      try {
-        const d = JSON.parse(line.slice(6));
-        if (ev.event) d.event = ev.event;
-        if (ev.id != null) d._eventId = parseInt(ev.id, 10) || ev.id;
-        onEvent(d);
-      } catch (e: unknown) {
-        console.warn('[api] SSE parse error', e, line);
-      }
-      ev = {};
-    } else if (line.trim() === '') ev = {};
+  // Not a loop in the reader's own scope, where the last frame would stay in
+  // memory through every keepalive after it, however large it was.
+  const processFrame = (frame: SseFrame) => {
+    try {
+      onEvent(sseEvent(frame));
+    } catch (e: unknown) {
+      console.warn('[api] SSE parse error', e, frame.data);
+    }
   };
 
   let disconnected = false;
@@ -267,13 +248,11 @@ export async function streamFetch(
       const { done, value } = await reader.read();
       if (done) break;
       silence?.heard();
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      lines.forEach(processLine);
+      sse.read(value)?.forEach(processFrame);
+      sse.take()?.forEach(processFrame);
     }
-    // Process any remaining buffer
-    buffer.split('\n').forEach(processLine);
+    sse.end();
+    sse.take()?.forEach(processFrame);
   } catch (error: unknown) {
     // An AbortController.abort() on the reader (the user hit stop) surfaces as
     // AbortError (a DOMException — match on name, not instanceof Error). This
@@ -287,7 +266,7 @@ export async function streamFetch(
       // lost." — neither reliably contains "network", so the old substring guard
       // re-threw it and surfaced a dead-end error banner with no reconnect. Per
       // the Streams/Fetch spec, reader.read() only rejects with a TypeError on a
-      // transport-level network error; the loop body (decode/split/processLine,
+      // transport-level network error; the loop body (read/processFrame,
       // which guards its own JSON.parse) won't otherwise throw one. So treat any
       // TypeError here as a dropped stream and route it into the reconnect path.
       console.warn('[api] Stream interrupted (transport error):', error.message);
@@ -326,6 +305,9 @@ export async function postSSEStream(
   // never start, so the caller learns of it only with the first frame past a
   // hold, which is the one setup frame sent ahead of the run's row.
   const release = holdReload();
+  // A message held behind a move or a /compact is saved nowhere yet, and a
+  // closed tab drops it, so the browser asks first.
+  let releasePage = () => {};
   let runLocation: string | null = null;
   try {
     // DALTON-HOOK(standalone-core): abort send if account switched while fetching auth headers
@@ -341,11 +323,19 @@ export async function postSSEStream(
     let duplicate: Record<string, unknown> | null = null;
     const onEvent = (event: Record<string, unknown>) => {
       if (event.event === 'metadata' || event.event === 'steering_accepted') release();
-      // DALTON-HOOK(antigravity-series): gate onRunIdResolved on unified stream run-admission check (blocks refusal and unstarted retry/error frames without run_id)
-      if (isStreamRunAdmissionEvent(event)) {
-        const runId = parseRunIdFromContentLocation(runLocation);
-        if (runId && onRunIdResolved) onRunIdResolved(runId, parseThreadIdFromContentLocation(runLocation));
-        runLocation = null;
+      if (event.event === 'turn_held') {
+        if (event.status === 'held') {
+          releasePage();
+          releasePage = holdPageLeave();
+        }
+      } else {
+        releasePage();
+        // DALTON-HOOK(antigravity-series): gate onRunIdResolved on unified stream run-admission check (blocks refusal and unstarted retry/error frames without run_id)
+        if (isStreamRunAdmissionEvent(event)) {
+          const runId = parseRunIdFromContentLocation(runLocation);
+          if (runId && onRunIdResolved) onRunIdResolved(runId, parseThreadIdFromContentLocation(runLocation));
+          runLocation = null;
+        }
       }
       if (event.event === 'error' && event.code === 'duplicate_request') {
         duplicate = event;
@@ -375,6 +365,7 @@ export async function postSSEStream(
     return result;
   } finally {
     release();
+    releasePage();
   }
 }
 

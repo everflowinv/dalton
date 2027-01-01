@@ -26,7 +26,7 @@ _ARCHIVE_CONTENT_TYPE = "application/zip"
 
 def build_team_skill_key(team_skill_id: str, content_hash: str) -> str:
     """Build the per-install ``team-skills/<team_skill_id>/<hex>.zip`` key."""
-    if not skill_archive_storage._USER_ID_RE.match(team_skill_id):
+    if not skill_archive_storage._OWNER_ID_RE.match(team_skill_id):
         raise skill_archive_storage.SkillArchiveStorageError(
             f"Refusing to build storage key for unsafe team_skill_id: {team_skill_id!r}"
         )

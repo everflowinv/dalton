@@ -33,7 +33,7 @@ export default function ConfirmDeleteDialog({ open, onOpenChange, onConfirm, aut
             {t('automation:recycleConfirm', { name: automationName })}
           </DialogDescription>
         </DialogHeader>
-        <DialogFooter className="gap-2 sm:gap-0">
+        <DialogFooter>
           <Button
             variant="ghost"
             onClick={() => onOpenChange(false)}

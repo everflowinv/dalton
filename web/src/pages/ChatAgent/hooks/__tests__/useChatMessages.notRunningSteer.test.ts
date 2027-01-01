@@ -12,7 +12,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
 import { act, waitFor } from '@testing-library/react';
-import { renderHookWithProviders } from '@/test/utils';
+import { deferred, renderHookWithProviders } from '@/test/utils';
 import type { Speed } from '@/types/api';
 
 // ---------------------------------------------------------------------------
@@ -86,11 +86,6 @@ const mockCreateThread = createThreadWithTitle as Mock;
 
 type OnEvent = (e: Record<string, unknown>) => void;
 
-interface Deferred<T> {
-  promise: Promise<T>;
-  resolve: (v: T) => void;
-}
-
 function notRunning(): Error {
   return Object.assign(new Error('The turn has ended.'), {
     status: 409,
@@ -100,14 +95,6 @@ function notRunning(): Error {
 
 function refusal(code: string): Error {
   return Object.assign(new Error('Refused.'), { status: 409, errorInfo: { code, message: 'Refused.' } });
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
-  });
-  return { promise, resolve };
 }
 
 describe('useChatMessages: a steer the server refuses as not_running', () => {

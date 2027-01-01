@@ -12,9 +12,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Eye, EyeOff, Layers, MessageSquare, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Layers, MessageSquare, Trash2 } from 'lucide-react';
 
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useToast } from '@/components/ui/use-toast';
 import { INTERVAL_LABEL } from '@/lib/bars';
 import { useLocale } from '@/hooks/useLocale';
@@ -186,9 +188,9 @@ function ListRow({ entry, actions }: { entry: ChartLayerEntry; actions: LayerAct
           <span className="shrink-0 text-[0.6875rem] text-[var(--color-text-tertiary)]">{t('marketView:layers.hidden')}</span>
         )}
         {asOf && <span className="shrink-0 text-[0.6875rem] text-[var(--color-text-tertiary)]" style={MONO}>{asOf}</span>}
-        <ChevronDown size={12} className={cn('shrink-0 text-[var(--color-text-tertiary)] transition-transform', open && 'rotate-180')} />
+        <FoldArrow open={open} className="size-3 text-[var(--color-text-tertiary)]" />
       </button>
-      {open && <div className="mt-2 pl-4"><LayerDetail entry={entry} actions={actions} /></div>}
+      <Disclosure open={open} className="pt-2 pl-4"><LayerDetail entry={entry} actions={actions} /></Disclosure>
     </li>
   );
 }
@@ -199,12 +201,11 @@ function ListRow({ entry, actions }: { entry: ChartLayerEntry; actions: LayerAct
  * no hover, so a tap is the click.
  */
 function ChipPopover({
-  chipClassName, chipContent, children, contentClassName, layerId,
+  chipClassName, chipContent, children, layerId,
 }: {
   chipClassName: string;
   chipContent: React.ReactNode;
   children: React.ReactNode;
-  contentClassName?: string;
   /** The layer whose title the chip shows; marks the chip for the snapshot's render report. */
   layerId?: string;
 }): React.ReactElement {
@@ -269,7 +270,7 @@ function ChipPopover({
         onInteractOutside={(e) => { if (chip.current?.contains(e.target as Node)) e.preventDefault(); }}
         onPointerEnter={stopTimer}
         onPointerLeave={() => { if (!pinned) later(false, HOVER_CLOSE_MS); }}
-        className={cn('w-80 border-[var(--color-shell-edge,var(--color-border-muted))] p-3', contentClassName)}
+        className="w-80 border-[var(--color-shell-edge,var(--color-border-muted))] p-3"
       >
         {children}
       </PopoverContent>
@@ -324,7 +325,6 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
     >
       {folded ? (
         <ChipPopover
-          contentClassName="w-80"
           chipClassName={CHIP_CLASS}
           chipContent={(
             <>
@@ -364,5 +364,3 @@ export function ChartLayerLegend({ chartKey, className }: ChartLayerLegendProps)
     </div>
   );
 }
-
-export default ChartLayerLegend;

@@ -558,6 +558,9 @@ def load_extractor():
         tried.append(str(root))
         target = root / "extract.py"
         if target.exists():
+            root_str = str(root)
+            if root_str not in sys.path:
+                sys.path.insert(0, root_str)
             spec = importlib.util.spec_from_file_location("pptx_extract", target)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)

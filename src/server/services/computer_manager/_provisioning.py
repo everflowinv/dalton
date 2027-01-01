@@ -8,7 +8,7 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Collection
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime
@@ -59,6 +59,7 @@ from src.config.features import is_feature_enabled_system  # DALTON-HOOK(browser
 from src.server.services import browser_settings, browser_view, toolset
 from src.server.services.computer_usage.events import note_start_path
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.idle_policy import use_now
 from src.server.ports.workspace_layout import (
     layout_from_binding,
     WorkspaceLayoutUnavailable,
@@ -599,8 +600,6 @@ class ProvisioningMixin:
         *,
         tier: str | None = None,
         auto_stop_minutes: int | None = None,
-        ws_version: int | None,
-        kick_discovery: bool,
         post_init: "Callable[[Session], Any]",
         core_config: Any,
         expected_previous_sandbox_id: str | None = None,
@@ -610,8 +609,7 @@ class ProvisioningMixin:
 
         Earlier publication looks stale and can trigger retirement mid-restore,
         removing the cleanup handle and orphaning a billed sandbox. Discovery also
-        requires publication for its liveness gate. ws_version=None forces MCP
-        resolution; failures and cancellation before the bind must destroy the
+        requires publication for its liveness gate. Failures and cancellation before the bind must destroy the
         partial provision. After it the row names the sandbox, which is kept
         unless the restore could not guard the next backup.
         ``core_config`` has no default: the sandbox is built on the provider it
@@ -634,7 +632,7 @@ class ProvisioningMixin:
 
             # Install before asset sync so codegen includes user-server wrappers.
             resolved_mcp = await self._apply_session_mcp(
-                binding, user_id, session, ws_version=ws_version
+                binding, user_id, session, ws_version=None
             )
             self._freeze_tool_view(binding.computer_id, workspace_id, session)
 
@@ -696,7 +694,7 @@ class ProvisioningMixin:
             # Now a marker permits clearing it; absent a marker, retry the restore.
             await self._maybe_restore_files(binding, session.sandbox)
 
-            if kick_discovery and resolved_mcp is not None:
+            if resolved_mcp is not None:
                 view = self.tool_view(session, workspace_id)
                 self._kick_mcp_discovery(
                     binding,
@@ -780,9 +778,7 @@ class ProvisioningMixin:
         # Warm-path recovery may lack user_id. Use the NOT NULL row owner or
         # provisioning resolves the owner's MCP/OAuth tier as empty.
         user_id = user_id or (workspace or {}).get("user_id")
-        # The sandbox being replaced is gone or about to be, so the mirror is
-        # what the new one restores from and what its tier has to fit.
-        tier = await self._entitled_tier(binding, user_id, mirror_only=True)
+        tier = await self._entitled_tier(binding, user_id)
         always_on = await self._entitled_always_on(binding, user_id)
         auto_stop_minutes = 0 if always_on else None
 
@@ -816,8 +812,6 @@ class ProvisioningMixin:
             user_id,
             tier=tier,
             auto_stop_minutes=auto_stop_minutes,
-            ws_version=None,
-            kick_discovery=True,
             post_init=_post_init,
             core_config=core_config,
             expected_previous_sandbox_id=previous_sandbox_id,
@@ -827,7 +821,7 @@ class ProvisioningMixin:
         # a spec change settles failed and reverts the tier over a machine
         # already built at the target size.
         try:
-            await update_workspace_activity(workspace_id)
+            await update_workspace_activity(workspace_id, use=use_now())
         except Exception as e:
             logger.warning(
                 f"Recovered workspace {workspace_id} but could not stamp activity: {e}"
@@ -873,6 +867,8 @@ class ProvisioningMixin:
         held_folder: str | None = None,
         routine: bool = False,
         last_copy: bool = False,
+        whole_history: bool = False,
+        leaving: Collection[str] | None = None,
     ) -> bool:
         """Always fence backups: sync_to_db overwrites the durable file copy.
 
@@ -892,7 +888,10 @@ class ProvisioningMixin:
         signature and stop mirroring turns at all. ``routine`` is a backup the
         computer's switch governs, and ``last_copy`` one that is all that
         is kept (both ``sync_to_db``): nothing it leaves out may be let go, a
-        history past its limit included."""
+        history past its limit included. ``whole_history`` takes the histories
+        of any size, for a move. ``leaving`` are the paths the owner agreed it
+        may leave behind; given, any other file left out is reported, those a
+        backup never takes included."""
         binding = None
         if computer_id is None:
             binding = await self.resolve_binding(workspace_id)
@@ -966,6 +965,7 @@ class ProvisioningMixin:
                     ),
                     routine=routine,
                     last_copy=last_copy,
+                    whole_history=whole_history,
                 )
         except WorkspaceFolderMoving as e:
             message = f"Folder of workspace {workspace_id} is moving; not backed up this pass"
@@ -997,7 +997,9 @@ class ProvisioningMixin:
         # workspace has to stay up holding it until an operator gives it a
         # transfer path that fits. The message names paths because a count
         # gives the user nothing to act on.
-        at_risk = result.unsaved if last_copy else result.at_risk
+        at_risk = result.unsaved if last_copy or leaving is not None else result.at_risk
+        if leaving:
+            at_risk = [f for f in at_risk if f.path not in leaving]
         if at_risk:
             message = (
                 f"File backup for {workspace_id} left {len(at_risk)} "
@@ -1177,11 +1179,8 @@ class ProvisioningMixin:
     async def _ensure_workspace_dirs(
         self, workspace_id: str, sandbox: Any, dir_name: Optional[str]
     ) -> None:
-        make_dirs = getattr(sandbox, "_ensure_workspace_dirs", None)
-        if make_dirs is None:
-            return
         try:
-            await make_dirs(dir_name)
+            await sandbox._ensure_workspace_dirs(dir_name)
         except Exception as e:
             logger.warning(f"Folder setup failed for {workspace_id}: {e}")
 
@@ -1614,7 +1613,7 @@ class ProvisioningMixin:
         # meanwhile stopped.
         owns_claim = binding.start_claim is None
         if owns_claim:
-            with computer_cause("rebuild"):
+            with computer_cause("rebuild", use=use_now()):
                 claimed = await try_claim_computer_for_start(
                     binding.computer_id,
                     from_status="running",
@@ -1696,7 +1695,7 @@ class ProvisioningMixin:
                 await self._end_replaced_usage_run(binding.computer_id, old_sandbox_id)
 
                 core_config = self._core_config_for(binding)
-                with computer_cause("rebuild"):
+                with computer_cause("rebuild", use=use_now()):
                     new_session = await self._recover_sandbox(binding, user_id, core_config)
             except (Exception, asyncio.CancelledError):
                 # stopped permits recovery from the backup; error would block starts.

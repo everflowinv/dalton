@@ -1218,6 +1218,50 @@ async def read_route_oauth_connection(
     return {**merged, "source": CREDENTIAL_SCOPE_TEAM} if merged is not None else None
 
 
+async def read_route_subscription_usage(
+    user_id: str,
+    provider: str,
+    *,
+    fetch: Any,
+    get_connection: Any = get_oauth_connection,
+) -> Any:
+    """Apply personal/team scope rules to ``GET /api/v1/oauth/{key}/usage``.
+
+    - Single-user mode or a usable personal connection: delegates directly to
+      ``fetch(user_id, provider)`` so the owner sees their own usage with
+      ``account_id``.
+    - Team-shared account (explicit team route, or personal/general route
+      falling back to the team row): only admins may read usage, and the
+      returned reading strips ``account_id`` (``None``). Non-admins get
+      ``None`` (the endpoint's existing "no usage" response).
+    """
+    if not is_dalton_auth_enabled():
+        return await fetch(user_id, provider)
+
+    owner, scope = resolve_route_credential_target(user_id)
+    if scope == CREDENTIAL_SCOPE_TEAM:
+        if not await is_caller_admin_for_credential_details(user_id):
+            return None
+        with oauth_owner_context(owner):
+            usage = await fetch(owner, provider)
+        return usage.model_copy(update={"account_id": None}) if usage is not None else None
+
+    personal = await get_connection(user_id, provider, owner_user_id=user_id)
+    if personal is not None and personal.get("needs_reauth_at") is None:
+        with oauth_owner_context(user_id):
+            return await fetch(user_id, provider)
+
+    team = await get_connection(user_id, provider, owner_user_id=TEAM_CREDENTIAL_OWNER_ID)
+    if team is not None and team.get("needs_reauth_at") is None:
+        if not await is_caller_admin_for_credential_details(user_id):
+            return None
+        with oauth_owner_context(TEAM_CREDENTIAL_OWNER_ID):
+            usage = await fetch(TEAM_CREDENTIAL_OWNER_ID, provider)
+        return usage.model_copy(update={"account_id": None}) if usage is not None else None
+
+    return None
+
+
 async def merge_route_api_keys_view(
     user_id: str,
     view: dict[str, Any],

@@ -675,6 +675,12 @@ settings:
     cos: excluded:一次性提示标记，由系统维护
     profiles: [everflow, core]
 
+  - key: user_preferences.other_preference.computer_readiness
+    stored_in: user_preferences.other_preference.computer_readiness
+    web_entry: 设置 → 电脑 → 就绪档位（本产品隐藏「电脑」设置页，仅跟随默认档位）
+    cos: excluded:上游电脑空闲休眠档位，本产品隐藏该设置页，不在对话中修改
+    profiles: [everflow, core]
+
   # ===========================================================================
   # 5. 对话线程设置（conversation_threads，ThreadUpdateRequest / Visibility / Share）
   # ===========================================================================

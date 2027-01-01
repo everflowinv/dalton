@@ -147,15 +147,6 @@ function landSend(...messages: Record<string, unknown>[]) {
 const instruction = (context: Record<string, unknown>[]) =>
   context.find((entry) => entry.type === 'skills')?.instruction as string;
 
-beforeAll(() => {
-  if (!Element.prototype.scrollTo) {
-    Element.prototype.scrollTo = (() => {}) as typeof Element.prototype.scrollTo;
-  }
-  if (!Element.prototype.scrollIntoView) {
-    Element.prototype.scrollIntoView = (() => {}) as typeof Element.prototype.scrollIntoView;
-  }
-});
-
 beforeEach(() => {
   resetChatState();
   handoff.readyWithRow = [];
@@ -244,15 +235,13 @@ describe("ChatView: the welcome flow's opening turn", () => {
 });
 
 /**
- * What the chat's send was handed before the flow sent through Home's route
- * state, recorded from the kickoff branch it replaced, for the same inputs
- * the flow now builds the state from. Four things differ, each on purpose:
- * a screenshot's size is the bytes it holds, not its data URL's length; a
- * hidden opener sends no bubble's record of its files, which it never drew;
- * the composer's Subagents pick rides the send, where it was dropped; and each
- * file goes as the id of its staged upload, not its bytes.
+ * What the chat's send is handed for the state the welcome flow builds. A
+ * screenshot's size is the bytes it holds, not its data URL's length; a
+ * hidden opener sends no bubble's record of its files, since it draws none;
+ * the composer's Subagents pick rides the send; and each file goes as the id
+ * of its staged upload, not its bytes.
  */
-describe("ChatView: the welcome flow's opening turn, as it went out before", () => {
+describe("ChatView: the welcome flow's opening turn", () => {
   const SKILL_TAIL =
     "This is the user's first conversation, right after onboarding. " +
     'Their investing profile is in your system prompt; do not ask for it again.';
@@ -343,7 +332,7 @@ describe("ChatView: the welcome flow's opening turn, as it went out before", () 
         { type: 'image', attachment_id: 'att-s1', description: 'positions.jpg' },
         { type: 'image', attachment_id: 'att-chart', description: 'chart.png' },
       ],
-      // Was the chart's record, for a bubble a hidden opener does not draw.
+      // No record of the chart: a hidden opener draws no bubble.
       null,
       {
         model: 'model-x',

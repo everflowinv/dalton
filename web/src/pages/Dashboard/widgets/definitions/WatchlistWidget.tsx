@@ -6,15 +6,8 @@ import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { WatchlistConfigSchema } from '../framework/configSchemas';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import {
-  serializeQuoteRowsToMarkdown,
-  serializeQuoteRowToMarkdown,
-} from '../framework/snapshotSerializers';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
-import { formatSignedPct2 } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
-import { watchlistQuoteRow } from '../../hooks/useWatchlistData';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
@@ -23,6 +16,7 @@ import {
   WatchlistRowItem,
   WatchlistTable,
 } from './_holdingsPrimitives';
+import { watchlistExporters } from './_holdingsExport';
 
 type WatchlistConfig = Record<string, never>;
 
@@ -31,47 +25,13 @@ function WatchlistWidget({ instance }: WidgetRenderProps<WatchlistConfig>) {
   const { watchlist, watchlistHandlers, marketStatus } = useDashboardContext();
   const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('watchlist', watchlist);
 
-  // Register snapshot exporters: full table + per-row.
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so full watchlist export includes extended-hours quotes.
-      const rows = watchlist.rows.map((r) => watchlistQuoteRow(r, marketStatus));
-      const body = serializeQuoteRowsToMarkdown(rows);
-      const text = wrapWidgetContext('watchlist.list', { count: rows.length }, body);
-      return {
-        widget_type: 'watchlist.list',
-        widget_id: instance.id,
-        label: t('dashboard:widgets.watchlist.title') + ' · ' + rows.length,
-        description: rows.length ? t('dashboard:widgets.context.symbols', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { rows },
-      };
-    },
-    rows: (rowId: string) => {
-      const row = watchlist.rows.find((r) => (r.watchlist_item_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so watchlistQuoteRow exports
-      // the settled close and regular change alongside the pre/post-market price and move from getExtendedHoursInfo.
-      const cleaned = watchlistQuoteRow(row, marketStatus);
-      const body = serializeQuoteRowToMarkdown(cleaned);
-      const text = wrapWidgetContext('watchlist.list/row', { symbol: row.symbol }, body);
-      const labelPct = cleaned.changePercent;
-      return {
-        widget_type: 'watchlist.list/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && labelPct !== undefined
-            ? ` · ${formatSignedPct2(labelPct)}`
-            : ''),
-        description: t('dashboard:widgets.watchlist.title'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: cleaned },
-      };
-    },
-  });
+  useWidgetContextExport(
+    instance.id,
+    watchlistExporters(watchlist.rows, {
+      // DALTON-HOOK(extended-hours-quotes): pass marketStatus so exported quotes carry pre/post/overnight fields
+      widgetType: 'watchlist.list', instanceId: instance.id, title: t('dashboard:widgets.watchlist.title'), marketStatus, t,
+    }),
+  );
 
   return (
     <div className="widget-term dash-fill">

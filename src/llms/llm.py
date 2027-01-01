@@ -17,6 +17,7 @@ from langchain_qwq import ChatQwen
 
 from . import claude_code, env_isolation
 from .client_copy import mark_speed
+from .connections import share_connections
 from .endpoints import anthropic_sdk_base_url, is_official_openai_endpoint, same_endpoint
 from .model_spec import (
     ModelSpec,
@@ -1304,13 +1305,16 @@ class LLM:
             }
         return client_args
 
-    def _hold_params_to_egress(self, params: dict, family: str) -> None:
+    def _set_connections(self, params: dict, family: str, *, allow_shared: bool = True) -> None:
         """Send every request of the client ``params`` builds through the egress
-        transport. Applied last, so nothing in ``parameters`` can swap it out."""
+        transport, or with no hold on it, over the connections its kind shares.
+        Applied last, so nothing in ``parameters`` can swap the hold out."""
         # DALTON-HOOK(team-credentials): also disable HTTP redirects across all SDKs
         # when follow_redirects is False (team-shared BYOK credentials), even outside
         # platform egress mode.
         if self.egress_transport is None and self.follow_redirects:
+            if allow_shared:
+                share_connections(params, family)
             return
         _drop_connection_params(params, self.model)
         transport = self.egress_transport(family) if self.egress_transport is not None else None
@@ -1407,7 +1411,7 @@ class LLM:
             existing_mk = params.get("model_kwargs") or {}
             params["model_kwargs"] = {**existing_mk, "prompt_cache_key": cache_key}
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return params
 
     def _get_openai_llm(self, cache_key: str | None = None):
@@ -1473,7 +1477,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatDeepSeek(**params)
 
     def _get_openrouter_llm(self):
@@ -1503,7 +1507,7 @@ class LLM:
         if merged_headers:
             params["default_headers"] = merged_headers
 
-        self._hold_params_to_egress(params, "openrouter")
+        self._set_connections(params, "openrouter")
         return ChatOpenRouterClient(**params)
 
     def _get_glm_llm(self):
@@ -1532,7 +1536,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatZai(**params)
 
     def _get_qwq_llm(self):
@@ -1553,7 +1557,7 @@ class LLM:
         if self.extra_body:
             params["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "openai")
+        self._set_connections(params, "openai")
         return ChatQwen(**params)
 
     def _get_anthropic_llm(self):
@@ -1603,7 +1607,7 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "anthropic")
+        self._set_connections(params, "anthropic")
         if not is_oauth:
             return ChatAnthropic(**params)
         # DALTON-HOOK(claude-oauth): use the subscription credential and Dalton's OAuth client.
@@ -1645,7 +1649,7 @@ class LLM:
         if self.extra_body:
             params.setdefault("model_kwargs", {})["extra_body"] = self.extra_body
 
-        self._hold_params_to_egress(params, "gemini")
+        self._set_connections(params, "gemini")
         return ChatGoogleGenerativeAI(**params)
 
 

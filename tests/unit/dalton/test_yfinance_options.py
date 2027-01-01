@@ -798,7 +798,7 @@ class TestOptionsMcpServerFallback:
             patch.object(mcp_yf_opts, "_make_ticker", new=factory),
         ):
             result = await mod.get_options_snapshot(
-                "O:NVDA261211P00140000,O:NVDA261218P00140000"
+                ["O:NVDA261211P00140000", "O:NVDA261218P00140000"]
             )
 
         assert "error" not in result
@@ -874,7 +874,7 @@ class TestOptionsMcpServerFallback:
             patch.object(mcp_yf_opts, "_make_ticker", new=factory),
         ):
             chain_err = await mod.get_options_chain("NVDA")
-            snap_err = await mod.get_options_snapshot("O:NVDA261211P00140000")
+            snap_err = await mod.get_options_snapshot(["O:NVDA261211P00140000"])
             prices_err = await mod.get_options_prices(
                 "O:NVDA261211P00140000", "2026-12-08", "2026-12-11", interval="1day"
             )

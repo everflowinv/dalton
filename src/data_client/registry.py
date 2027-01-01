@@ -27,11 +27,9 @@ from .financial_data_provider import FinancialDataProvider
 if TYPE_CHECKING:
     from market_protocol.routing import Ruleset
 
-logger = logging.getLogger(__name__)
+    from .market_data_provider import MarketDataProvider
 
-# ---------------------------------------------------------------------------
-# Availability checks
-# ---------------------------------------------------------------------------
+logger = logging.getLogger(__name__)
 
 
 def _langalpha_data_available() -> bool:
@@ -58,11 +56,6 @@ def _yfinance_available() -> bool:
 
 def _tickertick_available() -> bool:
     return True  # free, keyless API
-
-
-# ---------------------------------------------------------------------------
-# Async source constructors
-# ---------------------------------------------------------------------------
 
 
 async def _build_langalpha_data_source() -> MarketDataSource:
@@ -134,10 +127,7 @@ async def _build_tushare_news_source() -> NewsDataSource:
     return LangAlphaDataCnNewsSource(await get_langalpha_data_client())
 
 
-# ---------------------------------------------------------------------------
 # Source registries — map config name → (availability_check, async_constructor)
-# ---------------------------------------------------------------------------
-
 _SOURCE_REGISTRY: dict[str, tuple[Any, Any]] = {
     "langalpha-data": (_langalpha_data_available, _build_langalpha_data_source),
     "tushare": (_langalpha_data_available, _build_tushare_source),
@@ -285,10 +275,6 @@ def news_article_owners(article_id: str) -> list[str]:
         if spec.owns_article is not None and spec.owns_article(article_id)
     ]
 
-# ---------------------------------------------------------------------------
-# Market data provider factory
-# ---------------------------------------------------------------------------
-
 
 RULESET_PATH_ENV = "DATA_ROUTING_RULESET"
 
@@ -360,12 +346,12 @@ def _load_routing_table():
     return RoutingTable(ruleset)
 
 
-_market_data_provider: MarketDataSource | None = None
+_market_data_provider: MarketDataProvider | None = None
 _market_data_provider_lock = asyncio.Lock()
 
 
-async def get_market_data_provider() -> MarketDataSource:
-    """Return the active :class:`MarketDataSource` singleton.
+async def get_market_data_provider() -> MarketDataProvider:
+    """Return the active :class:`MarketDataProvider` singleton.
 
     Builds an ordered chain from ``market_data.providers`` in config.yaml.
     Each provider that passes its availability check is included.
@@ -430,13 +416,6 @@ async def get_market_data_provider() -> MarketDataSource:
         return _market_data_provider
 
 
-# Backward-compatible alias
-get_price_provider = get_market_data_provider
-
-# ---------------------------------------------------------------------------
-# News data provider factory
-# ---------------------------------------------------------------------------
-
 _news_data_provider = None
 _news_data_provider_lock = asyncio.Lock()
 
@@ -478,10 +457,6 @@ async def get_news_data_provider():
         _news_data_provider = NewsDataProvider(entries)
         return _news_data_provider
 
-
-# ---------------------------------------------------------------------------
-# Named single-source access (for providers targeted directly, e.g. TickerTick)
-# ---------------------------------------------------------------------------
 
 _news_sources: dict[str, NewsDataSource] = {}
 _news_sources_lock = asyncio.Lock()
@@ -530,10 +505,6 @@ async def get_ticker_news_source(name: str) -> NewsDataSource:
         chain = NewsDataProvider([])
     return chain.led_by(NewsEntry(name, source, markets))
 
-
-# ---------------------------------------------------------------------------
-# Financial data provider factory
-# ---------------------------------------------------------------------------
 
 _financial_data_provider: FinancialDataProvider | None = None
 _financial_data_provider_lock = asyncio.Lock()
@@ -586,20 +557,6 @@ async def get_financial_data_provider() -> FinancialDataProvider:
             )
 
         if _langalpha_data_available():
-            from .langalpha_data import get_langalpha_data_client
-            from .langalpha_data.market_intel_source import LangAlphaDataMarketIntelSource
-
-            client = await get_langalpha_data_client()
-            intel = LangAlphaDataMarketIntelSource(client)
-            logger.debug(
-                "financial_data.source.registered | name=langalpha-data (MarketIntelSource)"
-            )
-        else:  # DALTON-HOOK(options-yfinance-fallback)
-            from .options_fallback import build_options_fallback_intel
-            intel = build_options_fallback_intel()
-
-        if _langalpha_data_available():
-            # CN fundamentals come from LangAlpha Data (vendor: Tushare).
             from .financial_data_provider import (
                 MarketRoute,
                 RoutedFinancialSource,
@@ -614,8 +571,10 @@ async def get_financial_data_provider() -> FinancialDataProvider:
                 screens_cn,
             )
             from .langalpha_data.directory import attach_names
+            from .langalpha_data.market_intel_source import LangAlphaDataMarketIntelSource
 
             client = await get_langalpha_data_client()
+            # CN fundamentals come from LangAlpha Data (vendor: Tushare).
             financial = RoutedFinancialSource(
                 default=financial,
                 by_market={"cn": MarketRoute(
@@ -626,15 +585,21 @@ async def get_financial_data_provider() -> FinancialDataProvider:
                 default_name=financial_name,
             )
             intel = RoutedMarketIntelSource(
-                default=intel,
+                default=LangAlphaDataMarketIntelSource(client),
                 by_market={"cn": MarketRoute(
                     LangAlphaDataCnIntelSource(client), claims_option=is_cn_option, name="tushare",
                 )},
                 default_name="langalpha-data",
             )
             logger.debug(
+                "financial_data.source.registered | name=langalpha-data (MarketIntelSource)"
+            )
+            logger.debug(
                 "financial_data.source.registered | name=langalpha-data (cn routing)"
             )
+        else:  # DALTON-HOOK(options-yfinance-fallback)
+            from .options_fallback import build_options_fallback_intel
+            intel = build_options_fallback_intel()
 
         _financial_data_provider = FinancialDataProvider(
             financial=financial, intel=intel

@@ -95,9 +95,9 @@ describe('an order as a row', () => {
       attempt({ attempt_id: 'staged', mode: 'staged', action: 'stage' }),
       attempt({ attempt_id: 'live', mode: 'live' }),
     ]);
-    expect(row()).toHaveTextContent('paper');
-    expect(row('staged')).toHaveTextContent('staged');
-    expect(row('live')).not.toHaveTextContent('live');
+    expect(row()).toHaveTextContent('Paper');
+    expect(row('staged')).toHaveTextContent('Staged');
+    expect(row('live')).not.toHaveTextContent('Live');
   });
 
   it('keeps a venue the reader would not assume, and drops the zeros a column pads with', () => {
@@ -283,6 +283,11 @@ describe('a call about another order', () => {
     expect(row('ending')).toHaveTextContent('Cancellation sent');
     expect(row('ended')).toHaveTextContent('Change to 12 at $175.00 sent');
     expect(row('ended')).not.toHaveTextContent('Cancellation sent');
+  });
+
+  it('says both prices of a change that set both', () => {
+    const row = draw([attempt({ status: 'working', is_open: true, amendments: [amended('replace', { qty: '12', limit_price: '175', stop_price: '176' })] })]);
+    expect(row()).toHaveTextContent('Change to 12 at $175.00 (stop $176.00) sent');
   });
 });
 

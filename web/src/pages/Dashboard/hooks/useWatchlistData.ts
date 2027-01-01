@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useToast } from '@/components/ui/use-toast';
 import { addWatchlistItem, deleteWatchlistItem, type AddWatchlistItemPayload } from '../utils/watchlistItems';
 import { watchlistItemsQuery, watchlistsQuery } from '@/packs/finance/hooks/membershipQueries';
+import { useQuotes, snapshotToStockPrice, type UseQuotesOptions } from '@/lib/quotes';
 import { isPrivateInstrument } from '@/packs/finance/dalton/privateInstrument'; // DALTON-HOOK(private-ticker-quotes)
-import { useQuotes, snapshotToStockPrice } from '@/lib/quotes';
 import { quoteCurrency } from '@/lib/bars/exchanges';
 import {
   buildSerializedQuoteRow,
@@ -67,7 +67,8 @@ export function watchlistQuoteRow(r: WatchlistRow, marketStatus?: MarketStatusDa
   return buildSerializedQuoteRow(r.symbol, currency, deriveQuoteDisplay(r, marketStatus));
 }
 
-interface ApiError {
+/** A rejected call as the watchlist and portfolio toasts read it. */
+export interface ApiError {
   response?: {
     status?: number;
     data?: {
@@ -84,7 +85,7 @@ interface ApiError {
  * Used by both Dashboard and MarketView sidebar.
  * Refactored to use TanStack Query for optimal polling and caching.
  */
-export function useWatchlistData() {
+export function useWatchlistData({ followTicks }: Pick<UseQuotesOptions, 'followTicks'> = {}) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -113,6 +114,7 @@ export function useWatchlistData() {
     staleTime: 1000 * 30,
     refetchInterval: 60000,
     enabled: symbols.length > 0, // DALTON-HOOK(private-ticker-quotes)
+    followTicks,
   });
 
   const rows = useMemo<WatchlistRow[]>(() => {
@@ -213,9 +215,14 @@ export function useWatchlistData() {
       } catch (e: unknown) {
         const err = e as ApiError;
         console.error('Delete watchlist item failed:', err?.response?.status, err?.response?.data, err?.message);
+        toast({
+          variant: 'destructive',
+          title: t('dashboard:watchlistToast.removeFailed'),
+          description: t('dashboard:watchlistToast.removeFailedBody'),
+        });
       }
     },
-    [currentWatchlistId, queryClient]
+    [currentWatchlistId, queryClient, toast, t]
   );
 
   return {

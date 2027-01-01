@@ -120,7 +120,6 @@ describe('useMediumAction, what gets it to Medium', () => {
   it('offers nothing while a change takes the computer down to Small, which is no way to Medium', () => {
     const down = { ...RESIZING, target_tier: 'standard', from_tier: 'performance' } as ComputerSpecChange;
     h.computers = [{ ...SMALL, spec_change: down }];
-    h.providers = [DAYTONA];
     h.quota = ON_PLAN;
     const { result } = renderHook(() => useMediumAction('c-1'), { wrapper });
     expect(result.current).toBeNull();
@@ -135,6 +134,19 @@ describe('useMediumAction, what gets it to Medium', () => {
     expect(claudeCodeSpecRequest('c-1', undefined, 'max')).toEqual({
       tier: 'performance', planUrl: planUrlFor('c-1', undefined, 'max'), leadKey: 'models:modelAccess.claudeCode.medium.rowPlan',
     });
+  });
+
+  it("goes by the totals of a user held to them: a bigger plan where Medium alone is over, the dialog where it fits", () => {
+    const held = (vcpu: number, can_grow = true) => ({
+      performance: null, max: null, always_on: null, allowance: { vcpu, memory_gib: 8, disk_gib: 50, can_grow, automatic_tier: 'standard' },
+    });
+    const kind = () => renderHook(() => useMediumAction('c-1'), { wrapper }).result.current?.kind;
+    h.quota = held(1);
+    expect(kind()).toBe('plan');
+    h.quota = held(2);
+    expect(kind()).toBe('resize');
+    h.quota = held(1, false);
+    expect(kind()).toBe('resize');
   });
 
   it('opens the spec dialog where the server reports no quota, as a self-hosted one does', () => {
@@ -178,8 +190,6 @@ describe('useMediumAction, what gets it to Medium', () => {
 
 describe('useMediumAction, from the setup wizard', () => {
   it('asks the plan page to come back to the setup step, where onboarding left off', () => {
-    h.computers = [SMALL];
-    h.providers = [DAYTONA];
     h.quota = NOT_ON_PLAN;
     const setup = ({ children }: { children: ReactNode }) => (
       <MemoryRouter initialEntries={['/setup/claude-code']}>{children}</MemoryRouter>

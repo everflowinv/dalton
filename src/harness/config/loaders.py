@@ -166,6 +166,16 @@ async def load_from_files(
     return config
 
 
+def _validate_core_sections(config_data: dict[str, Any]) -> None:
+    validate_required_sections(config_data, ["mcp", "logging", "filesystem"])
+    # Accept either "sandbox" or "daytona" as the sandbox config key
+    if "sandbox" not in config_data and "daytona" not in config_data:
+        raise ValueError(
+            "Missing required sections in agent_config.yaml: sandbox (or daytona)\n"
+            "Please add these sections to your agent_config.yaml file."
+        )
+
+
 async def load_core_from_files(
     config_file: Path | None = None,
     env_file: Path | None = None,
@@ -199,15 +209,7 @@ async def load_core_from_files(
         context=context,
     )
 
-    # Accept either "sandbox" or "daytona" as the sandbox config key
-    has_sandbox_key = "sandbox" in config_data or "daytona" in config_data
-    required_sections = ["mcp", "logging", "filesystem"]
-    validate_required_sections(config_data, required_sections)
-    if not has_sandbox_key:
-        raise ValueError(
-            "Missing required sections in agent_config.yaml: sandbox (or daytona)\n"
-            "Please add these sections to your agent_config.yaml file."
-        )
+    _validate_core_sections(config_data)
 
     sandbox_config = create_sandbox_config(config_data)
     security_config = create_default_security_config()
@@ -249,16 +251,7 @@ def load_from_dict(
     Raises:
         ValueError: If required configuration is missing or invalid
     """
-    # Validate that all required sections exist
-    # Accept either "sandbox" or "daytona" as the sandbox config key
-    has_sandbox_key = "sandbox" in config_data or "daytona" in config_data
-    required_sections = ["mcp", "logging", "filesystem"]
-    validate_required_sections(config_data, required_sections)
-    if not has_sandbox_key:
-        raise ValueError(
-            "Missing required sections in agent_config.yaml: sandbox (or daytona)\n"
-            "Please add these sections to your agent_config.yaml file."
-        )
+    _validate_core_sections(config_data)
 
     # Load LLM configuration - extract name and the Background model
     # llm: null (or omitted) is allowed — users configure models via the UI instead.
@@ -442,12 +435,12 @@ sandbox:
     base_url: "https://app.daytona.io/api"
     # api_key: set DAYTONA_API_KEY in environment or .env file
     python_version: "3.12"
-    auto_stop_interval: 3600  # 1 hour
+    auto_stop_interval: 4200  # Daytona's own stop, a backstop for sandbox.idle_stop
     auto_archive_interval: 604800  # 7 days
     auto_delete_interval: 7776000  # 90 days
   # e2b:  # with provider: "e2b"
   #   # api_key: set E2B_API_KEY in environment or .env file
-  #   auto_stop_interval: 3600  # idle seconds before a sandbox pauses
+  #   auto_stop_interval: 4200  # E2B's own pause, a backstop for sandbox.idle_stop
   #   max_timeout: 3600  # plan's longest continuous run (86400 on Pro)
 
 # MCP Servers (optional)
@@ -461,14 +454,11 @@ mcp:
   #   args: ["-y", "tavily-mcp@latest"]
   #   env:
   #     TAVILY_API_KEY: "${TAVILY_API_KEY}"
-  tool_discovery_enabled: true
-  lazy_load: true
 
 # Logging
 # -------
 logging:
   level: "INFO"
-  file: "logs/agent.log"
 
 # Filesystem
 # ----------

@@ -87,6 +87,15 @@ class SandboxGoneError(RuntimeError):
         super().__init__(full_msg)
 
 
+class DiskCopyTooLarge(RuntimeError):
+    """What is on a sandbox does not fit the disk it was to be copied onto."""
+
+    def __init__(self, need_bytes: int, free_bytes: int):
+        self.need_bytes = need_bytes
+        self.free_bytes = free_bytes
+        super().__init__(f"{need_bytes} bytes to copy and {free_bytes} free")
+
+
 class SandboxHostUnavailableError(SandboxTransientError):
     """The provider refused to start the sandbox while its host recovers.
 
@@ -291,6 +300,32 @@ class SandboxAllocation:
     archive_after_s: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SandboxCostHour:
+    """What the provider bills for a sandbox in one clock hour.
+
+    In US dollars at its list price, before any credit or discount of the
+    account's. A stopped sandbox that keeps its memory is billed for it with
+    its disk, in one amount (``paused``); one that keeps its disk alone,
+    ``stopped``. ``usd_other`` is whatever else the bill holds, so the parts
+    add up to it. ``priced`` is False while part of the hour has no price yet.
+    """
+
+    hour: datetime
+    running_seconds: float = 0.0
+    vcpu_seconds: float = 0.0
+    memory_gib_seconds: float = 0.0
+    paused_gib_seconds: float = 0.0
+    stopped_gib_seconds: float = 0.0
+    usd_cpu: float = 0.0
+    usd_memory: float = 0.0
+    usd_disk: float = 0.0
+    usd_paused: float = 0.0
+    usd_stopped: float = 0.0
+    usd_other: float = 0.0
+    priced: bool = True
+
+
 # A failed exec is not evidence of a missing file. Only the reader can
 # report that, and an empty file must also have a positive response.
 _READ_RANGE = """
@@ -423,11 +458,6 @@ class SandboxRuntime(ABC):
         ...
 
     @property
-    def proxy_domain(self) -> str | None:
-        """Hostname of the sandbox proxy (e.g. 'sandbox-abc123.proxy.example.com'). None if unsupported."""
-        return None
-
-    @property
     def image_prebuilt(self) -> bool:
         """Whether the sandbox was born on an image that already holds the
         dependencies, so setup can skip installing them."""
@@ -517,6 +547,12 @@ class SandboxRuntime(ABC):
         whose stop keeps no memory has nothing to do.
         """
         return True
+
+    async def end_processes(self) -> None:
+        """End every process the sandbox runs, or would run on with once it
+        starts again, and leave it running or stopped as it was. A kind whose
+        stop ends them itself, once it has let go of its memory
+        (``release_memory``), has nothing to do."""
 
     async def note_activity(self) -> None:
         """Count use the provider cannot see, such as an open preview, as activity.
@@ -824,8 +860,14 @@ class SandboxProvider(ABC):
     # Whether ``metrics_since`` can answer, so a caller holding only the kind
     # skips building a provider for one that never will.
     reports_metrics: ClassVar[bool] = False
+    # Whether ``create`` takes ``copy_of``: a sandbox of another size with
+    # everything the old one's disk holds, programs installed on it included.
+    copies_disk: ClassVar[bool] = False
     # Whether ``allocation`` can answer, read the same way.
     reports_allocation: ClassVar[bool] = False
+    # Whether ``cost_hours`` can answer, read the same way. Only for a provider
+    # whose bill the sandbox's size and hours do not give.
+    reports_costs: ClassVar[bool] = False
     # True where the machine outlives every create, so a change to the env
     # this deployment gives a new computer reaches it only by being written
     # again at each open (``SandboxRuntime.replace_env``).
@@ -929,7 +971,13 @@ class SandboxProvider(ABC):
             auto_stop_minutes: Auto-stop interval override in minutes (0 disables).
             kwargs: What only some providers read: ``mcp_packages``, and
                 ``computer_id``, the computer it is for, which a provider with
-                a ``sandbox_id_for`` needs.
+                a ``sandbox_id_for`` needs. ``copy_of``, only where
+                ``copies_disk``: the id of a sandbox to start as a copy of. It
+                is left stopped, whatever comes of the create, which raises
+                ``DiskCopyTooLarge`` where its files do not fit.
+                ``on_created``, there too: called with the new id before the
+                copy, which takes a while, so that its caller can have it
+                deleted should this process not live to.
         """
         ...
 
@@ -952,6 +1000,18 @@ class SandboxProvider(ABC):
         with ``reports_allocation`` answers.
         """
         raise NotImplementedError(f"{type(self).__name__} reports no allocation")
+
+    async def cost_hours(
+        self, sandbox_id: str, since: datetime, until: datetime
+    ) -> list[SandboxCostHour]:
+        """What the provider bills for the sandbox from *since* to *until*, both
+        on the hour: one entry for each hour that cost anything, oldest first.
+
+        Read from the provider's bill, so it answers for a deleted sandbox too,
+        and the last hours of it are not all there yet. Only a provider with
+        ``reports_costs`` answers.
+        """
+        raise NotImplementedError(f"{type(self).__name__} reports no costs")
 
     @property
     def default_archive_after_s(self) -> int | None:

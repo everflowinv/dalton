@@ -7,10 +7,8 @@ import { Loader } from '@/components/ui/loader';
 import { ModalShell } from '@/components/ui/ModalShell';
 import { toast } from '@/components/ui/use-toast';
 import { queryKeys } from '@/lib/queryKeys';
-import {
-  invalidateMachineStorage,
-  patchComputerStatusInCaches,
-} from '@/pages/ChatAgent/hooks/useComputers';
+import { invalidateMachineStorage } from '@/pages/ChatAgent/hooks/useComputers';
+import { patchComputerStatusInCaches } from '@/pages/ChatAgent/utils/warmWorkspace';
 import {
   archiveComputerWithSnapshot,
   getComputerArchivePreview,

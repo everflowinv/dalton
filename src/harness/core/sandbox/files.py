@@ -39,6 +39,7 @@ from harness.core.sandbox import path_locks as _path_locks
 from harness.core.sandbox.grep_render import render_grep_json
 from harness.core.sandbox.livefs_runtime.drive_protocol import MOUNT as DRIVE_MOUNT
 from harness.core.sandbox.livefs_runtime.protocol import MOUNT
+from harness.core.sandbox.livefs_mount import TranscriptSearch
 from harness.core.sandbox.path_resolution import held_back, rg_excluded
 from harness.core.sandbox.retry import RetryPolicy
 from harness.core.sandbox.runtime import (
@@ -136,21 +137,6 @@ class SandboxWriteVerificationError(SandboxTransientError):
     edit path keeps re-raising it instead of answering the agent with "your edit
     was wrong" for a write that never landed.
     """
-
-
-# The text writes live in ``text_write``, which builds on this module; their
-# names stay importable here for the sandbox's delegators.
-_TEXT_WRITE_NAMES = frozenset(
-    {"WriteGuard", "WritePreconditionFailed", "awrite_file_text", "awrite_file_text_guarded"}
-)
-
-
-def __getattr__(name: str) -> Any:
-    if name in _TEXT_WRITE_NAMES:
-        from harness.core.sandbox import text_write
-
-        return getattr(text_write, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _lock_scope(sandbox: "Sandbox") -> str:
@@ -462,7 +448,7 @@ async def aread_file_text(sandbox: "Sandbox", filepath: str) -> str | None:
     ``adownload_file_bytes``.
     """
     content_bytes = await sandbox.adownload_file_bytes(filepath)
-    if not content_bytes:
+    if content_bytes is None:
         return None
     try:
         return content_bytes.decode("utf-8")
@@ -961,7 +947,9 @@ async def agrep_content(
             root=sandbox._work_dir,
         )
         cmd.extend(rg_excluded(held_back(), cwd))
-        cmd.extend([pattern, search_path])
+        options = tuple(cmd[1:])
+        # A pattern may begin with a dash, as an option does.
+        cmd.extend(["-e", pattern, "--", search_path])
         cmd_str = (
             f"lost=; cd {shlex.quote(cwd)} 2>/dev/null || lost={_GREP_CWD_MISSING}; "
             + " ".join(shlex.quote(c) for c in cmd)
@@ -994,28 +982,34 @@ async def agrep_content(
         elif bound:
             cmd_str += f" | head -n {bound}"
         cmd_str += "; exit ${lost:-$?}"
-        result = await read_search(sandbox, cmd_str, timeout=60)
-        if getattr(result, "exit_code", None) == _GREP_CWD_MISSING:
-            logger.warning(
-                "Grep ran outside its directory, which is missing",
-                cwd=logged_path(cwd),
-                path=logged_path(path),
+        output, cut = None, False
+        mount = getattr(sandbox, "livefs", None)
+        if mount is not None and not held_back():
+            output = await mount.search_transcripts(
+                TranscriptSearch(options, pattern, search_path, cwd, output_mode, bound)
             )
-
-        output, cut = search_output(result)
-        # DALTON-HOOK(grep-content-cap): the shell cap asks for a few bytes past
-        # its bound, so a stream longer than the bound proves itself in bytes —
-        # a multibyte tail that decodes to fewer characters cannot hide it
-        # (iconv may have dropped up to three split bytes at the cut). Cut back
-        # to the last complete line so no torn JSON event reaches the renderer.
-        raw_stdout = result.stdout or ""
-        if (
-            output_mode == "content"
-            and len(raw_stdout.encode("utf-8", "replace")) >= wire_cap
-        ):
-            last_nl = raw_stdout.rfind("\n")
-            output = raw_stdout[: last_nl + 1].strip() if last_nl != -1 else ""
-            cut = True
+        if output is None:
+            result = await read_search(sandbox, cmd_str, timeout=60)
+            if getattr(result, "exit_code", None) == _GREP_CWD_MISSING:
+                logger.warning(
+                    "Grep ran outside its directory, which is missing",
+                    cwd=logged_path(cwd),
+                    path=logged_path(path),
+                )
+            output, cut = search_output(result)
+            # DALTON-HOOK(grep-content-cap): the shell cap asks for a few bytes past
+            # its bound, so a stream longer than the bound proves itself in bytes —
+            # a multibyte tail that decodes to fewer characters cannot hide it
+            # (iconv may have dropped up to three split bytes at the cut). Cut back
+            # to the last complete line so no torn JSON event reaches the renderer.
+            raw_stdout = result.stdout or ""
+            if (
+                output_mode == "content"
+                and len(raw_stdout.encode("utf-8", "replace")) >= wire_cap
+            ):
+                last_nl = raw_stdout.rfind("\n")
+                output = raw_stdout[: last_nl + 1].strip() if last_nl != -1 else ""
+                cut = True
         if cut:
             refused(
                 _guard_log,

@@ -11,8 +11,6 @@ import { isImageFile } from '../../utils/fileUpload';
 // DALTON-HOOK(share-redaction): resolve controlled media URLs via credentialed blob fetch
 import { useControlledMediaSrc } from '@/components/dalton/RedactedSharePlaceholders';
 
-// --- AttachmentCard ---
-
 export interface AttachmentData {
   name?: string;
   type?: string;

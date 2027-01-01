@@ -1,3 +1,4 @@
+import { createFormatter } from '@/lib/format';
 import type { OrderSummary } from '@/types/orders';
 
 /**
@@ -10,32 +11,26 @@ import type { OrderSummary } from '@/types/orders';
 /** What a hidden amount reads as. Same glyphs the account mask uses. */
 export const HIDDEN = '••••';
 
+/** A name with its figures hidden: a plan's often says its price or size,
+ *  in the digits of whoever wrote it. */
+export const hideFigures = (name: string): string => name.replace(/\p{Nd}[\p{Nd}.,]*/gu, HIDDEN);
+
 // Intl draws at most 100 fraction digits, so a longer fraction is passed
 // through as text rather than cut.
 const PLAIN_DECIMAL = /^-?\d+(?:\.(\d{1,100}))?$/;
 const CURRENCY_CODE = /^[A-Za-z]{3}$/;
 
-const moneyFormats = new Map<string, Intl.NumberFormat>();
+const moneyFormats = new Map<string, ReturnType<typeof createFormatter>>();
 
-function moneyFormat(
-  locale: string | undefined,
-  currency: string | null,
-  digits: number,
-): Intl.NumberFormat {
-  const key = `${locale ?? ''}|${currency ?? ''}|${digits}`;
+function moneyFormat(currency: string | null, digits: number): ReturnType<typeof createFormatter> {
+  const key = `${currency ?? ''}|${digits}`;
   let format = moneyFormats.get(key);
   if (!format) {
-    const opts: Intl.NumberFormatOptions = {
+    format = createFormatter({
       ...(currency ? { style: 'currency', currency } : {}),
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
-    };
-    // The locale can be briefly invalid, and a row must not throw on it.
-    try {
-      format = new Intl.NumberFormat(locale || undefined, opts);
-    } catch {
-      format = new Intl.NumberFormat(undefined, opts);
-    }
+    });
     moneyFormats.set(key, format);
   }
   return format;
@@ -58,9 +53,9 @@ export function money(
   const digits = Math.max(2, match[1]?.length ?? 0);
   const code = typeof currency === 'string' ? currency.trim() : '';
   if (CURRENCY_CODE.test(code)) {
-    return moneyFormat(locale, code.toUpperCase(), digits).format(value);
+    return moneyFormat(code.toUpperCase(), digits)(value, locale ?? '');
   }
-  const figure = moneyFormat(locale, null, digits).format(value);
+  const figure = moneyFormat(null, digits)(value, locale ?? '');
   return code ? `${figure} ${code}` : figure;
 }
 

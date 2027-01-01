@@ -2232,7 +2232,7 @@ async def run_active_channel_fallback(
             if switched is not None:
                 return switched
         if mw._hands_up(active_exc):
-            mw._raise_overflow(records, active_exc)
+            mw._raise_exhausted(records, active_exc)
         if not records:
             records.append(
                 attempt_record_cls(

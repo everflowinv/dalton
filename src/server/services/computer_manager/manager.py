@@ -15,6 +15,7 @@ from src.server.services.workspace_entitlements import WorkspaceEntitlementsMixi
 from src.server.services.computer_manager._types import MachineState
 from src.server.services.computer_manager._bringup import BringUpMixin
 from src.server.services.computer_manager._catch_up import CatchUpMixin
+from src.server.services.computer_manager._computer_move import ComputerMoveMixin
 from src.server.services.computer_manager._machine_backup import MachineBackupMixin
 from src.server.services.computer_manager._folders import FolderSettleMixin
 from src.server.services.computer_manager._lifecycle import SessionLifecycleMixin
@@ -27,6 +28,7 @@ from src.server.services.computer_manager._offline import OfflineSessionMixin
 from src.server.services.computer_manager._providers import ProviderMixin
 from src.server.services.computer_manager._provisioning import ProvisioningMixin
 from src.server.services.computer_manager._repair import ComputerRepairMixin
+from src.server.services.computer_manager._resize_copy import ComputerResizeCopyMixin
 from src.server.services.computer_manager._retirement import RetirementMixin
 from src.server.services.computer_manager._sessions import SessionCacheMixin
 from src.server.services.computer_manager._spec import ComputerSpecMixin
@@ -50,7 +52,9 @@ class ComputerManager(
     MachineLifecycleMixin,
     RetirementMixin,
     ComputerSpecMixin,
+    ComputerResizeCopyMixin,
     ComputerKindMoveMixin,
+    ComputerMoveMixin,
     ComputerRepairMixin,
     WorkspaceMoveMixin,
     WorkspaceEntitlementsMixin,
@@ -111,6 +115,7 @@ class ComputerManager(
         self._mcp_discovery_tasks: set[asyncio.Task] = set()
 
         self._cleanup_task: Optional[asyncio.Task] = None
+        self._idle_task: Optional[asyncio.Task] = None
         self._left_folders_task: Optional[asyncio.Task] = None
         self._usage_task: Optional[asyncio.Task] = None
         self._stuck_stopping_task: Optional[asyncio.Task] = None
@@ -175,6 +180,7 @@ class ComputerManager(
             t
             for t in (
                 self._cleanup_task,
+                self._idle_task,
                 self._left_folders_task,
                 self._usage_task,
                 self._stuck_stopping_task,
@@ -191,7 +197,7 @@ class ComputerManager(
                 await task
             except asyncio.CancelledError:
                 pass
-        self._cleanup_task = self._left_folders_task = self._usage_task = None
+        self._cleanup_task = self._idle_task = self._left_folders_task = self._usage_task = None
         self._stuck_stopping_task = self._paused_memory_task = self._kind_moves_task = None
 
         for task in list(self._mcp_discovery_tasks):
@@ -210,15 +216,3 @@ class ComputerManager(
         self._projects_attached.clear()
 
         logger.info("ComputerManager shutdown complete")
-
-    def get_stats(self) -> Dict[str, Any]:
-        cached = [
-            computer_id
-            for computer_id, machine in self._machines.items()
-            if machine.session is not None
-        ]
-        return {
-            "cached_sessions": len(cached),
-            "cleanup_interval": self.cleanup_interval,
-            "cached_computer_ids": cached,
-        }

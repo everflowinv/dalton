@@ -1,17 +1,15 @@
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocale } from '@/hooks/useLocale';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { AnimatePresence } from '@/lib/framer';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Briefcase } from 'lucide-react';
 import { useDashboardContext } from '../framework/DashboardDataContext';
 import { registerWidget } from '../framework/WidgetRegistry';
 import { useWidgetContextExport } from '@/lib/chatContext/contextSnapshot';
-import { wrapWidgetContext } from '@/lib/chatContext/wrapWidgetContext';
 import { PortfolioConfigSchema } from '../framework/configSchemas';
 import { RowAttachButton } from '../../components/RowAttachButton';
 import type { WidgetRenderProps } from '../types';
-import { formatSignedPct2 } from '@/lib/quotes'; // DALTON-HOOK(extended-hours-quotes)
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import {
   HoldingsAddButton,
@@ -21,69 +19,25 @@ import {
   PortfolioRowItem,
   PortfolioTable,
 } from './_holdingsPrimitives';
-import {
-  formatPortfolioNavMarkdownLine,
-  portfolioRowData,
-  portfolioSummary,
-  serializePortfolioRowsToMarkdown,
-  serializePortfolioRowToMarkdown,
-} from './_holdingsHelpers';
+import { portfolioExporters } from './_holdingsExport';
 
 type PortfolioConfig = { valuesHidden?: boolean };
 
-function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<PortfolioConfig>) {
+function PortfolioWidget({ instance }: WidgetRenderProps<PortfolioConfig>) {
   const { t } = useTranslation();
   const locale = useLocale();
   const { portfolio, portfolioHandlers, marketStatus } = useDashboardContext();
 
-  useWidgetContextExport(instance.id, {
-    full: () => {
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus so portfolio export includes session and extended-hours quotes.
-      const rows = portfolio.rows.map((r) => portfolioRowData(r, marketStatus));
-      const summary = portfolioSummary(portfolio.rows);
-      const navLine = formatPortfolioNavMarkdownLine(summary, locale);
-      const lines: string[] = [];
-      if (navLine) lines.push(navLine, '');
-      lines.push(serializePortfolioRowsToMarkdown(rows));
-      const text = wrapWidgetContext('portfolio.holdings', { count: rows.length }, lines.join('\n'));
-      return {
-        widget_type: 'portfolio.holdings',
-        widget_id: instance.id,
-        label: `${t('dashboard:widgets.portfolio.title')} · ${rows.length}`,
-        description: rows.length ? t('dashboard:widgets.context.holdings', { count: rows.length }) : t('dashboard:widgets.context.empty'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { rows, summary },
-      };
-    },
-    rows: (rowId: string) => {
-      const row = portfolio.rows.find((r) => (r.user_portfolio_id ?? r.symbol) === rowId);
-      if (!row) return null;
-      // DALTON-HOOK(extended-hours-quotes): Pass marketStatus to portfolioRowData/serializePortfolioRowToMarkdown and format label via formatSignedPct2.
-      const body = serializePortfolioRowToMarkdown(row, marketStatus);
-      const text = wrapWidgetContext('portfolio.holdings/row', { symbol: row.symbol }, body);
-      return {
-        widget_type: 'portfolio.holdings/row',
-        widget_id: `${instance.id}/${rowId}`,
-        label:
-          row.symbol +
-          (row.quoteAvailable !== false && row.unrealizedPlPercent != null
-            ? ` · ${formatSignedPct2(row.unrealizedPlPercent)}`
-            : ''),
-        description: t('dashboard:widgets.portfolio.title'),
-        captured_at: new Date().toISOString(),
-        text,
-        data: { row: portfolioRowData(row, marketStatus) },
-      };
-    },
-  });
-  const [valuesHidden, setValuesHidden] = useState(!!instance.config.valuesHidden);
-
-  const toggleHidden = () => {
-    const next = !valuesHidden;
-    setValuesHidden(next);
-    updateConfig({ valuesHidden: next });
-  };
+  useWidgetContextExport(
+    instance.id,
+    portfolioExporters(
+      portfolio.rows,
+      // DALTON-HOOK(extended-hours-quotes): pass marketStatus so exported holdings carry session and extended-hours quotes
+      { widgetType: 'portfolio.holdings', instanceId: instance.id, title: t('dashboard:widgets.portfolio.title'), marketStatus, t },
+      locale,
+    ),
+  );
+  const [valuesHidden, toggleHidden] = useValuesHidden();
 
   const { showSkeleton, skeletonRows, fitProps } = useHoldingsSkeleton('portfolio', portfolio);
   const hasRealHoldings = portfolio.hasRealHoldings;
@@ -121,7 +75,7 @@ function PortfolioWidget({ instance, updateConfig }: WidgetRenderProps<Portfolio
                       attach={
                         <RowAttachButton
                           instanceId={instance.id}
-                          rowId={String(row.user_portfolio_id ?? row.symbol)}
+                          rowId={row.user_portfolio_id ?? row.symbol}
                         />
                       }
                     />
@@ -145,7 +99,7 @@ registerWidget<PortfolioConfig>({
   category: 'personal',
   icon: Briefcase,
   component: PortfolioWidget,
-  defaultConfig: { valuesHidden: false },
+  defaultConfig: {},
   configSchema: PortfolioConfigSchema,
   defaultSize: { w: 4, h: 18 },
   minSize: { w: 3, h: 10 },

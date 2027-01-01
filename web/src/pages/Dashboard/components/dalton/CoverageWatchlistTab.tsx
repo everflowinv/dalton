@@ -811,7 +811,7 @@ export function useQuickAddToCoverage(coverage: UseCoverageWatchlistDataResult) 
             className="px-3.5 py-1.5 rounded-md text-xs font-medium disabled:opacity-50"
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
-            {t('dashboard:widgets.common.done')}
+            {t('common.done')}
           </button>
         </div>
       </DialogContent>

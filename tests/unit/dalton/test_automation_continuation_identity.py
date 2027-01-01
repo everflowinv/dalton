@@ -27,9 +27,9 @@ from src.server.services.automation_settlement import (
     _settle_finished_run,
     execution_timeout_seconds,
     is_execution_timed_out,
+    link_run,
     settle_abandoned,
     settle_thread_execution_if_idle,
-    take_over_firing,
 )
 from src.packs.finance.pack import order_ledger_for_turn
 from src.server.services.report_back import command as command_rb
@@ -235,7 +235,7 @@ async def _run_ptc_through_graph_config(
     inputs_mock.own_chat.return_value = None
     inputs_mock.build_kwargs.return_value = {}
     take_over = take_over_mock or create_autospec(
-        automation_settlement.take_over_firing, return_value=None
+        automation_settlement.link_run, return_value=True
     )
     start_conn = object()
 
@@ -262,6 +262,7 @@ async def _run_ptc_through_graph_config(
         patch("src.server.handlers.chat.thread_picks.remember_picks", create_autospec(__import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks, return_value=None)),
         patch(f"{_PTC}.init_tracking", create_autospec(ptc_run.init_tracking, return_value=(object(), object()))),
         patch(f"{_PTC}.build_run_credit_gate", create_autospec(ptc_run.build_run_credit_gate, return_value=None)),
+        patch(f"{_PTC}.moving_with_computer", create_autospec(ptc_run.moving_with_computer, return_value=False)),
         patch(f"{_PTC}.apply_fetch_override", create_autospec(ptc_run.apply_fetch_override, return_value=None)),
         patch(f"{_PTC}.update_workspace_activity", create_autospec(ptc_run.update_workspace_activity, return_value=None)),
         patch(f"{_PTC}.build_agent_graph_with_session", create_autospec(ptc_run.build_agent_graph_with_session, return_value=object())),
@@ -287,7 +288,7 @@ async def _run_ptc_through_graph_config(
         ),
         patch.object(carry, "carried_pair", create_autospec(carry.carried_pair, return_value={})),
         patch.object(carry, "carried_delivery", create_autospec(carry.carried_delivery, return_value=None)),
-        patch.object(automation_settlement, "take_over_firing", take_over),
+        patch.object(automation_settlement, "link_run", take_over),
         patch.object(automation_delivery, "turn_metadata", create_autospec(automation_delivery.turn_metadata, return_value={})),
         patch("src.server.services.thread_agent.AgentInputs.read", create_autospec(AgentInputs.read, return_value=inputs_mock)),
         patch("src.packs.finance.pack.order_ledger_for_turn", create_autospec(order_ledger_for_turn, return_value=None)),
@@ -405,12 +406,13 @@ async def test_continuation_turn_inherits_identity_and_passes_delivery_tool_chec
     open_row = {"automation_execution_id": _EXECUTION, "automation_id": _AUTOMATION}
     taken_over: dict[str, object] = {}
 
-    async def _take_over(execution_id: str, run_id: str, *, conn=None) -> None:
+    async def _take_over(execution_id: str, run_id: str, *, conn=None) -> bool:
         taken_over["execution_id"] = execution_id
         taken_over["run_id"] = run_id
         taken_over["in_tx"] = conn is not None
+        return True
 
-    take_over_mock = create_autospec(automation_settlement.take_over_firing, side_effect=_take_over)
+    take_over_mock = create_autospec(automation_settlement.link_run, side_effect=_take_over)
 
     with (
         patch("src.server.database.runs.lifecycle.get_latest_attempt", AsyncMock(return_value={"status": "completed", "metadata": {}})),
@@ -487,7 +489,7 @@ async def test_manual_user_message_on_open_thread_gets_no_automation_identity():
         timezone="UTC",
         locale="en-US",
     )
-    take_over_mock = create_autospec(automation_settlement.take_over_firing)
+    take_over_mock = create_autospec(automation_settlement.link_run, return_value=True)
 
     with (
         patch("src.server.database.automation_executions.get_open_execution_for_command", AsyncMock(return_value={"automation_execution_id": _EXECUTION, "automation_id": _AUTOMATION})) as cmd_lookup,
@@ -625,11 +627,14 @@ async def test_multiple_background_tasks_only_settle_after_final_continuation_an
 
 
 @pytest.mark.asyncio
-async def test_take_over_firing_uses_run_seq_and_in_progress_db_guard(caplog):
+async def test_link_run_uses_run_seq_and_in_progress_db_guard(caplog):
     cur = _CapturingCursor(rowcount=0)
     with _pool_patch("src.server.database.automation_executions.get_db_connection", cur):
-        with caplog.at_level(logging.WARNING):
-            await take_over_firing(_EXECUTION, _RUN_2)
+        async with exec_db.get_db_connection() as conn:
+            with caplog.at_level(logging.WARNING):
+                linked = await link_run(_EXECUTION, _RUN_2, conn=conn)
+
+    assert linked is False
 
     lock_sql, lock_params = cur.calls[0]
     sql, params = cur.calls[1]
@@ -642,6 +647,22 @@ async def test_take_over_firing_uses_run_seq_and_in_progress_db_guard(caplog):
     assert params == {"execution_id": _EXECUTION, "run_id": _RUN_2}
     assert f"execution_id={_EXECUTION}" in caplog.text
     assert f"run_id={_RUN_2}" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_run_a_firing_started_is_linked_even_once_it_has_ended():
+    """Off a START the link asks nothing of the run's status, or a run that ended
+    first would leave its firing to be settled as interrupted."""
+    moved = create_autospec(exec_db.transition_execution, return_value={"status": "running"})
+    taken = create_autospec(exec_db.take_over_execution_run, return_value=False)
+    with (
+        patch.object(exec_db, "transition_execution", moved),
+        patch.object(exec_db, "take_over_execution_run", taken),
+    ):
+        assert await link_run(_EXECUTION, _RUN_2) is True
+
+    taken.assert_not_awaited()
+    assert moved.await_args.kwargs["conversation_response_id"] == _RUN_2
 
 
 # ---------------------------------------------------------------------------
@@ -1042,7 +1063,7 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
     )
     events: list[str] = []
     tx_conn = _TxConn()
-    original_take_over = automation_settlement.take_over_firing
+    original_take_over = automation_settlement.link_run
     real_build_graph_config = ptc_run.build_graph_config
 
     async def _run_inside_begin(*_args, **kwargs):
@@ -1057,16 +1078,16 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
             guard=None,
         )
 
-    async def _wrapped_take_over(execution_id: str, run_id: str, *, conn=None):
+    async def _wrapped_take_over(execution_id: str, run_id: str, *, conn=None) -> bool:
         events.append("in_start_take_over")
         assert conn is tx_conn
-        await original_take_over(execution_id, run_id, conn=conn)
+        return await original_take_over(execution_id, run_id, conn=conn)
 
     with (
         patch("src.server.database.automation_executions.get_open_execution_for_command", AsyncMock(return_value={"automation_execution_id": _EXECUTION, "automation_id": _AUTOMATION})),
         patch("src.server.database.runs.lifecycle.get_latest_attempt", AsyncMock(return_value={"status": "completed", "metadata": {}})),
         patch(f"{_PTC}.begin_run", side_effect=_run_inside_begin),
-        patch.object(automation_settlement, "take_over_firing", side_effect=_wrapped_take_over),
+        patch.object(automation_settlement, "link_run", side_effect=_wrapped_take_over),
     ):
         captured: list[dict[str, object]] = []
         session_mock = create_autospec(Session, instance=True)
@@ -1123,7 +1144,8 @@ async def test_s1_start_locks_execution_and_takes_over_inside_same_transaction()
                 patch("src.server.handlers.chat.thread_picks.remember_picks", create_autospec(__import__("src.server.database.conversation.thread_settings", fromlist=["remember_picks"]).remember_picks, return_value=None)),
                 patch(f"{_PTC}.init_tracking", create_autospec(ptc_run.init_tracking, return_value=(object(), object()))),
                 patch(f"{_PTC}.build_run_credit_gate", create_autospec(ptc_run.build_run_credit_gate, return_value=None)),
-                patch(f"{_PTC}.apply_fetch_override", create_autospec(ptc_run.apply_fetch_override, return_value=None)),
+                patch(f"{_PTC}.moving_with_computer", create_autospec(ptc_run.moving_with_computer, return_value=False)),
+        patch(f"{_PTC}.apply_fetch_override", create_autospec(ptc_run.apply_fetch_override, return_value=None)),
                 patch(f"{_PTC}.update_workspace_activity", create_autospec(ptc_run.update_workspace_activity, return_value=None)),
                 patch(f"{_PTC}.build_agent_graph_with_session", create_autospec(ptc_run.build_agent_graph_with_session, return_value=object())),
                 patch(f"{_PTC}.turn_start_checkpoint_id", create_autospec(ptc_run.turn_start_checkpoint_id, return_value=None)),
@@ -1244,5 +1266,45 @@ def test_is_run_live_accepts_restart_interrupted_run_row():
     assert exec_db._is_run_live({"status": "in_progress"}) is True
     assert exec_db._is_run_live({"status": "completed"}) is False
     assert exec_db._is_run_live(None) is False
+
+
+@pytest.mark.asyncio
+async def test_firing_link_run_called_exactly_once_inside_start_txn():
+    """Sync #44 regression: firing takeover runs once inside START txn, never twice."""
+    request = ChatRequest(
+        workspace_id=_WORKSPACE,
+        messages=[],
+        query_type="system",
+        report_source=CommandReport(
+            kind="command_report",
+            command_id="bg-0123456789ab",
+            tool="ExecuteCode",
+            status="completed",
+        ),
+        timezone="UTC",
+        locale="en-US",
+    )
+    open_row = {"automation_execution_id": _EXECUTION, "automation_id": _AUTOMATION}
+    calls: list[tuple[str, str, bool]] = []
+
+    async def _link(execution_id: str, run_id: str, *, conn=None) -> bool:
+        calls.append((execution_id, run_id, conn is not None))
+        return True
+
+    link_mock = create_autospec(automation_settlement.link_run, side_effect=_link)
+
+    with (
+        patch("src.server.database.runs.lifecycle.get_latest_attempt", AsyncMock(return_value={"status": "completed", "metadata": {}})),
+        patch("src.server.database.automation_executions.get_open_execution_for_command", AsyncMock(return_value=open_row)),
+    ):
+        await _run_ptc_through_graph_config(
+            request=request,
+            run_id=_RUN_2,
+            take_over_mock=link_mock,
+        )
+
+    assert link_mock.await_count == 1
+    assert calls == [(_EXECUTION, _RUN_2, True)]
+
 
 

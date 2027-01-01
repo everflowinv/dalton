@@ -840,7 +840,10 @@ async def test_analyst_data_redis_cache_bucketed_skips_on_clear_and_ignores_late
     resp_clear = await md_app.get_analyst_data("NVDA", user_id="u1", grade_limit=10)
     assert resp_clear.grades == []
     assert resp_clear.priceTargets is not None and resp_clear.priceTargets.targetConsensus == 250.0
-    assert resp_clear.gradesNote is not None and "FMP" in resp_clear.gradesNote
+    assert resp_clear.gradesNote is not None
+    assert "暂无逐条评级记录" in resp_clear.gradesNote
+    assert "yfinance" in resp_clear.gradesNote
+    assert "数据获取失败" not in resp_clear.gradesNote
     assert "analyst:NVDA" not in redis_double.store
 
     # 4. Old request completing AFTER rotation does NOT write back

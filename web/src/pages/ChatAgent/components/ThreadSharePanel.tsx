@@ -10,6 +10,7 @@ import { ToggleSwitch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/use-toast';
 import { copyText } from '@/lib/clipboard';
 import { shortMonthDay } from '@/lib/format';
+import { useCopied } from '@/hooks/useCopied';
 import { useCopyShareLink } from '@/hooks/useCopyShareLink';
 import { useLocale } from '@/hooks/useLocale';
 import { useArtifactPublishing } from '@/hooks/useArtifact';
@@ -173,7 +174,7 @@ export function ThreadSharePanel({
   knowledgeOnly = false, // DALTON-HOOK(company-knowledge)
 }: ThreadSharePanelProps) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
+  const [copied, markCopied] = useCopied(2000);
   const [updating, setUpdating] = useState(false);
   const { orgT } = useAccount();
 
@@ -349,14 +350,11 @@ export function ThreadSharePanel({
   const handleCopy = useCallback(() => {
     const fullUrl = getValidatedShareUrl();
     if (!fullUrl) return;
-    copyText(fullUrl).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }, (e) => {
+    copyText(fullUrl).then(markCopied, (e) => {
       console.error('Failed to copy share link:', e);
       toast({ description: t('filePanel:shareLinkFailed'), variant: 'destructive' });
     });
-  }, [getValidatedShareUrl, t]);
+  }, [getValidatedShareUrl, markCopied, t]);
 
 
   // DALTON-HOOK(company-knowledge): colleague who started the thread sees only the KB publish row (after all hooks)

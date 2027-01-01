@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ChipGroup } from '@/components/ui/chip-group';
 import { Input } from '@/components/ui/input';
 import { SegmentedControl } from '@/components/ui/segmented-control';
+import { isImeComposing } from '@/lib/ime';
 import { BotCharacter } from './BotCharacter';
 import {
   accessoriesFor, BOT_EYES, BOT_KITS, BOT_SHAPES, BOT_SHOWN_STATES, huesFor, seededLook, shuffledLook, withKit,
@@ -186,8 +187,8 @@ export function BotStudio({ look, onChange, name, photoUpload, previewSize = 168
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="tap-target -my-1 h-7 gap-1.5 px-2 text-xs"
+                    size="xs"
+                    className="-my-1"
                     style={{ color: 'var(--color-text-secondary)' }}
                     onClick={() => onChange(shuffledLook(character))}
                   >
@@ -207,13 +208,13 @@ export function BotStudio({ look, onChange, name, photoUpload, previewSize = 168
                       setNoMatch(null);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                      if (e.key !== 'Enter' || isImeComposing(e)) return;
                       e.preventDefault();
                       apply();
                     }}
                     className="h-10 min-w-0 flex-1"
                   />
-                  <Button type="button" variant="outline" size="sm" className="h-10 shrink-0" onClick={apply}>
+                  <Button type="button" variant="outline" className="shrink-0 px-3" onClick={apply}>
                     {t('bots:studio.apply')}
                   </Button>
                 </div>

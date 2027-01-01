@@ -1157,12 +1157,13 @@ async def test_unified_read_api_real_db(
         computer_list = await _expect(
             await client.get("/api/v1/automations?limit=100"), 200
         )
+        # Made at one moment, so the default list falls back to the id, ascending.
         assert _ids(computer_list) == [
-            EARNINGS_ID,
-            SAME_ID,
-            HEALTH_ID,
-            CATCHUP_ID,
             ALPHA_ID,
+            CATCHUP_ID,
+            HEALTH_ID,
+            SAME_ID,
+            EARNINGS_ID,
         ]
         computer_feed = await _expect(
             await client.get("/api/v1/automations/executions"), 200
@@ -1486,7 +1487,7 @@ async def test_moved_task_execution_reads_stay_on_the_token_computer(
     task_list = "/api/v1/automations?limit=100"
     personal_list = "/api/v1/automations?scope=personal&limit=100"
     research_list = "/api/v1/automations?scope=research_tracking&limit=100"
-    owner_task_ids = [research_id, personal_id, foreign_only_id]
+    owner_task_ids = sorted([research_id, personal_id, foreign_only_id])
     session_order = [
         run_research_a,
         run_research_inflight,

@@ -41,7 +41,7 @@ from langchain.agents.middleware.types import (
 from langchain_core.messages import AIMessage, AnyMessage
 from langgraph.types import Command
 
-from harness.agent.middleware.utils import run_ids
+from harness.agent.middleware.utils import max_input_tokens, run_ids
 from harness.agent.middleware.thinking_binding import (
     UNSENT_THINKING_KEY,
     UnsentThinkingState,
@@ -290,13 +290,6 @@ def _stamped(model: Any, key: str) -> str | None:
     metadata = getattr(model, "metadata", None)
     value = metadata.get(key) if isinstance(metadata, dict) else None
     return value if isinstance(value, str) and value else None
-
-
-def _window(model: Any) -> int | None:
-    """The context window a client's profile declares, None when it declares none."""
-    profile = getattr(model, "profile", None)
-    window = profile.get("max_input_tokens") if isinstance(profile, dict) else None
-    return window if isinstance(window, int) and window > 0 else None
 
 
 def _mark(response: ModelResponse, marks: dict[str, str]) -> None:
@@ -655,18 +648,6 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
     def _hands_up(self, exc: Exception) -> bool:
         return self.compacts_overflow and is_context_overflow(exc)
 
-    def _raise_overflow(self, records: list[_AttemptRecord], exc: Exception) -> NoReturn:
-        """Hand an overflow up to compaction, which sits outside this middleware.
-
-        Reached once no fallback with a larger window is left: one no larger
-        is sent the same history and refuses it the same way, so the compacted
-        request is the one worth sending, and it comes back through here with
-        the whole chain. The overflow is what is raised even when another
-        candidate failed otherwise, since it is the failure the compaction can
-        act on.
-        """
-        self._raise_exhausted(records, exc)
-
     @staticmethod
     def _worth_trying(
         request: ModelRequest, candidate: tuple[str, Any | None], refused_at: float | None
@@ -676,7 +657,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
         that is not declared is not known to be larger."""
         if refused_at is None:
             return True
-        window = _window(request.model if candidate[1] is None else candidate[1])
+        window = max_input_tokens(request.model if candidate[1] is None else candidate[1])
         return window is not None and window > refused_at
 
     def _next_tried(
@@ -784,7 +765,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
     def _decide(
         self, exc: Exception, attempts: int, req: ModelRequest, *, escalated: bool
     ) -> tuple[int | None, _Recovery | None]:
-        """What to do about a failed attempt, shared by the sync and async loops.
+        """What to do about a failed attempt.
 
         ``None`` means give up on this candidate. A reasoning-payload 400 is the
         one non-retryable status worth another call: the provider rejected the
@@ -907,162 +888,6 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
 
     # ------------------------------------------------------------------
     # Hooks
-
-    def wrap_model_call(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelCallResult:
-        with track_model_call_output():  # DALTON-HOOK(antigravity-capacity-retry)
-            return self._wrap_model_call_inner(request, handler)
-
-    def _wrap_model_call_inner(
-        self,
-        request: ModelRequest,
-        handler: Callable[[ModelRequest], ModelResponse],
-    ) -> ModelCallResult:
-        # Sync twin of awrap_model_call. Unused in production (the graph is
-        # only driven async) — time.sleep here would stall an event loop.
-        request = _keep_unsent(request)
-        candidates = self._candidates(request)
-        records: list[_AttemptRecord] = []
-        # The largest window that refused the request as too long (infinite
-        # when it declared none), and the refusal compaction is handed.
-        refused_at: float | None = None
-        overflow: Exception | None = None
-        capacity_wait_s = 0.0  # DALTON-HOOK(antigravity-capacity-retry)
-
-        tried_any = False
-        primary_skipped = False
-        for index, (name, client) in enumerate(candidates):
-            # DALTON-HOOK(quota-exhaustion): a candidate this run already
-            # judged out of quota is not re-asked — the refusal that benched
-            # it answers identically until the account is topped up. A call
-            # that therefore starts on a fallback announces the switch once,
-            # exactly as a failure-driven switch does.
-            # DALTON-HOOK(antigravity-series): record whether primary was skipped on this call.
-            cand_client = request.model if client is None else client
-            if self._quota_skipped(name, cand_client):
-                if index == 0:
-                    primary_skipped = True
-                continue
-            if not tried_any:
-                tried_any = True
-                self._notify_bench_switch(request, candidates, index)
-            if not self._worth_trying(request, candidates[index], refused_at):
-                continue
-            target = request if client is None else request.override(model=client)
-            req = self._at_open_speed(request, target, name)
-            if index > 0:  # DALTON-HOOK(model-fallback-identity)
-                req = self._with_fallback_identity(req, request, name, req.model)
-            attempts = 0
-            in_capacity_backoff = False  # DALTON-HOOK(antigravity-capacity-retry)
-            escalated = False
-            stripped: list[str] = []
-            while True:
-                attempts += 1
-                try:
-                    with _answering(index, request.model):
-                        response = handler(req)
-                    _refuse_unfinished(response)
-                    return self._answered(response, name, client, request, stripped)
-                except Exception as exc:
-                    if in_capacity_backoff and _is_cancellation_or_turn_timeout(exc):  # DALTON-HOOK(antigravity-capacity-retry)
-                        raise
-                    status, recovery = self._decide(
-                        exc, attempts, req, escalated=escalated
-                    )
-                    is_capacity_503 = _is_antigravity_capacity_error(exc)  # DALTON-HOOK(antigravity-capacity-retry)
-                    # DALTON-HOOK(quota-exhaustion): a quota refusal whose
-                    # reset horizon outlasts every backoff this run could wait
-                    # gives up on the candidate now, however retryable a 429
-                    # reads on its own, and the run benches it.
-                    # DALTON-HOOK(antigravity-series): evaluate & freeze refusal once so
-                    # initial error card, local bench, and Redis share one absolute reset.
-                    now_epoch = time.time()
-                    horizon, frozen_refusal, frozen_expires_at = self._evaluate_cooldown(
-                        exc, now_epoch=now_epoch
-                    )
-                    # A fast id with no room moves to standard speed first, so it is not benched.
-                    leaves_fast = recovery is not None and recovery.slowed is not None
-                    benched = not leaves_fast and horizon is not None and horizon > self._retry_budget_s()
-                    if benched:
-                        recovery = None
-                    if recovery is not None and is_capacity_503:  # DALTON-HOOK(antigravity-capacity-retry)
-                        if not self._fits_capacity_retry_budget(
-                            recovery.delay, capacity_wait_s
-                        ):
-                            recovery = None
-                    if recovery is None:
-                        if benched and frozen_refusal is not None:
-                            try:
-                                setattr(exc, "provider_refusal", frozen_refusal)
-                            except Exception:
-                                pass
-                        records.append(_AttemptRecord(name, exc, status, attempts))
-                        if benched:
-                            self._remember_quota_exhausted(
-                                name,
-                                horizon,
-                                exc,
-                                req.model,
-                                frozen_refusal=frozen_refusal,
-                                frozen_expires_at=frozen_expires_at,
-                                now_epoch=now_epoch,
-                            )
-                        _dalton_record_model_failure_health(  # DALTON-HOOK(credential-health)
-                            exc,
-                            client=req.model,
-                            model_name=name,
-                            capacity_retries_exhausted=is_capacity_503 and in_capacity_backoff,
-                        )
-                        if self._hands_up(exc):
-                            overflow = exc
-                            refused_at = max(refused_at or 0, _window(req.model) or math.inf)
-                        break
-                    if recovery.slowed is not None:
-                        self._leave_speed(
-                            _AttemptRecord(name, exc, status, attempts), req, recovery.slowed,
-                            from_is_primary=index == 0, main=self._is_main(request),
-                        )
-                        req, attempts = recovery.slowed, 0
-                        continue
-                    self._emit_retry(name, attempts, exc, status, recovery.delay)
-                    if is_capacity_503:  # DALTON-HOOK(antigravity-capacity-retry)
-                        in_capacity_backoff = True
-                    if recovery.request is not None:
-                        stripped = _stripped_ids(req.messages, recovery.request.messages)
-                        req, escalated = recovery.request, True
-                    elif recovery.delay > 0:
-                        if is_capacity_503:  # DALTON-HOOK(antigravity-capacity-retry)
-                            capacity_wait_s += recovery.delay
-                        time.sleep(recovery.delay)
-                    continue
-            # DALTON-HOOK(budget-gate): do not initiate fallback when the budget lease is exhausted
-            if self._credit_gate_exhausted():
-                break
-            # DALTON-HOOK(antigravity-capacity-retry): Antigravity 503 capacity errors never switch models.
-            if records and _is_antigravity_capacity_error(records[-1].exc):
-                break
-            following = self._next_tried(request, candidates, index, refused_at)
-            if following is not None:
-                to_model, to_client = candidates[following]
-                self._emit_fallback_once(
-                    records[-1],
-                    to_model,
-                    to_client,
-                    request,
-                    from_is_primary=index == 0,
-                )
-
-        if overflow is not None:
-            self._raise_overflow(records, overflow)
-        # DALTON-HOOK(quota-exhaustion): the quota-aware total-exhaustion
-        # raise — see ``_raise_run_exhausted``.
-        # DALTON-HOOK(antigravity-series): forward request and primary_skipped flag.
-        return self._raise_run_exhausted(
-            records, candidates, request, primary_skipped=primary_skipped
-        )
 
     async def awrap_model_call(
         self,
@@ -1205,7 +1030,7 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
                         )
                         if self._hands_up(exc):
                             overflow = exc
-                            refused_at = max(refused_at or 0, _window(req.model) or math.inf)
+                            refused_at = max(refused_at or 0, max_input_tokens(req.model) or math.inf)
                         break
                     if recovery.slowed is not None:
                         self._leave_speed(
@@ -1243,7 +1068,13 @@ class ModelResilienceMiddleware(DaltonResilienceMixin, AgentMiddleware):  # DALT
                 )
 
         if overflow is not None:
-            self._raise_overflow(records, overflow)
+            # No fallback with a larger window is left, and one no larger refuses
+            # the same history the same way, so the overflow goes up to
+            # compaction, which sits outside this middleware and sends the
+            # compacted request back through the whole chain. It is raised even
+            # when another candidate failed otherwise, since it is the failure
+            # the compaction can act on.
+            self._raise_exhausted(records, overflow)
 
         # DALTON-HOOK(quota-exhaustion): on eligible channel human chat turns, switch to the
         # next admitted $0 subscription pool candidate when primary hit cooldown or terminal

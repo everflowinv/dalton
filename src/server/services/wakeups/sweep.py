@@ -27,17 +27,6 @@ JITTER = 2.0
 STOP_GRACE = 10.0
 
 
-def _nudge_hook_drainer() -> None:
-    """Post-commit hint that a notice was enqueued; the drainer's poll in
-    every worker is what delivers it, so a failed nudge is not an error."""
-    try:
-        from src.server.ports.outbox import nudge
-
-        nudge()
-    except Exception:
-        logger.debug(f"{_LOG} hook drainer nudge failed", exc_info=True)
-
-
 class WakeupSweeper:
     _instance: Optional["WakeupSweeper"] = None
 
@@ -92,6 +81,7 @@ class WakeupSweeper:
         alone, so a failure in one leaves the others to run."""
         from src.server.database.backend_drain import is_backend_draining
         from src.server.database.wakeups import fire as fire_db
+        from src.server.ports.outbox import nudge
         from src.tools.wakeups import kinds
 
         counts = {"fired": 0, "skipped": 0}
@@ -139,7 +129,7 @@ class WakeupSweeper:
 
         # Closing sends no notice, so only a fire or a kind's own work does.
         if counts["fired"] or any(swept.values()):
-            _nudge_hook_drainer()
+            nudge()
         if any(counts.values()):
             logger.info(
                 f"{_LOG} " + " ".join(f"{name}={count}" for name, count in counts.items())

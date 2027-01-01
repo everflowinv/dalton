@@ -18,6 +18,10 @@ vi.mock('../../../Dashboard/widgets/framework/DashboardDataContext', () => ({
   useDashboardContext: () => mockDashboardCtx,
 }));
 
+vi.mock('@/components/orders/valuesHidden', () => ({
+  useValuesHidden: () => [false, vi.fn()],
+}));
+
 import { LegendLead, LegendStats } from '../StockLegendStrip';
 import { legendLeadDemand } from '../legendLeadShape';
 import PortfolioWatchlistWidget from '../../../Dashboard/widgets/definitions/PortfolioWatchlistWidget';

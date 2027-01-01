@@ -27,7 +27,6 @@ from psycopg_pool import AsyncConnectionPool
 from harness.agent.middleware.background_subagent.redis_stream import (
     legacy_task_events_key,
     run_stream_key,
-    task_meta_key,
     task_stream_key,
 )
 from harness.agent.middleware.compaction.utils import (
@@ -56,7 +55,7 @@ from src.server.database.runs import lifecycle as run_lifecycle
 from src.server.database.runs import subagent_runs
 from src.server.services import writer_guard
 from src.server.services.runs.cancel import publish_cancel_nudge
-from src.server.services.runs.stream_writer import stream_key, stream_meta_key
+from src.server.services.runs.stream_writer import stream_key
 from src.server.utils.checkpoint_helpers import get_checkpointer
 
 if TYPE_CHECKING:
@@ -1454,10 +1453,8 @@ def collect_redis_keys_for_suffix(
     keys: list[str] = []
     for rid in suffix_run_ids:
         keys.append(stream_key(thread_id, rid))
-        keys.append(stream_meta_key(thread_id, rid))
     for task_id in suffix_task_ids:
         keys.append(task_stream_key(thread_id, task_id))
-        keys.append(task_meta_key(thread_id, task_id))
         keys.append(legacy_task_events_key(thread_id, task_id))
     for task_run_id in suffix_task_run_ids:
         keys.append(run_stream_key(thread_id, task_run_id))

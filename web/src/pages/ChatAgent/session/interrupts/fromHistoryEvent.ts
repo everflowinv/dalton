@@ -6,21 +6,28 @@
  * has its own projection in fromLiveEvent.
  */
 
-import type { AssistantMessage } from '@/types/chat';
-import { updateMessage } from '../../hooks/utils/messageHelpers';
 import {
   interruptCardType,
   setCardStatus,
   resolvePendingHistoryInterrupt,
   historyCardKey,
   CARD_BUCKET_FOR_TYPE,
+  withCards,
+  type DrawCards,
 } from './buckets';
+import { updateMessage } from '../../hooks/utils/messageHelpers'; // DALTON-HOOK(watchlist)
 import {
   isWatchlistInterruptType,
   projectHistoryWatchlistInterrupt,
   rearmHistoryWatchlistInterrupt,
 } from '@/lib/dalton/watchlistInterrupts'; // DALTON-HOOK(watchlist)
 import { claimedCardFields, evidenceLookup, type ApprovalEvidence } from './claims';
+import { startQuestionCard, userQuestionCard } from './requestCards';
+import {
+  buildCosSecretaryActionCard,
+  buildCosWorkspaceCard,
+  isLegacyMissingToolCallId,
+} from '@/lib/dalton/cosActionCards'; // DALTON-HOOK(cos-settings-tools)
 import { handoffCard } from './handoffCard';
 import { buildCreditPauseState } from './creditPauseCard';
 import {
@@ -83,8 +90,7 @@ export function projectHistoryInterrupt(
     // resume with no run_id, so a tip trailing a terminal turn -- the resume
     // that failed to consume its Command -- finds none and re-arms too.
     if (
-      event.interrupt_id
-      && event.turn_index == null
+      event.turn_index == null
       && ctx.evidence.claims.has(event.interrupt_id)
     ) {
       return;
@@ -162,32 +168,20 @@ export function projectHistoryInterrupt(
     // event must not poison the set and drop a later valid re-raise.
     if (event.interrupt_id) rt.renderedInterruptIdsRef.current.add(event.interrupt_id);
 
+    const drawCards: DrawCards = (bucket, cards, segments) => {
+      rt.setMessages((prev) => withCards(prev, interruptAssistantId, bucket, cards, segments));
+    };
+
     if (actionType === 'ask_user_question') {
       // --- User question interrupt (history) ---
       const questionId = event.interrupt_id || `question-history-${Date.now()}`;
       const questionData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'user_question' as const, questionId, order }],
-            userQuestions: {
-              ...(msg.userQuestions || {}),
-              [questionId]: {
-                question: questionData.question,
-                options: questionData.options || [],
-                allow_multiple: questionData.allow_multiple || false,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-                answer: null,
-              },
-            },
-          };
-        })
+      drawCards(
+        'userQuestions',
+        { [questionId]: userQuestionCard(questionData, event.interrupt_id) },
+        [{ type: 'user_question', questionId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -203,46 +197,16 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
       // DALTON-HOOK(cos-settings-tools): pre-upgrade create_workspace cards without tool_call_id settle directly as scope_changed
-      const hasToolCallId = typeof proposalData.tool_call_id === 'string' && proposalData.tool_call_id.length > 0;
+      const legacyMissingToolCallId = isLegacyMissingToolCallId('create_workspace', proposalData);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'create_workspace' as const, proposalId, order }],
-            workspaceProposals: {
-              ...(msg.workspaceProposals || {}),
-              [proposalId]: {
-                workspace_name: proposalData.workspace_name,
-                workspace_description: proposalData.workspace_description,
-                // DALTON-HOOK(workspace-duplicate-guard): name the workspace this create would duplicate
-                duplicate_workspace_id: proposalData.duplicate_workspace_id,
-                duplicate_workspace_name: proposalData.duplicate_workspace_name,
-                duplicate_check_unavailable: proposalData.duplicate_check_unavailable,
-                // DALTON-HOOK(cos-settings-tools): confirmation snapshot fields, tool_call_id, and legacy scope_changed terminal state
-                computer_id: proposalData.computer_id,
-                computer_name: proposalData.computer_name,
-                computer_is_own_machine: proposalData.computer_is_own_machine,
-                bootstrap_cloud_primary: proposalData.bootstrap_cloud_primary,
-                tool_call_id: proposalData.tool_call_id,
-                interruptId: event.interrupt_id,
-                status: hasToolCallId ? 'pending' : 'failed',
-                ...(hasToolCallId
-                  ? {}
-                  : {
-                      failure_code: 'scope_changed',
-                      failure_error: '情况已变化，请重新发起',
-                    }),
-              },
-            },
-          };
-        })
+      drawCards(
+        'workspaceProposals',
+        { [proposalId]: buildCosWorkspaceCard(proposalData, event.interrupt_id) }, // DALTON-HOOK(cos-settings-tools)
+        [{ type: 'create_workspace', proposalId, order }],
       );
 
       // DALTON-HOOK(cos-settings-tools): never queue legacy cards lacking tool_call_id for positional tool-result pairing
-      if (hasToolCallId) {
+      if (!legacyMissingToolCallId) {
         ctx.pendingHistoryInterrupts.push({
           type: 'create_workspace',
           assistantMessageId: interruptAssistantId,
@@ -257,24 +221,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'start_question' as const, proposalId, order }],
-            questionProposals: {
-              ...(msg.questionProposals || {}),
-              [proposalId]: {
-                workspace_id: proposalData.workspace_id,
-                question: proposalData.question,
-                interruptId: event.interrupt_id,
-                status: 'pending',
-              },
-            },
-          };
-        })
+      drawCards(
+        'questionProposals',
+        { [proposalId]: startQuestionCard(proposalData, event.interrupt_id) },
+        [{ type: 'start_question', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -289,19 +239,10 @@ export function projectHistoryInterrupt(
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'delegate_to_analyst' as const, proposalId, order }],
-            analystProposals: {
-              ...(msg.analystProposals || {}),
-              [proposalId]: handoffCard(proposalData, event.interrupt_id),
-            },
-          };
-        })
+      drawCards(
+        'analystProposals',
+        { [proposalId]: handoffCard(proposalData, event.interrupt_id) },
+        [{ type: 'delegate_to_analyst', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -316,43 +257,13 @@ export function projectHistoryInterrupt(
       const proposalId = event.interrupt_id || `secretary-${actionType}-history-${Date.now()}`;
       const proposalData = actionRequests[0];
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
-      // --- DALTON-HOOK(cos-settings-tools): begin ---
-      const isArchive = actionType === 'archive_workspace';
-      const hasToolCallId = typeof proposalData.tool_call_id === 'string' && proposalData.tool_call_id.length > 0;
-      const legacyMissingToolCallId = isArchive && !hasToolCallId;
+      // DALTON-HOOK(cos-settings-tools): delegate archive snapshot fields, tool_call_id, and legacy scope_changed state
+      const legacyMissingToolCallId = isLegacyMissingToolCallId(actionType, proposalData);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread' | 'archive_workspace', proposalId, order }],
-            secretaryActionProposals: {
-              ...(msg.secretaryActionProposals || {}),
-              [proposalId]: {
-                actionType: actionType as 'delete_workspace' | 'stop_workspace' | 'delete_thread' | 'archive_workspace',
-                workspace_id: proposalData.workspace_id,
-                workspace_name: proposalData.workspace_name,
-                thread_id: proposalData.thread_id,
-                computer_id: proposalData.computer_id,
-                computer_name: proposalData.computer_name,
-                expected_workspaces: Array.isArray(proposalData.expected_workspaces)
-                  ? proposalData.expected_workspaces
-                  : undefined,
-                tool_call_id: proposalData.tool_call_id,
-                interruptId: event.interrupt_id,
-                status: legacyMissingToolCallId ? 'failed' : 'pending',
-                ...(legacyMissingToolCallId
-                  ? {
-                      failure_code: 'scope_changed',
-                      failure_error: '情况已变化，请重新发起',
-                    }
-                  : {}),
-              },
-            },
-          };
-        })
+      drawCards(
+        'secretaryActionProposals',
+        { [proposalId]: buildCosSecretaryActionCard(actionType, proposalData, event.interrupt_id) }, // DALTON-HOOK(cos-settings-tools)
+        [{ type: actionType, proposalId, order }],
       );
 
       if (!legacyMissingToolCallId) {
@@ -364,7 +275,6 @@ export function projectHistoryInterrupt(
           toolCallId: proposalData.tool_call_id,
         });
       }
-      // --- DALTON-HOOK(cos-settings-tools): end ---
     // DALTON-HOOK(watchlist): project history personal watchlist confirmation interrupt via Dalton helper
     } else if (isWatchlistInterruptType(actionType)) {
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
@@ -375,16 +285,10 @@ export function projectHistoryInterrupt(
       const pauseState = buildCreditPauseState(actionRequests[0], event.interrupt_id!);
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [...(msg.contentSegments || []), { type: 'credit_pause' as const, proposalId, order }],
-            creditPauses: { ...(msg.creditPauses || {}), [proposalId]: pauseState },
-          };
-        })
+      drawCards(
+        'creditPauses',
+        { [proposalId]: pauseState },
+        [{ type: 'credit_pause', proposalId, order }],
       );
 
       ctx.pendingHistoryInterrupts.push({
@@ -402,26 +306,10 @@ export function projectHistoryInterrupt(
       );
       const order = eventOrder(event, () => ++pairState.contentOrderCounter);
 
-      rt.setMessages((prev) =>
-        updateMessage(prev,interruptAssistantId, (m) => {
-          if (m.role !== 'assistant') return m;
-          const msg = m as AssistantMessage;
-          return {
-            ...msg,
-            contentSegments: [
-              ...(msg.contentSegments || []),
-              ...cards.map((card, i) => ({
-                type: 'tool_approval' as const,
-                proposalId: card.proposalId,
-                order: order + i,
-              })),
-            ],
-            toolApprovals: {
-              ...(msg.toolApprovals || {}),
-              ...Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
-            },
-          };
-        })
+      drawCards(
+        'toolApprovals',
+        Object.fromEntries(cards.map((c) => [c.proposalId, c.state])),
+        cards.map((card, i) => ({ type: 'tool_approval', proposalId: card.proposalId, order: order + i })),
       );
 
       for (const card of cards) {

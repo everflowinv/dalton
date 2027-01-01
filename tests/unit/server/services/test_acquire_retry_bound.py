@@ -56,8 +56,6 @@ async def test_second_stop_wait_raises_on_any_computer_state(
         await SessionLifecycleMixin._await_stop_and_retry(
             _STUB_SELF,
             _binding(),
-            user_id="u1",
-            workspace_user_id="u1",
             on_state_observed=None,
             attempt=1,
             stop_waits=1,
@@ -95,8 +93,6 @@ async def test_running_workspace_stopped_computer_cycle_is_bounded(
         return await SessionLifecycleMixin._await_stop_and_retry(
             self,
             _binding(),
-            user_id=user_id,
-            workspace_user_id=user_id,
             on_state_observed=on_state_observed,
             attempt=_attempt,
             stop_waits=_stop_waits,
@@ -108,8 +104,6 @@ async def test_running_workspace_stopped_computer_cycle_is_bounded(
         await SessionLifecycleMixin._await_stop_and_retry(
             _STUB_SELF,
             _binding(),
-            user_id="u1",
-            workspace_user_id="u1",
             on_state_observed=None,
             attempt=0,
         )
@@ -145,8 +139,6 @@ async def test_first_stop_wait_still_waits_and_retries(
     result = await SessionLifecycleMixin._await_stop_and_retry(
         _STUB_SELF,
         _binding(),
-        user_id="u1",
-        workspace_user_id="u1",
         on_state_observed=None,
         attempt=0,
     )
@@ -182,8 +174,6 @@ async def test_stop_wait_after_a_start_failure_retry_still_waits(
     result = await SessionLifecycleMixin._await_stop_and_retry(
         _STUB_SELF,
         _binding(),
-        user_id="u1",
-        workspace_user_id="u1",
         on_state_observed=None,
         attempt=1,  # bumped by the start-failure retry, not by a stop-wait
         stop_waits=0,
@@ -228,8 +218,6 @@ async def test_in_flight_start_running_reenters_acquire_with_budgets_unchanged(
     result = await SessionLifecycleMixin._await_in_flight_start(
         _STUB_SELF,
         _binding(),
-        user_id="u1",
-        workspace_user_id="u1",
         on_state_observed=None,
         attempt=1,  # already bumped by the owner-failure retry
         stop_waits=0,

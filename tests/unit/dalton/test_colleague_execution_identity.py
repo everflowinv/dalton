@@ -286,15 +286,15 @@ async def test_knowledge_three_tuple_identity_and_admitted_workspace_bypass(
         *,
         user_id: str | None = None,
         context: str = "",
-    ) -> str | None:
+    ) -> bytes | None:
         resolved_users.append(user_id)
-        return '{"ticker": "TSM", "name": "TSMC"}'
+        return b'{"ticker": "TSM", "name": "TSMC"}'
 
     monkeypatch.setattr(
         knowledge_reconcile,
-        "resolve_file_text_or_none",
+        "resolve_file_bytes_or_none",
         create_autospec(
-            knowledge_reconcile.resolve_file_text_or_none, side_effect=_fake_resolve_file
+            knowledge_reconcile.resolve_file_bytes_or_none, side_effect=_fake_resolve_file
         ),
     )
 

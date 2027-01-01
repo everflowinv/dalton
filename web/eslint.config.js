@@ -175,6 +175,54 @@ const overlaySelectors = [
   },
 ];
 
+// lib/format.ts takes the locale as an argument and survives a bad one. A
+// formatter built elsewhere reads the browser's language, or throws on a locale
+// that is briefly invalid. A literal locale is a fixed format on purpose, and
+// `Intl.DateTimeFormat()` with no arguments reads the device's zone.
+const intlSelectors = [
+  {
+    selector: [
+      ':matches(NewExpression, CallExpression)[callee.object.name="Intl"]',
+      `[callee.property.name=${nameIn('NumberFormat|DateTimeFormat')}]`,
+      '[arguments.0][arguments.0.type!="Literal"]',
+    ].join(''),
+    message: "Use the helpers in lib/format.ts, so numbers and dates follow the app's language.",
+  },
+];
+
+// An arrow says what a press does (DESIGN.md § Arrows), so the one that turns
+// is drawn once: FoldArrow. A menu's never turns, and swapping one arrow for
+// another is a flip with no motion.
+const arrowSelectors = [
+  {
+    selector: [
+      ...['Literal[value=/(^|[\\s:])-?rotate-/]', 'TemplateElement[value.raw=/(^|[\\s:])-?rotate-/]', 'Property[key.name=/^(rotate|transform)$/]']
+        .map((turned) => `JSXOpeningElement[name.name=/^Chevrons?(Up|Down|Left|Right)$/] ${turned}`),
+      'ConditionalExpression[consequent.openingElement.name.name=/^Chevrons?(Up|Down|Right)$/][alternate.openingElement.name.name=/^Chevrons?(Up|Down|Right)$/]',
+      'ConditionalExpression[consequent.name=/^Chevrons?(Up|Down|Right)$/][alternate.name=/^Chevrons?(Up|Down|Right)$/]',
+    ].join(', '),
+    message: 'An arrow that turns is FoldArrow from @/components/ui/fold-arrow; the arrow of a menu never does.',
+  },
+];
+
+// The controls of one row share a height, which holds only while the heights
+// are the sizes in button-class.ts. `h-auto`, for a link inside a sentence, passes.
+const BUTTON_HEIGHT = '(^|[\\s:])((min-|max-)?h|size|py)-[\\d\\[]';
+const buttonSelectors = [
+  {
+    selector: ['Literal[value', 'TemplateElement[value.raw']
+      .flatMap((text) => [
+        `JSXOpeningElement[name.name=/^(Button|HeaderButton)$/] > JSXAttribute[name.name="className"] ${text}=/${BUTTON_HEIGHT}/]`,
+        // A link drawn as a button.
+        `CallExpression[callee.name="buttonClass"] Property[key.name="className"] ${text}=/${BUTTON_HEIGHT}/]`,
+      ])
+      .join(', '),
+    message: 'A height written on a Button. Pick a `size` (components/ui/button-class.ts) and give it to every control of the row.',
+  },
+];
+
+const layoutSelectors = [...arrowSelectors, ...buttonSelectors];
+
 export default [
   // Skip what git ignores. Flat config never reads .gitignore itself, so build
   // output or local tooling in a checkout would fail lint where a fresh clone
@@ -304,7 +352,14 @@ export default [
       '**/*.test.{ts,tsx}',
     ],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...intlSelectors, ...layoutSelectors],
+    },
+  },
+  // Where formatters are made.
+  {
+    files: ['src/lib/format.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors, ...layoutSelectors],
     },
   },
   // Where overlays are made: the motion rules still hold.
@@ -312,12 +367,26 @@ export default [
     files: ['src/components/ui/**/*.{ts,tsx}'],
     ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
     rules: {
-      'no-restricted-syntax': ['error', ...motionSelectors],
+      'no-restricted-syntax': ['error', ...motionSelectors, ...intlSelectors, ...layoutSelectors],
+    },
+  },
+  // DALTON-HOOK(sync44-lint): temporarily exempt Dalton-owned directories from
+  // the new #1269 rules (intlSelectors, layoutSelectors) until Dalton pages are
+  // migrated to FoldArrow and button-class sizes. Original motion and overlay
+  // rules remain enforced.
+  {
+    files: [
+      'src/**/dalton/**/*.{ts,tsx}',
+      'src/pages/Monitors/**/*.{ts,tsx}',
+    ],
+    ignores: ['**/__tests__/**', '**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': ['error', ...motionSelectors, ...overlaySelectors],
     },
   },
 
   {
-    files: ['vite.config.js', 'scripts/**/*.mjs'],
+    files: ['vite.config.js', 'vite.dialogs.config.js', 'scripts/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType: 'module',

@@ -45,6 +45,8 @@ from src.server.services.report_back import mention as mention_rb
 from src.server.services.thread_posts import bot_copies
 from src.server.database.workspace import update_workspace_activity
 from src.server.services.commands.mirror import mirror_computer
+from src.server.database.computer_move import moving_with_computer
+from src.server.services.computer_move import wait_out_computer_move
 from src.server.services.computer_disk import TURN_MEASURE_MIN_INTERVAL_SECONDS
 from src.server.services import agent_messages
 from src.server.services.drive import former_memos
@@ -52,6 +54,7 @@ from src.server.services.computer_wait_actions import waited_already
 from src.server.services.computer_wait import ComputerWait
 from src.server.services.computer_watch import TurnComputerWatch
 from src.server.services.computer_usage.causes import computer_cause, turn_cause
+from src.server.services.idle_policy import use_of
 from src.server.services.history.window import runs_held
 from src.server.services.llm.claude_code import run_stamp
 from src.server.services.runs.pending_input import (
@@ -405,9 +408,6 @@ async def astream_agent_workflow(
             )
         identity.refuse_other_roles(request)
 
-        # =====================================================================
-        # Admission gate
-        # =====================================================================
         # Per-thread asyncio.Lock that serializes the
         # ``wait_or_steer → start_run → start_run`` window.
         # Without this, two simultaneous cold POSTs on an idle thread both
@@ -517,6 +517,12 @@ async def astream_agent_workflow(
                     if dispatched or request.steer_only
                     else await ThreadMutationRunner.get_instance().holding_verb(thread_id)
                 )
+                # One sent while its whole computer moves waits for the files to be
+                # read, which is most often seconds.
+                if not (dispatched or request.steer_only) and await moving_with_computer(runs_in):
+                    yield _turn_held({"status": "held", "reason": "move"})
+                    await wait_out_computer_move(runs_in)
+                    yield _turn_held({"status": "released"})
                 picks = thread_picks or ThreadPicks()
                 # Who wrote this send, fixed now: the turn it opens and the steer
                 # it may become both name them by it.
@@ -999,7 +1005,7 @@ async def astream_agent_workflow(
                             history=attachment_history,
                         )
                     if firing:
-                        await automation_settlement.take_over_firing(
+                        await automation_settlement.link_run(
                             firing["automation_execution_id"], run_id, conn=conn
                         )
                     if _fb_exec_id:
@@ -1217,10 +1223,6 @@ async def astream_agent_workflow(
             turn_index=run_handle.turn_index,
         )
 
-        # =====================================================================
-        # Token and Tool Tracking
-        # =====================================================================
-
         token_callback, tool_tracker = init_tracking(thread_id)
         # Whatever servers are configured now, so calls left by one the
         # operator since turned off or removed are still charged; one indexed
@@ -1308,10 +1310,6 @@ async def astream_agent_workflow(
 
         _mark_phase("db_setup")
 
-        # =====================================================================
-        # Session and Graph Setup
-        # =====================================================================
-
         # Propagate fetch model override to tool context
         apply_fetch_override(config)
 
@@ -1323,11 +1321,6 @@ async def astream_agent_workflow(
         # the pre-steering stale-cancel hook. Reuse them — recomputing here
         # would race with a concurrent reconnect that could flip the state.
         #
-        # The branch below emits an early "Starting workspace..." SSE pair so
-        # the frontend can show a spinner instead of a silent wait. This is
-        # broader than the old `ws_status == "stopped"` check — it also fires
-        # on server-restart cold starts (workspace running in Daytona but no
-        # session in memory). The extra "starting/ready" SSE pair is harmless.
         # DALTON-HOOK(colleague-dispatch): acquire workspace session under workspace owner B's identity
         # A cancel during the wait ends it here, on whichever worker the
         # cancel lands, rather than once the provider answers, and so does
@@ -1380,7 +1373,7 @@ async def astream_agent_workflow(
 
         # Fire-and-forget: update workspace activity (conditional SQL, skip if <60s)
         _fire_and_forget(
-            update_workspace_activity(runs_in),
+            update_workspace_activity(runs_in, use=use_of(turn_cause_name)),
             name=f"update_activity_{runs_in[:8]}",
         )
         # A person's former memos are filed into their Drive wherever it is
@@ -1523,7 +1516,11 @@ async def astream_agent_workflow(
             hitl_resume=bool(request.hitl_response),
             latest_attempt=prior.latest,
         ) or bool(report_continuation)  # DALTON-HOOK(report-continuation): a continued report run keeps automation_report
-        with bind_catalog_snapshot(_graph_snap) if _graph_snap is not None else nullcontext():
+        # Under the turn's cause, which its reach to other computers keeps.
+        with (
+            bind_catalog_snapshot(_graph_snap) if _graph_snap is not None else nullcontext(),
+            computer_cause(turn_cause_name, client=turn_client),
+        ):
             agent_graph = await build_agent_graph_with_session(
                 session=session,
                 config=config,
@@ -1552,6 +1549,7 @@ async def astream_agent_workflow(
                         thread_id=thread_id,
                         run_id=run_id,
                         turn_index=run_handle.turn_index,
+                        runs_in=home.moved_off,
                     )
                 ),
                 is_automation_turn=is_automation_turn,  # DALTON-HOOK(dalton-tools)
@@ -1733,10 +1731,7 @@ async def astream_agent_workflow(
                 f"checkpoint_id={request.checkpoint_id} (regenerate/retry)"
             )
         else:
-            input_state = {
-                "messages": messages,
-                "current_agent": "main",  # For FileOperationMiddleware SSE events
-            }
+            input_state = {"messages": messages}
             # Skill tools auto-load via SkillsMiddleware (sets loaded_skills in state).
         # A step another model's graph left is one Claude Code's cannot carry
         # on: the turn opens afresh on the history there, on the brief, as a
@@ -1799,10 +1794,6 @@ async def astream_agent_workflow(
                 )
             except Exception:
                 pass  # normalize_path is sync, can still throw
-
-        # =====================================================================
-        # LangSmith Tracing Configuration
-        # =====================================================================
 
         # DALTON-HOOK(colleague-access): only engage cross-user analyst outbound guard when colleague sharing auth is enabled
         from src.dalton.settings import (
@@ -1956,14 +1947,6 @@ async def astream_agent_workflow(
             and inputs.bot.shows_only_posts(query_type, request.platform),
         )
 
-        # =====================================================================
-        # Background Execution with Completion Callback
-        # =====================================================================
-
-        # ``manager`` was acquired at the top of this handler for the early
-        # steering-routing check; reuse it here. ``cancel_stale_workflow``
-        # already ran there so steering routed against live state.
-
         # Runs inside _finalize_run, before the terminal txn that records
         # what it captured.
         capture_artifacts = _artifact_hook(
@@ -1975,11 +1958,6 @@ async def astream_agent_workflow(
         # _finalize_run before this callback fires. A failure here is logged
         # by the caller and never changes the run's outcome.
         async def on_background_workflow_complete(task_info):
-            # Report-back moved to the hook outbox (1.7): finalize
-            # enqueues a durable report_back job, so a crash right here can
-            # no longer drop the dispatch. This callback keeps only
-            # best-effort sandbox housekeeping.
-
             # Post-completion sandbox housekeeping. Reconcile BEFORE the
             # backup — the reconcile mutates the skills ledger and dirs, and
             # the file backup should capture the converged state.
@@ -2256,8 +2234,6 @@ def _announced_model(name: str | None, effort: str | None = None) -> dict[str, s
     (``none`` is off), left out for a model with no levels."""
     if not name:
         return {}
-    from src.llms.llm import LLM
-
     entry = LLM.get_model_config().get_model_config(name) or {}
     named = {"model": name, "model_name": entry.get("display_name") or name}
     return {**named, "reasoning_effort": effort} if effort else named

@@ -158,7 +158,7 @@ def _cli_args() -> tuple[str, ...]:
 def target() -> str:
     """The version of the tool table this server ships, which a current
     machine answers with."""
-    return units.version(_table())  # DALTON-HOOK(browser-kill-switch)
+    return _table().version  # DALTON-HOOK(browser-kill-switch)
 
 
 @functools.cache

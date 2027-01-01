@@ -29,6 +29,7 @@ from src.server.services.mcp_config import (
 from src.server.services.tool_binding import inputs_from_row, resolve_plan
 from src.server.services.trading_permission import (
     TRADING_AGREEMENT_VERSION,
+    RationaleRule,
     TradingPermission,
 )
 from src.server.services.trading_rule import (
@@ -36,7 +37,6 @@ from src.server.services.trading_rule import (
     TradingRule,
     profile_keys,
     trading_rule,
-    with_trading_rule,
 )
 
 #: The trading rule the agent is told is finance's.
@@ -104,7 +104,7 @@ def _resolved(**plans) -> ResolvedMCP:
 
 
 def _profile(resolved) -> dict:
-    return with_trading_rule({"name": "Demo"}, trading_rule(resolved))
+    return {"name": "Demo", **profile_keys(trading_rule(resolved))}
 
 
 def _section(profile: dict) -> str:
@@ -156,6 +156,77 @@ def test_nothing_is_named_at_a_level_that_asks_for_every_order():
     profile = _profile(_resolved(moomoo=_plan("moomoo", level, live=True)))
     assert profile["trading_permission"] == "approve_each"
     assert "trading_asks_on" not in profile
+
+
+def test_at_the_level_that_takes_plans_only_a_brokerage_no_plan_reaches_is_named():
+    level = TradingPermission.PLAN_FIRST
+    profile = _profile(
+        _resolved(moomoo=_plan("moomoo", level), robinhood=_plan("robinhood", level, live=True))
+    )
+    assert profile["trading_asks_on"] == ["robinhood"]
+    assert "propose_trading_plan" in _section(profile)
+
+
+@pytest.mark.parametrize(
+    ("paper", "said"),
+    [
+        ("no_trading", "Paper orders are turned off the same way"),
+        ("approve_each", "Paper orders each stop"),
+        ("plan_first", "which you propose with `propose_trading_plan`"),
+        ("autonomous", None),
+        (None, None),
+    ],
+)
+def test_a_paper_level_is_said_only_where_it_changes_what_paper_orders_do(paper, said):
+    row = {**_row("moomoo", TradingPermission.APPROVE_EACH, {}), "trading_paper_level": paper}
+    for granted, live in ((TRADES["moomoo"], True), (("account", "paper_trading"), False)):
+        plan = resolve_plan("moomoo", granted, inputs_from_row(row))
+        profile = _profile(_resolved(moomoo=plan))
+        if said is None:
+            assert "trading_paper_permission" not in profile
+            assert ("trading_permission" in profile) is live
+        else:
+            assert said in _section(profile)
+
+
+@pytest.mark.parametrize(
+    ("live", "paper", "said"),
+    [
+        (None, None, None),
+        ("required", None, "requires a reason on every new real-money order: one without"),
+        (None, "required", "requires a reason on every new paper order: one without"),
+        ("required", "required", "requires a reason on every new order: one without"),
+        ("off", None, "turned order rationale off for real-money orders: leave"),
+        ("off", "off", "turned order rationale off: leave"),
+    ],
+)
+def test_the_rationale_rule_is_said_for_the_orders_it_holds(live, paper, said):
+    row = {
+        **_row("moomoo", TradingPermission.APPROVE_EACH, {}),
+        "trading_rationale_rule": live,
+        "trading_paper_rationale_rule": paper,
+    }
+    plan = resolve_plan("moomoo", TRADES["moomoo"] + ("paper_trading",), inputs_from_row(row))
+    text = " ".join(_section(_profile(_resolved(moomoo=plan))).split())
+    if said is None:
+        assert "The user requires a reason" not in text and "order rationale off" not in text
+    else:
+        assert said in text
+    # With no rationale to write it in, the reason goes in the reply instead.
+    assert ("say what you are submitting and why" in text) is (live == "off")
+    assert ("reason in `order_rationale.reason`, so the request" in text) is (live != "off")
+
+
+def test_a_rationale_rule_is_not_said_for_orders_that_are_refused_anyway():
+    row = {**_row("moomoo", TradingPermission.NO_TRADING, {}), "trading_rationale_rule": "required"}
+    plan = resolve_plan("moomoo", TRADES["moomoo"], inputs_from_row(row))
+    assert "requires a reason" not in _section(_profile(_resolved(moomoo=plan)))
+
+
+def test_no_trading_does_not_tell_the_agent_to_submit_what_will_be_refused():
+    said = _section(_profile(_resolved(moomoo=_plan("moomoo", TradingPermission.NO_TRADING))))
+    assert "are refused at every brokerage" in said
+    assert "submit it" not in said
 
 
 def test_a_paper_switch_that_asks_names_nothing():
@@ -350,7 +421,11 @@ async def test_the_agent_view_carries_the_rule_without_a_tool_snapshot():
         ComputerManager.reset_instance()
 
     assert dict(view.direct_mcp_tools) == {}
-    assert view.turn_profile == profile_keys(TradingRule(AUTONOMOUS, ("moomoo",)))
+    assert view.turn_profile == profile_keys(
+        TradingRule(
+            AUTONOMOUS, ("moomoo",), rationale=RationaleRule.OPTIONAL, paper_rationale=RationaleRule.OPTIONAL
+        )
+    )
     rebuilt = WorkspaceToolView.from_session("ws", session)
     assert rebuilt.turn_profile == view.turn_profile
 
@@ -372,7 +447,7 @@ async def test_a_raised_level_reaches_the_model_when_a_profile_read_did_not_answ
         rule = trading_rule(_resolved(moomoo=_plan("moomoo", level)))
         profile = None if unanswered == "profile" else {"name": "Demo"}
         return BaselineContextMiddleware(
-            user_profile=with_trading_rule(profile, rule),
+            user_profile={**(profile or {}), **profile_keys(rule)},
             user_data_counts=None if unanswered == "counts" else {"portfolio_count": 2},
             guidance="lean",
         )

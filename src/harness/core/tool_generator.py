@@ -426,13 +426,10 @@ except ImportError:
         construction) while they stay small enough to read as a signature;
         arrays pick up their item type; ``nullable`` appends ``| None``.
         """
-        annotation = self._base_annotation(info)
+        annotation = base_annotation(info)
         if info.get("nullable") and annotation != "Any" and not annotation.endswith("| None"):
             annotation = f"{annotation} | None"
         return annotation
-
-    def _base_annotation(self, info: dict[str, Any]) -> str:
-        return base_annotation(info)
 
     @staticmethod
     def _doc_sections(
@@ -663,6 +660,9 @@ except ImportError:
             # Only trusted config may make the client keep replies on disk.
             if server.save_results and not untrusted:
                 entry["save_results"] = True
+            # Nor let its server be sent a second call before it answers one.
+            if server.concurrent_calls > 1 and not untrusted:
+                entry["concurrent_calls"] = server.concurrent_calls
             servers[server.name] = sanitize_mcp_client_config_server(server, entry)  # DALTON-HOOK(bridge-admin-token)
 
         return {
@@ -884,6 +884,7 @@ _EMISSION_PROBE_SERVERS = [
         command="uv",
         args=["run", "python", "mcp_servers/probe_server.py"],
         env={"PROBE_API_KEY": "${PROBE_API_KEY}"},
+        concurrent_calls=2,
     ),
     MCPServerConfig(
         name="probe_data",

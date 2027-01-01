@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { trackOffscreen } from '@/lib/offscreen';
 import { useBotChatMode } from '@/lib/transcriptDisplay';
 import { CardColumn } from './charts/TermCard';
 import { useStableArray } from '@/hooks/useStableArray';
@@ -747,7 +748,7 @@ function MessageListCore({ messages, isLoading, isLoadingHistory, isSubagentView
         // A run of one member's messages sits closer together than the
         // list's rhythm, as a group chat stacks them.
         return (
-          <div key={message.id as string} style={continuing.has(i) ? RUN_GAP : undefined}>
+          <div key={message.id as string} ref={trackOffscreen} style={continuing.has(i) ? RUN_GAP : undefined}>
             {above}
             {foldRow && turnIndex !== null && foldRow.rowPos === i && !inHeldTurn && (
               <TurnFold
@@ -801,8 +802,5 @@ export function LiveMessageList({ store, ...props }: Omit<MessageListProps, 'mes
 }
 
 export default MessageList;
-export { MessageContentSegments } from './messageList/MessageContentSegments';
 // eslint-disable-next-line react-refresh/only-export-components
 export { normalizeSubagentText } from './messageList/normalizeSubagentText';
-// eslint-disable-next-line react-refresh/only-export-components
-export { isOrphanAssistantMessage } from './messageList/contentProjection';

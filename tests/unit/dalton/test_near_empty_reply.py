@@ -202,20 +202,22 @@ class TestNearEmptyDetection:
 
 
 class TestSharedBudgetAndMixedSequences:
-    def test_symbol_then_good_recovers_and_emits_discard(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_symbol_then_good_recovers_and_emits_discard(self, monkeypatch) -> None:
         emitted = _patch_user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         req = _make_request([HumanMessage(content="请给出完整的三季报点评与估值结论")])
         good = AIMessage(id="m-good", content="三季报收入同比增 22%。", response_metadata={"stop_reason": "end_turn"})
-        handler = create_autospec(_sync_sig, side_effect=[_resp(_symbol_msg("═", "m-0")), _resp(good)])
+        handler = create_autospec(_async_sig, side_effect=[_resp(_symbol_msg("═", "m-0")), _resp(good)])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
-        assert handler.call_count == 2
+        assert handler.await_count == 2
         assert res.result[-1] is good
         assert req.messages[-1].content == NEAR_EMPTY_REPLY_HINT
         assert {"type": "message_discarded", "agent": "main", "id": "m-0"} in emitted
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("first", "second", "expected_notice"),
         [
@@ -226,39 +228,41 @@ class TestSharedBudgetAndMixedSequences:
         ],
         ids=["sym-then-empty", "empty-then-sym", "empty-then-empty", "sym-then-sym"],
     )
-    def test_non_refusal_empty_and_near_empty_share_one_retry_budget(
+    async def test_non_refusal_empty_and_near_empty_share_one_retry_budget(
         self, monkeypatch, first: AIMessage, second: AIMessage, expected_notice: str
     ) -> None:
         emitted = _patch_user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         req = _make_request([HumanMessage(content="请详细分析这份季报的核心变化")])
-        handler = create_autospec(_sync_sig, side_effect=[_resp(first), _resp(second), _resp(second)])
+        handler = create_autospec(_async_sig, side_effect=[_resp(first), _resp(second), _resp(second)])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
-        assert handler.call_count == 2
+        assert handler.await_count == 2
         assert len(res.result) == 1
         assert res.result[0].content == expected_notice
         assert any(e["type"] == "exhausted_notice" and e["content"] == expected_notice for e in emitted)
 
-    def test_full_refusal_preserves_hf2_two_retries_and_refusal_notice(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_full_refusal_preserves_hf2_two_retries_and_refusal_notice(self, monkeypatch) -> None:
         emitted = _patch_user_turn(monkeypatch, _cfg(platform="feishu"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         req = _make_request([HumanMessage(content="分析这家公司")])
         handler = create_autospec(
-            _sync_sig,
+            _async_sig,
             side_effect=[_resp(_refusal_msg("r0")), _resp(_refusal_msg("r1")), _resp(_refusal_msg("r2"))],
         )
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
-        assert handler.call_count == 3
+        assert handler.await_count == 3
         assert res.result[0].content == REFUSAL_NOTICE_CHANNEL
         assert any(
             e["type"] == "exhausted_notice" and e["content"] == REFUSAL_NOTICE_CHANNEL
             for e in emitted
         )
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("seq", "expected_calls", "expected_notice"),
         [
@@ -275,17 +279,17 @@ class TestSharedBudgetAndMixedSequences:
         ],
         ids=["refusal-sym-sym", "sym-refusal-refusal"],
     )
-    def test_refusal_and_near_empty_alternation_respects_outer_cap_and_all_refused_false(
+    async def test_refusal_and_near_empty_alternation_respects_outer_cap_and_all_refused_false(
         self, monkeypatch, seq: list[AIMessage], expected_calls: int, expected_notice: str
     ) -> None:
         _patch_user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         req = _make_request([HumanMessage(content="请分析三季报并总结核心变化")])
-        handler = create_autospec(_sync_sig, side_effect=[_resp(m) for m in seq])
+        handler = create_autospec(_async_sig, side_effect=[_resp(m) for m in seq])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
-        assert handler.call_count == expected_calls
+        assert handler.await_count == expected_calls
         assert res.result[0].content == expected_notice
         assert res.result[0].content != REFUSAL_NOTICE_CHANNEL
 
@@ -320,7 +324,8 @@ class TestSharedBudgetAndMixedSequences:
             "continued_from_message_id": "m-1",
         } in emitted
 
-    def test_mixed_symbol_then_output_cap_then_output_cap_keeps_prefix_and_cap_notice(
+    @pytest.mark.asyncio
+    async def test_mixed_symbol_then_output_cap_then_output_cap_keeps_prefix_and_cap_notice(
         self, monkeypatch
     ) -> None:
         _patch_user_turn(monkeypatch)
@@ -337,11 +342,11 @@ class TestSharedBudgetAndMixedSequences:
             content="中半段",
             response_metadata={"finish_reason": "MAX_TOKENS"},
         )
-        handler = create_autospec(_sync_sig, side_effect=[_resp(sym), _resp(cap1), _resp(cap2)])
+        handler = create_autospec(_async_sig, side_effect=[_resp(sym), _resp(cap1), _resp(cap2)])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
-        assert handler.call_count == 3
+        assert handler.await_count == 3
         assert res.result[-1].content == _OUTPUT_CAP_NOTICE
         kept_texts = [
             m.content
@@ -422,7 +427,8 @@ class TestR2MandatoryFixes:
         )
         assert is_deliverable_reply_empty(commentary_only) is True
 
-    def test_output_cap_sanitize_preserves_phase_and_replay_strips_commentary(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_output_cap_sanitize_preserves_phase_and_replay_strips_commentary(self, monkeypatch) -> None:
         from src.dalton.channels.deliverable_text import (
             extract_deliverable_text_from_events,
             extract_deliverable_text_from_messages,
@@ -448,9 +454,9 @@ class TestR2MandatoryFixes:
             content=[{"type": "text", "text": "正式后半段", "phase": "final_answer"}],
             response_metadata={"finish_reason": "STOP"},
         )
-        handler = create_autospec(_sync_sig, side_effect=[_resp(phased_cap), _resp(cont)])
+        handler = create_autospec(_async_sig, side_effect=[_resp(phased_cap), _resp(cont)])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
 
         sanitized = next(m for m in res.result if isinstance(m, AIMessage) and m.id == "m-cap-1")
         assert isinstance(sanitized.content, list)
@@ -661,7 +667,8 @@ class TestR2MandatoryFixes:
         )
         assert live_acc.result().text == "完整回答"
 
-    def test_retry_generated_send_message_reuses_turn_idempotency_key(self, monkeypatch) -> None:
+    @pytest.mark.asyncio
+    async def test_retry_generated_send_message_reuses_turn_idempotency_key(self, monkeypatch) -> None:
         from src.dalton.llm.near_empty_reply import attach_retry_send_dedup
 
         cfg = _cfg()
@@ -709,9 +716,9 @@ class TestR2MandatoryFixes:
             ],
             response_metadata={"stop_reason": "tool_use"},
         )
-        handler = create_autospec(_sync_sig, side_effect=[_resp(broken), _resp(retry_send)])
+        handler = create_autospec(_async_sig, side_effect=[_resp(broken), _resp(retry_send)])
 
-        res = mw.wrap_model_call(req, handler)
+        res = await mw.awrap_model_call(req, handler)
         assert res.result[-1] is retry_send
 
         payload = attach_retry_send_dedup(

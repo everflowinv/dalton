@@ -46,15 +46,12 @@ def _has_oauth(alias: str = "users") -> str:
     )
 
 
-# Computed columns appended to user SELECT queries for gate logic.
-def _gate_cols(alias: str = "users") -> str:
-    """Return the has_api_key + has_oauth_token EXISTS subqueries for a given table alias."""
-    return (
-        f"EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = {alias}.user_id) AS has_api_key,\n"
-        f"                    {_has_oauth(alias)}"
-    )
+def _has_api_key(alias: str = "users") -> str:
+    return f"EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = {alias}.user_id) AS has_api_key"
 
-_HAS_API_KEY = "EXISTS (SELECT 1 FROM user_api_keys WHERE user_api_keys.user_id = users.user_id) AS has_api_key"
+
+# Computed columns appended to user SELECT queries for gate logic.
+_HAS_API_KEY = _has_api_key()
 _HAS_OAUTH = _has_oauth()
 # DALTON-HOOK(personal-credentials): the gate checks both personal and team
 # credential owners; the Claude Code provider is excluded here too, so a setup
@@ -182,7 +179,7 @@ async def claim_legacy_user(
     row, compared case-insensitively. A row any signed-in account made or used
     is never moved to another. One statement, so of two syncs racing for the
     row one claims it and the other matches nothing. Child rows follow only
-    through ``ON UPDATE CASCADE`` foreign keys, as with ``migrate_user_id``.
+    through ``ON UPDATE CASCADE`` foreign keys.
     """
     async with get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -266,32 +263,6 @@ async def _note_unclaimed(cur, email: str, user_id: str) -> None:
         reason,
         key=user_id,
     )
-
-
-async def migrate_user_id(old_user_id: str, new_user_id: str) -> Optional[Dict[str, Any]]:
-    """Update a user's PK from old_user_id to new_user_id.
-
-    Requires ON UPDATE CASCADE on all FK constraints so child tables
-    (workspaces among them) update automatically.
-    """
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute("""
-                UPDATE users SET user_id = %s, updated_at = NOW()
-                WHERE user_id = %s
-                RETURNING
-                    user_id, email, name, avatar_url, timezone, locale,
-                    onboarding_completed,
-                    COALESCE(personalization_completed, FALSE) AS personalization_completed,
-                    auth_provider,
-                    created_at, updated_at, last_login_at,
-                    """ + _HAS_API_KEY + """,
-                    """ + _HAS_OAUTH + """
-            """, (new_user_id, old_user_id))
-            result = await cur.fetchone()
-            if result:
-                logger.info(f"[user_db] migrate_user_id {old_user_id} -> {new_user_id}")
-            return dict(result) if result else None
 
 
 async def create_user_from_auth(
@@ -645,87 +616,6 @@ async def backfill_user_name(
         return cur.rowcount > 0
 
 
-async def upsert_user(
-    user_id: str,
-    email: Optional[str] = None,
-    name: Optional[str] = None,
-    avatar_url: Optional[str] = None,
-    timezone: Optional[str] = None,
-    locale: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Create or update user (upsert).
-
-    If user exists, updates their profile. If not, creates a new user.
-
-    Args:
-        user_id: External auth ID
-        email: User email
-        name: User display name
-        avatar_url: URL to user avatar
-        timezone: User timezone
-        locale: User locale
-
-    Returns:
-        User dict (created or updated)
-    """
-    cred_user_ids = credential_check_user_ids(user_id)  # DALTON-HOOK(personal-credentials): check personal + team credentials
-    async with get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            if len(cred_user_ids) > 1:
-                await cur.execute("""
-                    INSERT INTO users (
-                        user_id, email, name, avatar_url, timezone, locale,
-                        onboarding_completed, created_at, updated_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
-                    ON CONFLICT (user_id) DO UPDATE
-                    SET
-                        email = COALESCE(EXCLUDED.email, users.email),
-                        name = COALESCE(EXCLUDED.name, users.name),
-                        avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                        timezone = COALESCE(EXCLUDED.timezone, users.timezone),
-                        locale = COALESCE(EXCLUDED.locale, users.locale),
-                        updated_at = NOW()
-                    RETURNING
-                        user_id, email, name, avatar_url, timezone, locale,
-                        onboarding_completed,
-                        COALESCE(personalization_completed, FALSE) AS personalization_completed,
-                        auth_provider,
-                        created_at, updated_at, last_login_at,
-                        """ + _HAS_API_KEY_CRED + """,
-                        """ + _HAS_OAUTH_CRED + """
-                """, (user_id, email, name, avatar_url, timezone, locale, cred_user_ids, cred_user_ids))  # DALTON-HOOK(personal-credentials)
-            else:
-                await cur.execute("""
-                    INSERT INTO users (
-                        user_id, email, name, avatar_url, timezone, locale,
-                        onboarding_completed, created_at, updated_at
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, FALSE, NOW(), NOW())
-                    ON CONFLICT (user_id) DO UPDATE
-                    SET
-                        email = COALESCE(EXCLUDED.email, users.email),
-                        name = COALESCE(EXCLUDED.name, users.name),
-                        avatar_url = COALESCE(EXCLUDED.avatar_url, users.avatar_url),
-                        timezone = COALESCE(EXCLUDED.timezone, users.timezone),
-                        locale = COALESCE(EXCLUDED.locale, users.locale),
-                        updated_at = NOW()
-                    RETURNING
-                        user_id, email, name, avatar_url, timezone, locale,
-                        onboarding_completed,
-                        COALESCE(personalization_completed, FALSE) AS personalization_completed,
-                        auth_provider,
-                        created_at, updated_at, last_login_at,
-                        """ + _HAS_API_KEY + """,
-                        """ + _HAS_OAUTH + """
-                """, (user_id, email, name, avatar_url, timezone, locale))
-
-            result = await cur.fetchone()
-            logger.info(f"[user_db] upsert_user user_id={user_id}")
-            return dict(result)
-
-
 # ==================== User Preferences Operations ====================
 
 
@@ -825,25 +715,44 @@ async def read_feature_overrides(user_id: str, *, conn: Any = None) -> dict[str,
         return row[0] if row and isinstance(row[0], dict) else {}
 
 
+async def users_with_feature_override(key: str) -> list[str]:
+    """Everyone whose override turns ``key`` on."""
+    async with get_db_connection() as conn, conn.cursor(row_factory=tuple_row) as cur:
+        await cur.execute(
+            "SELECT user_id FROM user_preferences"
+            " WHERE other_preference -> 'feature_overrides' -> %s = 'true'::jsonb"
+            " ORDER BY user_id",
+            (key,),
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def invalidate_user_prefs_cache(user_id: str) -> None:
     """Delete the cached ``get_user_preferences`` result so the next call hits the DB."""
+    await _invalidate(_user_prefs_cache_keys(user_id), _USER_PREFS_TTL, "preferences", user_id)
+
+
+async def _invalidate(keys: tuple[str, str], ttl: int, what: str, user_id: str) -> None:
+    """Delete a cache entry and advance its generation, so no read a save
+    overtook can put it back. Asks twice; a second failure is logged, not
+    raised, since the write it follows has committed."""
     from src.utils.cache.redis_cache import get_cache_client
 
     cache = get_cache_client()
     if not cache.enabled or not cache.client:
         return
-    key, epoch_key = _user_prefs_cache_keys(user_id)
-    # A lost reply can mean the first bump committed. Advancing twice is
-    # safe: readers only check whether the generation is unchanged.
+    key, epoch_key = keys
     for attempt in range(2):
         try:
-            await cache.bump(epoch_key, _USER_PREFS_TTL, also_delete=(key,))
+            # A lost reply can mean the first bump committed. Advancing twice is
+            # safe: readers only check whether the generation is unchanged.
+            await cache.bump(epoch_key, ttl, also_delete=(key,))
             return
         except Exception as exc:
             if attempt:
                 logger.error(
-                    "Failed to invalidate preferences after two attempts for user_id=%s (%s)",
-                    user_id, type(exc).__name__,
+                    "Failed to invalidate %s after two attempts for user_id=%s (%s)",
+                    what, user_id, type(exc).__name__,
                 )
 
 
@@ -1095,6 +1004,9 @@ _KEPT_MODEL_KEYS: frozenset[str] = frozenset(MOVED_MODEL_KEYS) | {
     "search_depth",
 }
 
+#: Other settings a reset of the profile leaves alone, being no part of it.
+_KEPT_KEYS: frozenset[str] = _KEPT_MODEL_KEYS | {"computer_readiness"}
+
 
 async def delete_user_preferences(
     user_id: str,
@@ -1103,8 +1015,8 @@ async def delete_user_preferences(
     preserve_dalton_notify: bool = False,  # DALTON-HOOK(data-jobs): keep primary admin's dalton_notify* keys
 ) -> bool:
     """Reset the investing profile and agent settings. Keep model settings,
-    all feature switches (including opt-outs and server grants), and the
-    account setup stamp. Return whether a row existed.
+    how long computers stay up, all feature switches (including opt-outs and
+    server grants), and the account setup stamp. Return whether a row existed.
     """
     async with get_db_connection(conn) as conn, conn.transaction():
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -1121,7 +1033,7 @@ async def delete_user_preferences(
             model = (row or {}).get("model_preference")
             model = model if isinstance(model, dict) else {}
             overrides = other.get("feature_overrides")
-            saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_MODEL_KEYS}
+            saved: dict[str, Any] = {k: v for k, v in other.items() if k in _KEPT_KEYS}
             if isinstance(overrides, dict) and overrides:
                 saved["feature_overrides"] = overrides
             if other.get(ACCOUNT_SETUP_KEY) is not None:
@@ -1181,7 +1093,8 @@ async def get_user_with_preferences(user_id: str) -> Optional[Dict[str, Any]]:
                         COALESCE(u.personalization_completed, FALSE) AS personalization_completed,
                         u.auth_provider, u.computer_choice,
                         u.created_at, u.updated_at, u.last_login_at,
-                        """ + _gate_cols("u") + """,
+                        """ + _has_api_key("u") + """,
+                        """ + _has_oauth("u") + """,
                         p.user_preference_id, p.risk_preference, p.investment_preference,
                         p.agent_preference, p.other_preference, p.model_preference,
                         p.created_at as pref_created_at, p.updated_at as pref_updated_at
@@ -1195,34 +1108,20 @@ async def get_user_with_preferences(user_id: str) -> Optional[Dict[str, Any]]:
                 return None
 
             # Split into user and preferences
-            user = {
-                'user_id': result['user_id'],
-                'email': result['email'],
-                'name': result['name'],
-                'avatar_url': result['avatar_url'],
-                'timezone': result['timezone'],
-                'locale': result['locale'],
-                'onboarding_completed': result['onboarding_completed'],
-                'personalization_completed': result['personalization_completed'],
-                'has_api_key': result['has_api_key'],
-                'has_oauth_token': result['has_oauth_token'],
-                'auth_provider': result['auth_provider'],
-                'computer_choice': result['computer_choice'],
-                'created_at': result['created_at'],
-                'updated_at': result['updated_at'],
-                'last_login_at': result['last_login_at'],
-            }
+            user = {key: result[key] for key in (
+                'user_id', 'email', 'name', 'avatar_url', 'timezone', 'locale',
+                'onboarding_completed', 'personalization_completed',
+                'has_api_key', 'has_oauth_token', 'auth_provider', 'computer_choice',
+                'created_at', 'updated_at', 'last_login_at',
+            )}
 
             preferences = None
             if result['user_preference_id']:
-                preferences = {
-                    'user_preference_id': result['user_preference_id'],
-                    'user_id': result['user_id'],
-                    'risk_preference': result['risk_preference'],
-                    'investment_preference': result['investment_preference'],
-                    'agent_preference': result['agent_preference'],
-                    'other_preference': result['other_preference'],
-                    'model_preference': result['model_preference'],
+                preferences = {key: result[key] for key in (
+                    'user_preference_id', 'user_id', 'risk_preference',
+                    'investment_preference', 'agent_preference', 'other_preference',
+                    'model_preference',
+                )} | {
                     'created_at': result['pref_created_at'],
                     'updated_at': result['pref_updated_at'],
                 }
@@ -1245,8 +1144,10 @@ _USER_PROFILE_TTL = 86400  # 24h, kept fresh by explicit invalidation
 _USER_PROFILE_SHAPE = 3  # DALTON-HOOK(prefs-cache-shape): see _USER_PREFS_SHAPE
 
 
-def _user_profile_cache_key(user_id: str) -> str:
-    return f"user_profile_prompt:v{_USER_PROFILE_SHAPE}:{user_id}"
+def _user_profile_cache_keys(user_id: str) -> tuple[str, str]:
+    """The entry and the generation that fences its fill. The entry holds the
+    bare profile, which workers of an earlier release read and delete too."""
+    return f"user_profile_prompt:v{_USER_PROFILE_SHAPE}:{user_id}", f"user_profile_epoch:{user_id}"
 
 
 async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
@@ -1256,21 +1157,19 @@ async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
     Returns None on DB error; callers silently omit the profile block.
     """
     import json as _json
+    from src.utils.cache.redis_cache import get_cache_client
 
-    cache_key = _user_profile_cache_key(user_id)
-    try:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            try:
-                cached = await cache.client.get(cache_key)
-                if cached is not None:
-                    return _json.loads(cached) if cached != b"null" else None
-            except Exception:
-                pass
-    except Exception:
-        cache = None
+    cache_key, epoch_key = _user_profile_cache_keys(user_id)
+    cache = get_cache_client()
+    epoch = None
+    if cache.enabled and cache.client:
+        try:
+            cached, generation = await cache.client.mget([cache_key, epoch_key])
+            epoch = int(generation or 0)
+            if cached is not None:
+                return _json.loads(cached)
+        except Exception:
+            pass  # Without a generation, read Postgres but skip the cache fill.
 
     profile = None
     try:
@@ -1292,29 +1191,17 @@ async def get_user_profile_for_prompt(user_id: str) -> Optional[Dict[str, Any]]:
         logger.warning(f"Failed to fetch user profile for {user_id}: {e}")
         return None
 
-    if cache and cache.enabled and cache.client:
-        try:
-            await cache.client.set(
-                cache_key,
-                _json.dumps(profile) if profile else b"null",
-                ex=_USER_PROFILE_TTL,
-            )
-        except Exception:
-            pass
-
+    if epoch is not None:
+        await cache.set_many_fenced(
+            [(cache_key, profile, _USER_PROFILE_TTL)],
+            counter=(epoch_key, epoch, _USER_PROFILE_TTL),
+        )
     return profile
 
 
 async def invalidate_user_profile_cache(user_id: str) -> None:
     """Delete the cached ``get_user_profile_for_prompt`` result."""
-    try:
-        from src.utils.cache.redis_cache import get_cache_client
-
-        cache = get_cache_client()
-        if cache.enabled and cache.client:
-            await cache.client.delete(_user_profile_cache_key(user_id))
-    except Exception:
-        pass
+    await _invalidate(_user_profile_cache_keys(user_id), _USER_PROFILE_TTL, "profile", user_id)
 
 
 async def names_of(user_ids: list[str]) -> dict[str, Optional[str]]:

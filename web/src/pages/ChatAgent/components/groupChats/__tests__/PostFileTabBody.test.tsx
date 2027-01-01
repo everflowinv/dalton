@@ -13,7 +13,8 @@ import type { ThreadPost, ThreadPostFile } from '@/types/bots';
 import type { FileTab } from '../../filePanel/useFileTabs';
 import { GroupChatPanelContext, type GroupChatPanelHost } from '../groupChatPanel';
 import PostFileTabBody from '../PostFileTabBody';
-import { postFileMode, saveFailure } from '../postFileBody';
+import { heldFileMode } from '../../filePanel/heldFile';
+import { saveFailure } from '../postFileBody';
 
 const api = vi.hoisted(() => ({
   getPostFileLink: vi.fn(),
@@ -39,7 +40,7 @@ const NONE_SENT = new Map();
 function host(extra: Partial<GroupChatPanelHost> = {}): GroupChatPanelHost {
   return {
     threadId: 'g1', workspaceId: 'ws', me: { user_id: 'u1', name: 'Alan' }, bots: [],
-    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, read: () => NONE_SENT } },
+    sender: { send: vi.fn(), sent: { subscribe: () => () => {}, get: () => NONE_SENT } },
     overlay: false, active: true, onShowing: vi.fn(),
     leavePost: vi.fn(), openMessage: vi.fn(), openPostFile: vi.fn(), openWorkspaceFile: vi.fn(), refreshFiles: vi.fn(),
     describeAway: () => null, ...extra,
@@ -128,6 +129,15 @@ describe('a post file tab', () => {
     expect(api.getPostFileContent).not.toHaveBeenCalled();
   });
 
+  it('says so when the download offered in place of the file fails', async () => {
+    api.getPostFileLink.mockRejectedValue(notFound());
+    show(tab(file('big.md', 'text/markdown', 40 * 1024 * 1024)));
+    const inBar = screen.getByTestId('post-file-bar');
+    const offered = screen.getAllByRole('button', { name: /Download/ }).filter((b) => !inBar.contains(b));
+    fireEvent.click(offered[0]);
+    await waitFor(() => expect(toast).toHaveBeenCalledExactlyOnceWith({ variant: 'destructive', title: "Couldn't open big.md. Try again." }));
+  });
+
   it('saves to the workspace, says where it went, and opens it from there', async () => {
     api.savePostFile.mockResolvedValue({ path: 'brief (1).md' });
     const h = host();
@@ -184,11 +194,11 @@ describe('a post file tab', () => {
 
 describe('how a post file is read', () => {
   it('reads text by name only where its type does not say otherwise', () => {
-    expect(postFileMode(file('a.md', 'text/markdown'))).toBe('text');
-    expect(postFileMode(file('a.md', ''))).toBe('text');
-    expect(postFileMode(file('a.md', 'application/zip'))).toBe('none');
-    expect(postFileMode(file('a.pdf', 'application/pdf'))).toBe('buffer');
-    expect(postFileMode(file('a.html', 'text/html'))).toBe('html');
+    expect(heldFileMode(file('a.md', 'text/markdown'))).toBe('text');
+    expect(heldFileMode(file('a.md', ''))).toBe('text');
+    expect(heldFileMode(file('a.md', 'application/zip'))).toBe('none');
+    expect(heldFileMode(file('a.pdf', 'application/pdf'))).toBe('buffer');
+    expect(heldFileMode(file('a.html', 'text/html'))).toBe('html');
   });
 
   it('words a save refusal by the computer first, then the server\'s sentence', () => {

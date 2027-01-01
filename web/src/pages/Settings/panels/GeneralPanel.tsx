@@ -176,7 +176,7 @@ export function GeneralPanel() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-9 gap-1.5 text-xs"
+                  className="gap-1.5 text-xs"
                   onClick={() => setShowReport(true)}
                 >
                   <MessageSquareWarning className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -206,8 +206,7 @@ export function GeneralPanel() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8"
+              size="compact"
               onClick={() => {
                 if (replayGuides()) toast({ description: t('welcome:onboarding.settings.replayDone') });
               }}
@@ -217,8 +216,7 @@ export function GeneralPanel() {
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-8"
+              size="compact"
               style={{ color: 'var(--color-text-secondary)' }}
               onClick={() => {
                 if (resetOnboarding()) toast({ description: t('welcome:onboarding.settings.resetDone') });

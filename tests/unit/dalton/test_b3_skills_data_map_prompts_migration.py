@@ -318,7 +318,7 @@ class TestSkillCapabilityInterceptionAndPrune:
             sandbox, local_names, existing_lock=lock
         )
         assert mock_runtime.exec.call_count == 1
-        prune_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod._ARGS_ENV])
+        prune_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod.ARGS_ENV])
         assert prune_args["mode"] == "prune"
         assert prune_args["names"] == ["dalton-13f-tracker", "dalton-market-digest"]
 
@@ -372,7 +372,7 @@ class TestSkillCapabilityInterceptionAndPrune:
         )
         assert retry_failed == []
         assert mock_runtime.exec.call_count == 1
-        retry_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod._ARGS_ENV])
+        retry_args = _json.loads(mock_runtime.exec.call_args.kwargs["env"][skill_sync_mod.ARGS_ENV])
         assert retry_args["names"] == ["dalton-13f-tracker"]
 
     def test_workspace_link_unpins_disabled_managed_copies_but_keeps_user_skills(
@@ -419,12 +419,9 @@ class TestSkillCapabilityInterceptionAndPrune:
             "disabledManaged": ["dalton-13f-tracker"],
             "own": [],
         }
-        rendered_script = skill_sync_mod._SCRIPT.replace(
-            "__ARGS_ENV__", repr(skill_sync_mod._ARGS_ENV)
-        ).replace("__ARGS_FILE_ENV__", repr(skill_sync_mod._ARGS_FILE_ENV))
         proc = _subprocess.run(
-            [_sys.executable, "-I", "-c", rendered_script],
-            env={**_os.environ, skill_sync_mod._ARGS_ENV: _json.dumps(args_payload)},
+            [_sys.executable, "-I", "-c", skill_sync_mod._SCRIPT],
+            env={**_os.environ, skill_sync_mod.ARGS_ENV: _json.dumps(args_payload)},
             capture_output=True,
             text=True,
             timeout=15,
@@ -511,12 +508,9 @@ class TestSkillCapabilityInterceptionAndPrune:
             "disabledManaged": ["synth-trimmed-skill"],
             "own": [],
         }
-        rendered_script = skill_sync_mod._SCRIPT.replace(
-            "__ARGS_ENV__", repr(skill_sync_mod._ARGS_ENV)
-        ).replace("__ARGS_FILE_ENV__", repr(skill_sync_mod._ARGS_FILE_ENV))
         proc = _subprocess.run(
-            [_sys.executable, "-I", "-c", rendered_script],
-            env={**_os.environ, skill_sync_mod._ARGS_ENV: _json.dumps(args_payload)},
+            [_sys.executable, "-I", "-c", skill_sync_mod._SCRIPT],
+            env={**_os.environ, skill_sync_mod.ARGS_ENV: _json.dumps(args_payload)},
             capture_output=True,
             text=True,
             timeout=15,
@@ -1063,7 +1057,7 @@ class TestPromptsAndAutomationsConditionalRendering:
         monkeypatch.setenv("DALTON_CAP_CHANNEL_GATEWAY", "true")
         monkeypatch.setenv("DALTON_CAP_CHANNEL_DISCORD", "true")
         loader = prompt_loader_mod.PromptLoader()
-        rendered = loader.get_component("working_with_the_user", channels_enabled=True)
+        rendered = loader.render("components/working_with_the_user.md.j2", channels_enabled=True)
         assert "## Over Chat" in rendered
         assert "Discord" in rendered
         assert "Feishu" not in rendered

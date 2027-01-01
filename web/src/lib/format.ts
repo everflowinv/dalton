@@ -31,7 +31,10 @@ function perLocale<T>(make: (locale: string | undefined) => T): (locale: string)
   };
 }
 
-export function createFormatter(opts: Intl.NumberFormatOptions): (n: number, locale: string) => string {
+/** A figure given as text keeps every digit it carries, past what a float holds. */
+export function createFormatter(
+  opts: Intl.NumberFormatOptions,
+): (n: number | Intl.StringNumericLiteral, locale: string) => string {
   const format = perLocale((locale) => new Intl.NumberFormat(locale, opts));
   return (n, locale) => format(locale).format(n);
 }
@@ -51,6 +54,7 @@ export const shortMonthDay = createDateFormatter({ month: 'short', day: 'numeric
 export const clockTime = createDateFormatter({ hour: 'numeric', minute: '2-digit' });
 export const paddedClockTime = createDateFormatter({ hour: '2-digit', minute: '2-digit' });
 export const mediumDate = createDateFormatter({ dateStyle: 'medium' });
+export const mediumDateTime = createDateFormatter({ dateStyle: 'medium', timeStyle: 'short' });
 export const mediumTime = createDateFormatter({ timeStyle: 'medium' });
 export const shortWeekday = createDateFormatter({ weekday: 'short' });
 export const weekdayMonthDay = createDateFormatter({ weekday: 'long', month: 'short', day: 'numeric' });
@@ -62,11 +66,11 @@ const dateTime = createDateFormatter({
 
 /** A timestamp string as a date and time in `locale`. An unparseable one comes
  *  back as written, since Intl throws a RangeError on an invalid Date. */
-export function formatTimestamp(ts: string | null | undefined, locale: string): string {
+export function formatTimestamp(ts: string | null | undefined, locale: string, format = dateTime): string {
   if (!ts) return '';
   const d = new Date(ts);
   if (Number.isNaN(d.getTime())) return ts;
-  return dateTime(d, locale);
+  return format(d, locale);
 }
 
 const listFormat = perLocale((locale) => new Intl.ListFormat(locale, { type: 'conjunction' }));
@@ -270,15 +274,18 @@ export function relativeTime(
 }
 
 const weekdayClockTime = createDateFormatter({ weekday: 'long', hour: 'numeric', minute: '2-digit' });
+export const monthDay = createDateFormatter({ month: 'short', day: 'numeric' });
 export const monthDayClockTime = createDateFormatter({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const fullMonthDayClockTime = createDateFormatter({ year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const fullDateTime = createDateFormatter({ dateStyle: 'full', timeStyle: 'long' });
 
-/** Midnight of the local day `ms` falls on: two times share a day when these match. */
-export function localDayStart(ms: number): number {
+/** Midnight of the local day `ms` falls on, or of the one `days` after it: two
+ *  times share a day when these match. By the calendar, since a day the clocks
+ *  change on is 23 or 25 hours long. */
+export function localDayStart(ms: number, days = 0): number {
   const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
+  // Built at midnight: moving the date with its hour kept can land in an hour the clocks skip, a day out.
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
 }
 
 const dayOfMonth = createDateFormatter({ day: 'numeric' });

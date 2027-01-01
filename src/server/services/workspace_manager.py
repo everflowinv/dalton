@@ -14,7 +14,8 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Dict, NamedTuple, Optional
 
-from harness.core.sandbox.providers import SELF_STOPPING_KINDS, is_machine_kind
+from harness.config.core import IdleStays
+from harness.core.sandbox.providers import is_machine_kind
 from harness.core.sandbox.runtime import RuntimeState, SandboxTransientError
 from harness.core.session import Session
 
@@ -71,13 +72,14 @@ from src.server.contracts.computer_errors import (
 from src.server.services import activity
 from src.server.services.computer_manager import ComputerManager
 from src.server.services.computer_manager._sync_turn import wait_for_sync
+from src.server.services.computer_manager._attach_only import SandboxNotRunning, attach_only
 from src.server.services.computer_manager._machines import (
     START_CLAIM_STATUSES,
     start_claim_expires_in,
 )
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import MachineTarget
-from src.server.services.idle_policy import spared_by_idle_sweep
+from src.server.services.idle_policy import idle_stop_at, longest_stay, spared_by_idle_sweep
 from src.server.services.persistence.file import FilePersistenceService
 from src.server.services.removal_moves import RemovalMovesMixin
 
@@ -119,7 +121,7 @@ class RemovedComputer(NamedTuple):
 
 class IdleWindow(NamedTuple):
     """When the idle sweep stops a running computer if nothing more counts as
-    activity, and the idle timeout that time is its last activity plus."""
+    activity, and how far ahead a person's use would move that."""
 
     stop_at: datetime
     timeout_s: int
@@ -128,8 +130,13 @@ class IdleWindow(NamedTuple):
 # How many consecutive idle-stop failures on one machine before the sweep stops
 # trying it, and for how long. Without this a machine that cannot be stopped
 # repeats its error every cycle for as long as the process lives.
-_IDLE_REAP_FAILURE_LIMIT = 3
+# Counted a pass at a time, so this is some ten minutes of failing: a provider's
+# short outage must not park every computer due then.
+_IDLE_REAP_FAILURE_LIMIT = 12
 _IDLE_REAP_BACKOFF_SECONDS = 3600.0
+# How often the sweep looks for idle computers between the cleanup's passes. An
+# unattended one waits only minutes, which that interval would nearly double.
+_IDLE_SWEEP_INTERVAL_S = 60
 # Past a provider stop's own bound, for one reconcile of a stuck stop.
 STUCK_STOP_RECONCILE_TIMEOUT_S = 150.0
 # How old a 'stopping' row is before the sweep sends it through the reconcile.
@@ -586,7 +593,12 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             state = await runtime.get_state()
         if state is not RuntimeState.RUNNING:
             return None
-        return await self.get_session_for_workspace(workspace_id, user_id=user_id)
+        # Read, not used: attaching here must not keep the computer up.
+        try:
+            with attach_only():
+                return await self.get_session_for_workspace(workspace_id, user_id=user_id)
+        except SandboxNotRunning:
+            return None
 
     async def settle_files_restore_offer(
         self, workspace_id: str, *, user_id: str, restore: bool
@@ -1052,7 +1064,7 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             )
         return RemovedComputer(deleted, left)
 
-    async def cleanup_idle_workspaces(self) -> int:
+    async def cleanup_idle_workspaces(self, *, reconcile: bool = True) -> int:
         """Stop computers that have gone quiet, and reconcile always-on.
 
         The unit is the machine, not the project: the sandbox is the computer's,
@@ -1068,6 +1080,9 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         and a stop ends the user's own work there, such as a command left
         running that nobody has checked on in an hour, so only its owner
         stops it.
+
+        ``reconcile=False`` leaves the always-on computers alone rather than
+        ask the platform about each owner, for the passes between.
 
         Returns:
             Number of computers stopped.
@@ -1088,7 +1103,11 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         # First pass: reconcile always-on entitlements. The returned set stays
         # exempt from the idle-reaping loop below (still-entitled machines, plus
         # any whose disable failed) so that loop stays single-purpose.
-        exempt_ids = await self._reconcile_always_on_entitlements(running_computers)
+        exempt_ids = (
+            await self._reconcile_always_on_entitlements(running_computers)
+            if reconcile
+            else {str(c["computer_id"]) for c in running_computers if c.get("is_always_on")}
+        )
 
         for computer in running_computers:
             computer_id = str(computer["computer_id"])
@@ -1109,26 +1128,21 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                 continue
             if window is None:
                 continue
-            idle_seconds = window.timeout_s + (now - window.stop_at).total_seconds()
             if now <= window.stop_at:
                 continue
+            overdue = f"{(now - window.stop_at).total_seconds():.0f}s past its idle stop"
             if own:
                 await self._retire_idle_session(computer)
                 continue
 
-            # Skip machines that still have an active agent workflow. The gate
-            # spans the whole computer: stopping it takes every project on it
-            # down, so one idle project is not enough to decide.
-            if await self._machine_has_active_tasks(computer_id):
-                logger.info(
-                    f"Computer {computer_id} idle for {idle_seconds:.0f}s "
-                    "but has active workflow, skipping"
-                )
+            # Skip machines that still have work running. The gate spans the
+            # whole computer: stopping it takes every project on it down, so
+            # one idle project is not enough to decide.
+            if await self._idle_stop_spares(computer_id):
+                logger.info(f"Computer {computer_id} {overdue} but has work running, skipping")
                 continue
 
-            logger.info(
-                f"Computer {computer_id} idle for {idle_seconds:.0f}s, stopping"
-            )
+            logger.info(f"Computer {computer_id} {overdue}, stopping")
 
             try:
                 await self._stop_machine(
@@ -1170,24 +1184,20 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
 
     def _idle_window(self, computer: Dict[str, Any]) -> Optional[IdleWindow]:
         """When the sweep stops this running computer if nothing more counts
-        as activity, and the idle timeout that time comes from; None for a
-        row with no stamp at all.
+        as activity (``idle_stop_at``), and its idle timeout; None for a row
+        with no stamp at all.
 
         A machine nothing has stamped, such as one a migration carried over,
-        has been idle since its row last changed. Skipping it left the row
-        'running' for good once the provider stopped the sandbox: short of
-        the user stopping it, nothing else moves a running row.
+        still gets a window. Skipping it left the row 'running' for good once
+        the provider stopped the sandbox: short of the user stopping it,
+        nothing else moves a running row.
 
         Raises:
             ValueError: The computer's provider settings are unreadable.
         """
-        last_activity = computer.get("last_activity_at") or computer.get("updated_at")
-        if not last_activity:
-            return None
-        if last_activity.tzinfo is None:
-            last_activity = last_activity.replace(tzinfo=timezone.utc)
-        idle_timeout = self._idle_timeout_for(computer)
-        return IdleWindow(last_activity + timedelta(seconds=idle_timeout), idle_timeout)
+        stays = self._idle_stays(computer)
+        stop_at = idle_stop_at(computer, stays)
+        return None if stop_at is None else IdleWindow(stop_at, stays.inactive)
 
     def idle_stop_window(self, computer: Dict[str, Any]) -> Optional[IdleWindow]:
         """``_idle_window`` for a reader outside the sweep, such as the
@@ -1229,13 +1239,11 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         except Exception as e:  # noqa: BLE001 - the next sweep tries again
             logger.warning(f"Could not retire the idle session of computer {computer_id}: {e}")
 
-    def _idle_timeout_for(self, computer: Dict[str, Any]) -> int:
-        """Seconds idle before the sweep stops this computer.
-
-        Its provider's ``auto_stop_interval``, overrides included. Where the
-        provider stops the sandbox on its own at that interval, the sweep runs
-        ten minutes ahead, so the server backs up and records the stop rather
-        than finding it done; never under five minutes.
+    def _idle_stays(self, computer: Dict[str, Any]) -> IdleStays:
+        """How long the sweep leaves this computer up after each use: the
+        profile its owner picked (``readiness``), as far as its provider allows
+        (``longest_stay``). A whole machine is never stopped, so what ends
+        there is this worker's session, at its own ``auto_stop_interval``.
 
         Raises:
             ValueError: The computer's provider settings are unreadable.
@@ -1243,8 +1251,11 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
         settings = self._provider_settings(
             computer["kind"], computer.get("provider_config") or None
         )
-        lead = 600 if computer["kind"] in SELF_STOPPING_KINDS else 0
-        return max(settings.auto_stop_interval - lead, 300)
+        if is_machine_kind(computer["kind"]):
+            quiet = settings.auto_stop_interval
+            return IdleStays(unattended=quiet, warm=quiet, inactive=quiet)
+        profile = self.config.sandbox.idle_stop.profile(computer.get("readiness"))
+        return profile.capped(longest_stay(computer["kind"], settings))
 
     def _note_idle_reap_failure(self, computer_id: str, error: Exception) -> None:
         """Park a machine the sweep cannot stop, so one warning replaces a loop.
@@ -1397,8 +1408,24 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             ).keep_memory_hours,
         )
 
+    async def _sweep_loop(
+        self, label: str, interval: float, *steps: Callable[[], Awaitable[Any]]
+    ) -> None:
+        """Run ``steps`` in order after each ``interval``, until shutdown. A
+        step that fails ends its pass, not the loop."""
+        while not self._shutdown:
+            try:
+                await asyncio.sleep(interval)
+                if not self._shutdown:
+                    for step in steps:
+                        await step()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Error in {label} loop: {e}")
+
     async def start_cleanup_task(self) -> None:
-        """Start the background cleanup task, and the left-folder, usage,
+        """Start the background cleanup task, and the idle, left-folder, usage,
         stuck-stop, primary-intent, paused-memory and provider-move sweeps
         beside it.
 
@@ -1410,82 +1437,6 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
             return
 
         self._shutdown = False
-
-        async def cleanup_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        # Remove tombstoned project folders, and those moves
-                        # left, before idle cleanup can stop their computer and
-                        # make the runtime unavailable.
-                        await self.reap_pending_workspace_folder_cleanups()
-                        await self.reap_workspace_moves()
-                        await self.cleanup_idle_workspaces()
-                        await self.reap_stuck_starting_workspaces()
-                        await self.reap_retirement_pending_computers()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in workspace cleanup loop: {e}")
-
-        async def left_folders_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.set_aside_left_folders()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in left-folder sweep loop: {e}")
-
-        async def stuck_stopping_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.reap_stuck_stopping_computers()
-                        # DALTON-HOOK(cos-settings-tools): probe stopped computers with residual archiving fence
-                        await self.reap_stopped_archiving_computers()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in stuck-stop sweep loop: {e}")
-
-        async def primary_intents_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.remove_after_moves()
-                        await self.apply_pending_make_primary()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in primary-intent sweep loop: {e}")
-
-        async def paused_memory_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.release_paused_memory()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in paused-memory sweep loop: {e}")
-
-        async def kind_moves_loop():
-            while not self._shutdown:
-                try:
-                    await asyncio.sleep(self.cleanup_interval)
-                    if not self._shutdown:
-                        await self.run_asked_kind_moves()
-                except asyncio.CancelledError:
-                    break
-                except Exception as e:
-                    logger.error(f"Error in provider-move loop: {e}")
 
         async def usage_loop():
             # First at once, so a deploy opens runs for the computers already
@@ -1505,13 +1456,42 @@ class WorkspaceManager(ComputerManager, RemovalMovesMixin):
                     logger.error(f"Error in usage sweep loop: {e}")
                     await asyncio.sleep(self.cleanup_interval)
 
-        self._cleanup_task = asyncio.create_task(cleanup_loop())
-        self._left_folders_task = asyncio.create_task(left_folders_loop())
+        every = self.cleanup_interval
+        self._cleanup_task = asyncio.create_task(self._sweep_loop(
+            "workspace cleanup", every,
+            # Tombstoned project folders, and those moves left, go before idle
+            # cleanup can stop their computer and make the runtime unavailable.
+            self.reap_pending_workspace_folder_cleanups,
+            self.reap_workspace_moves,
+            self.cleanup_idle_workspaces,
+            self.reap_stuck_starting_workspaces,
+            self.reap_retirement_pending_computers,
+        ))
+        self._idle_task = asyncio.create_task(self._sweep_loop(
+            "idle sweep", _IDLE_SWEEP_INTERVAL_S,
+            lambda: self.cleanup_idle_workspaces(reconcile=False),
+        ))
+        self._left_folders_task = asyncio.create_task(
+            self._sweep_loop("left-folder sweep", every, self.set_aside_left_folders)
+        )
         self._usage_task = asyncio.create_task(usage_loop())
-        self._stuck_stopping_task = asyncio.create_task(stuck_stopping_loop())
-        self._primary_intents_task = asyncio.create_task(primary_intents_loop())
-        self._paused_memory_task = asyncio.create_task(paused_memory_loop())
-        self._kind_moves_task = asyncio.create_task(kind_moves_loop())
+        self._stuck_stopping_task = asyncio.create_task(self._sweep_loop(
+            "stuck-stop sweep",
+            every,
+            self.reap_stuck_stopping_computers,
+            # DALTON-HOOK(cos-settings-tools): probe stopped computers with residual archiving fence
+            self.reap_stopped_archiving_computers,
+        ))
+        self._primary_intents_task = asyncio.create_task(self._sweep_loop(
+            "primary-intent sweep", every,
+            self.remove_after_moves, self.apply_pending_make_primary,
+        ))
+        self._paused_memory_task = asyncio.create_task(
+            self._sweep_loop("paused-memory sweep", every, self.release_paused_memory)
+        )
+        self._kind_moves_task = asyncio.create_task(self._sweep_loop(
+            "provider-move", every, self.run_asked_kind_moves, self.reap_computer_moves,
+        ))
         logger.info("Workspace cleanup task started")
 
 

@@ -1,17 +1,16 @@
 /** Shared by the Settings page and the in-chat computer dialog. */
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react'; // DALTON-HOOK(lazy-system-dependencies)
 import { useTranslation } from 'react-i18next';
-import { AppWindow, ChevronLeft, ChevronRight, Cpu, Ellipsis, HardDrive, Network, Pencil, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
+import { AppWindow, ChevronLeft, ChevronRight, Cpu, Folder, HardDrive, Network, PackageSearch, SquareTerminal, Terminal, type LucideIcon } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsGroup } from '@/pages/Settings/components/SettingsLayout';
 import '@/pages/Settings/Settings.css';
-import { toast } from '@/components/ui/use-toast';
 import { SwapCell } from '@/components/ui/crossfade';
 import { Loader } from '@/components/ui/loader';
+import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useLocale } from '@/hooks/useLocale';
 import { formatBytes } from '@/lib/format';
-import { useIsPresent } from '@/lib/framer';
 import { useHereT } from '@/lib/hereT';
 import { DURATION } from '@/lib/motion';
 import type { Computer } from '@/types/api';
@@ -35,26 +34,25 @@ import { BrowserQualitySetting } from './BrowserQualitySetting';
 import { BrowserSigninsSetting } from './BrowserSigninsSetting';
 import { BrowserWindowSetting } from './BrowserWindowSetting';
 import {
-  homeEligibility,
   isComputerPreparing,
   isComputerStatusTransitional,
   ownMachineOffline,
   statusIsConnection,
 } from '../utils/computerStatus';
 import { DiskBar, DiskUsageText, diskLevelColor } from './computerDiskUi';
-import { activeSpecChange, effectiveTier } from './specChangeUi';
-import { COMPUTER_NAME_MAX, computerNameTakenMessage } from '../utils/computerName';
-import { MakePrimaryButton } from './MakePrimaryDialog';
-import { providerLabel, providerIsOwnMachine, providerManagesSpec } from './providerUi';
-import { isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
+import { effectiveSize, effectiveSizeLabel } from './specChangeUi';
+import { MovingHome } from './MakePrimaryDialog';
+import { providerLabel, providerManagesSpec } from './providerUi';
+import { hostedSize, isWindows, localMachine, machineArtOf, machineModelOf, machineStateOf } from './machineArt/machine';
 import { ComputerFacts } from './computerFacts';
+import { ComputerHeading } from './ComputerHeading';
+import { ComputerMenu } from './ComputerMenu';
 import { ComputerClaudeCode } from './ComputerClaudeCode';
 import { ComputerConnection } from './ComputerConnection';
 import {
   ComputerNotes,
   ComputerSpecRows,
   RolePills,
-  NameRefusal,
   PowerButton,
   SpecRow,
   StartFailureAction,
@@ -64,9 +62,6 @@ import {
 import { railOrdinal } from './computerRailState';
 
 const SystemDependencies = lazy(async () => ({ default: (await import('./SystemDependencies')).SystemDependencies })); // DALTON-HOOK(lazy-system-dependencies)
-
-type Translate = ReturnType<typeof useTranslation>['t'];
-
 interface ComputerDetailsProps {
   computer: Computer;
   /** Its place in the rail, from 1, and how many machines the rail holds. */
@@ -97,27 +92,12 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const t = useHereT();
   const locale = useLocale();
   const prepareHintId = useId();
-  const removeHintId = useId();
   const backRef = useRef<HTMLButtonElement>(null);
   const isTransitional = isComputerStatusTransitional(computer.status);
   const disk = computer.disk ?? null;
-  const specChange = activeSpecChange(computer);
   const managesSpec = providerManagesSpec(computer.kind);
   const browserHere = useBrowserHere(computer);
-  // A hosted primary is kept, so it offers no Remove at all. Every other
-  // computer offers it, held while the server would refuse, with the reason
-  // under it; on a primary the user brings the confirmation asks where Home
-  // goes. Workspaces on it do not hold it: the confirmation offers to delete them.
-  const removable = !computer.is_primary || providerIsOwnMachine(computer.kind);
-  const removeHeld = removable ? removeBlock(computer, actions.powerBusy) : null;
-  const removeHint = removeHeld ? removeBlockHint(t, removeHeld, computer) : null;
-  // Backup off is not held here: the confirmation offers to turn it on.
-  const home = homeEligibility(computer);
-  const primaryUnreachable = !computer.is_primary && home.held === 'unreachable';
-  // Make primary asked with the create, which the server could not apply:
-  // said here, beside the button that asks again.
-  const primaryDropped = !computer.is_primary && computer.make_primary?.state === 'dropped' ? computer.make_primary : null;
-  const primaryHintId = useId();
+  const [renaming, setRenaming] = useState(false);
   const [page, setPage] = useState<DetailPage>(focus ? 'connection' : 'overview');
   const [checkFrom, setCheckFrom] = useState<DetailPage>('overview');
   const parent = page === 'check' ? checkFrom : 'overview';
@@ -133,19 +113,20 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   const upgrading = useUpgradingRuntime(computer.computer_id);
   const workspace = workspaceId && computer.status === 'running' && !upgrading
     ? { id: computer.computer_id, workspaceId } : null;
-  // Its checks run on the machine, so one that is away offers none.
+  // Its checks run on the machine, so one that is away offers none, nor one
+  // whose first setup never finished, with nothing there to check.
   const away = ownMachineOffline(computer) || !!thisMac?.trouble;
   const remedy = remedyShown(computer, thisMac?.trouble ?? null);
-  const canCheck = !upgrading && !away && profile && ['running', 'error', 'stopped'].includes(computer.status);
+  const canCheck = !upgrading && !away && !!computer.ssh && !!computer.provider_ref && ['running', 'error', 'stopped'].includes(computer.status);
   const browserPage = page === 'browser' && browserHere && computer.status === 'running';
   const quality = useBrowserQuality(browserHere ? computer : null);
-  const summary = [
+  // A hosted computer's size is what the row leads to changing; a machine of the user's own says what it has.
+  const summary = managesSpec ? effectiveSizeLabel(t, computer) : [
     machine?.cores && t('computers:computer.page.cores', { count: machine.cores }),
     machine?.memory_bytes && t('computers:computer.machine.gb', { count: Math.round(machine.memory_bytes / 2 ** 30) }),
   ].filter(Boolean).join(' · ');
   const labels = {
     overview: computer.name,
-    manage: t('computers:computer.page.manage'),
     runtime: t('computer.ssh.runtime'),
     dependencies: t('computers:computer.dependencies.title'),
     browser: t('computers:computer.page.browser'),
@@ -154,6 +135,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
     storage: managesSpec ? t('computers:computer.card.storage') : t('computers:computer.page.storage'),
     claude: CLAUDE_CODE_CONNECTION.display_name,
     check: t('computers:computer.page.installation'),
+    move: t('computers:computer.page.move'),
   };
 
   useEffect(() => {
@@ -189,10 +171,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
                 {t('computers:computer.card.position', { n: railOrdinal(index), total: railOrdinal(total) })}
               </span>
             )}
-            <button className="computer-more" type="button" data-open="manage"
-              aria-label={labels.manage} onClick={() => setPage('manage')}>
-              <Ellipsis size={19} />
-            </button>
+            <ComputerMenu computer={computer} actions={actions} onRename={() => setRenaming(true)} />
           </div>
         )}
       </div>
@@ -201,33 +180,40 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         <>
           <header className="computer-summary">
             <MachineArt art={machineArtOf(computer)} state={machineStateOf(computer, isComputerPreparing(computer))}
-              label={system} tier={effectiveTier(computer)} brand={providerLabel(computer.kind, t)} />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2>{computer.name}</h2>
-                <RolePills computer={computer} />
-                {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge', 'This Mac')}</span>}
-              </div>
-              <div className="computer-summary-facts">
-                <ComputerStatusIndicator computer={computer} glyphSize={10} />
-                <span>{system}</span>
-                {typeof computer.workspace_count === 'number' && <span className="computer-summary-count">{t('computer.workspaceCount', { count: computer.workspace_count })}</span>}
-              </div>
-            </div>
+              label={system} {...hostedSize(computer)} brand={providerLabel(computer.kind, t)} />
+            <ComputerHeading name={computer.name} editing={renaming} onEditing={setRenaming} onCommit={actions.rename}
+              marks={(
+                <>
+                  <RolePills computer={computer} />
+                  {/* Where the Primary pill lands once it has. */}
+                  {actions.movingHome && <MovingHome />}
+                  {thisMac && <span className="text-xs">{t('computer.remoteControl.thisMacBadge', 'This Mac')}</span>}
+                </>
+              )}>
+              <ComputerStatusIndicator computer={computer} glyphSize={10} />
+              <span>{system}</span>
+              {typeof computer.workspace_count === 'number' && <span className="computer-summary-count">{t('computer.workspaceCount', { count: computer.workspace_count })}</span>}
+            </ComputerHeading>
             <PowerButton computer={computer} actions={actions} />
           </header>
-          {/* A fix sits beside what it fixes, in the panel the installation check takes once connected. */}
-          <div className={remedy ? 'computer-remedy' : 'contents'}>
-            <div className="min-w-0">
-              <ComputerNotes computer={computer} thisMac={thisMac} variant={remedy ? 'panel' : 'overview'} prepareHintId={prepareHintId}
-                onKeepAwake={() => {
-                  initialFocus.current = 'keepAwake';
-                  setPage('connection');
-                }}
-                onSeeWhy={() => setPage('connection')} />
-            </div>
-            <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
-          </div>
+          <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId}
+            fix={remedy && (
+              <>
+                <StartFailureAction computer={computer} thisMac={thisMac} actions={actions} />
+                {/* The way on for a machine no try will ever set up. */}
+                {remedy === 'retry' && !!computer.workspace_count && total > 1 && (
+                  <Button size="sm" variant="outline" data-open="move" onClick={() => setPage('move')}>
+                    {t('computers:computer.page.move')}
+                  </Button>
+                )}
+              </>
+            )}
+            onKeepAwake={() => {
+              initialFocus.current = 'keepAwake';
+              setPage('connection');
+            }}
+            onSeeWhy={() => setPage('connection')}
+            onMove={() => actions.move()} />
         </>
       ) : <h2 className="computer-page-title">{labels[page]}</h2>}
 
@@ -256,7 +242,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
           computer={computer} />
       )}
       {page === 'runtime' && workspace && <PackageManager {...workspace} />}
-      {(page === 'check' || page === 'runtime') && !canCheck && profile && !upgrading && (
+      {(page === 'check' || page === 'runtime') && !canCheck && computer.ssh && !upgrading && (
         <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
       )}
 
@@ -283,66 +269,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
         </div>
       )}
 
-      {page === 'manage' && (
-        <section className="computer-details-actions">
-          <div className="flex flex-wrap items-center gap-2">
-            <EditableName name={computer.name} onCommit={actions.rename} />
-            <RolePills computer={computer} />
-          </div>
-          {computer.is_primary && <p className="computer-detail-copy">{t('computer.primaryBadgeTitle')}</p>}
-          {computer.kind === 'daytona' && computer.status === 'stopped' && computer.provider_ref && (
-            <Button variant="outline" size="sm" disabled={actions.powerBusy || !!specChange}
-              onClick={() => actions.archive?.() /* DALTON-HOOK(cos-settings-tools): open whole-computer archive confirmation dialog */}>
-              {t('computers:computer.overview.archive')}
-            </Button>
-          )}
-          {removeHeld === 'preparing' && (
-            <ComputerNotes computer={computer} thisMac={thisMac} variant="overview" prepareHintId={prepareHintId} />
-          )}
-          {removable && (
-            <div className="computer-details-rarer">
-              {!computer.is_primary && (
-                <MakePrimaryButton
-                  movingHome={actions.movingHome}
-                  disabled={actions.makePrimaryHeld || !!specChange || home.held !== null}
-                  onClick={actions.makePrimary}
-                  describedBy={primaryUnreachable && !actions.movingHome ? primaryHintId : undefined}
-                />
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="ml-auto"
-                onClick={actions.remove}
-                disabled={!!removeHeld}
-                // A preparing computer already says why, in its own hint.
-                aria-describedby={removeHeld === 'preparing' ? prepareHintId : removeHint ? removeHintId : undefined}
-              >
-                {t('computers:computer.remove', 'Remove')}
-              </Button>
-            </div>
-          )}
-          {/* Under the buttons, so its arriving moves none of them. */}
-          {removable && primaryUnreachable && !actions.movingHome && (
-            <p id={primaryHintId} className="computer-details-hint">
-              {t('computers:computer.makePrimary.unreachable', "You can make it primary once it's connected.")}
-            </p>
-          )}
-          {primaryDropped && (
-            <p className="computer-details-hint" data-testid="computer-primary-dropped">
-              {t('computers:computer.makePrimary.dropped', "{{name}} wasn't made primary. {{reason}}", {
-                name: computer.name,
-                reason: primaryDropped.error?.message ?? '',
-              }).trim()}
-            </p>
-          )}
-          {removeHint && (
-            <p id={removeHintId} className="computer-details-hint">
-              {removeHint}
-            </p>
-          )}
-        </section>
-      )}
+      {page === 'move' && <MoveWorkspaces computer={computer} onMove={actions.moveWorkspace} />}
       {page === 'system' && (
         <>
           {workspace && <WorkspaceStats {...workspace} />}
@@ -397,7 +324,7 @@ function ComputerDetails({ computer, index, total, onBack, backLabel, workspaceI
   );
 }
 
-type DetailPage = 'overview' | 'manage' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check';
+type DetailPage = 'overview' | 'move' | 'runtime' | 'dependencies' | 'browser' | 'claude' | 'storage' | 'connection' | 'system' | 'check';
 
 function DetailRow({ icon: Icon, label, value, target, onOpen }: {
   icon: LucideIcon; label: string; value: ReactNode; target: DetailPage; onOpen: (page: DetailPage) => void;
@@ -411,6 +338,35 @@ function DetailRow({ icon: Icon, label, value, target, onOpen }: {
       <span className="computer-detail-value">{value}</span>
       <ChevronRight className="settings-row-chevron" aria-hidden="true" />
     </button>
+  );
+}
+
+/** The workspaces on it, each with the way to another computer. */
+function MoveWorkspaces({ computer, onMove }: { computer: Computer; onMove: MachineActions['moveWorkspace'] }) {
+  const { t } = useTranslation();
+  const { data, isPending, isError } = useAllWorkspaces({ enabled: true });
+  const workspaces = (data?.workspaces ?? []).filter((w) => w.computer_id === computer.computer_id);
+  if (isPending) return <Loader size={14} />;
+  if (isError) return <p role="alert" className="computer-detail-copy">{t('computers:computer.removeWorkspacesFailed')}</p>;
+  if (!workspaces.length) return <p className="computer-detail-copy">{t('computers:computer.page.moveNone')}</p>;
+  return (
+    <>
+      <p className="computer-detail-copy">{t('computers:computer.page.moveHint')}</p>
+      <div className="computer-links settings-content">
+        <SettingsGroup>
+          {workspaces.map((w) => (
+            <button key={w.workspace_id} type="button" className="settings-machine" onClick={() => onMove(w)}>
+              <span className="settings-machine-icon" aria-hidden="true"><Folder /></span>
+              <span className="settings-machine-text">
+                <span className="settings-machine-label">{w.name}</span>
+              </span>
+              <span className="computer-detail-value">{t('computers:computer.page.moveOne')}</span>
+              <ChevronRight className="settings-row-chevron" aria-hidden="true" />
+            </button>
+          ))}
+        </SettingsGroup>
+      </div>
+    </>
   );
 }
 
@@ -436,9 +392,7 @@ function MachineFacts({ computer, onChangeSpec }: { computer: Computer; onChange
     add('cores', t('computers:computer.machine.cores', 'Cores'), ssh.cores ? String(ssh.cores) : null);
     add('memory', t('computers:computer.machine.memory', 'Memory'), ssh.memory_bytes ? gb(Math.round(ssh.memory_bytes / 2 ** 30)) : null);
   } else {
-    const spec = data?.providers
-      .find((p) => p.kind === computer.kind)
-      ?.tiers?.find((s) => s.tier === effectiveTier(computer));
+    const spec = effectiveSize(computer, data?.providers.find((p) => p.kind === computer.kind)?.tiers);
     add('system', t('computers:computer.machine.system', 'System'), 'Linux');
     add('processor', t('computers:computer.machine.processor', 'Processor'), spec && t('workspace.tierFact.cpu', '{{count}} vCPU', { count: spec.cpu }));
     add('memory', t('computers:computer.machine.memory', 'Memory'), spec && gb(spec.memory_gib));
@@ -465,153 +419,6 @@ function MachineFacts({ computer, onChangeSpec }: { computer: Computer; onChange
 function systemName(os: string | null | undefined): string | null {
   if (os === 'Darwin') return 'macOS';
   return os || null;
-}
-
-/** Why Remove is held, null when the server would take the request. */
-type RemoveBlock = 'preparing' | 'specChange' | 'starting' | 'stopping' | 'busy';
-
-function removeBlock(computer: Computer, busy: boolean): RemoveBlock | null {
-  if (isComputerPreparing(computer)) return 'preparing';
-  if (activeSpecChange(computer)) return 'specChange';
-  if (computer.status === 'creating' || computer.status === 'starting') return 'starting';
-  if (computer.status === 'stopping') return 'stopping';
-  // A power request in flight lands as 'starting' or 'stopping' a moment
-  // later, and a removed row is about to leave the list: neither needs words.
-  if (busy || computer.status === 'deleted') return 'busy';
-  return null;
-}
-
-/** The line under a held Remove. A preparing computer has its own hint already. */
-function removeBlockHint(t: Translate, block: RemoveBlock, computer: Pick<Computer, 'kind'>): string | null {
-  switch (block) {
-    case 'specChange':
-      return t('computers:computer.removeBlocked.specChange', 'You can remove it once the spec change finishes.');
-    case 'starting':
-      return statusIsConnection(computer)
-        ? t('computers:computer.removeBlocked.connecting', 'You can remove it once it has connected.')
-        : t('computers:computer.removeBlocked.starting', 'You can remove it once it has started.');
-    case 'stopping':
-      return statusIsConnection(computer)
-        ? t('computers:computer.removeBlocked.disconnecting', 'You can remove it once it has disconnected.')
-        : t('computers:computer.removeBlocked.stopping', 'You can remove it once it has stopped.');
-    default:
-      return null;
-  }
-}
-
-/**
- * The name, editable in place. Enter or blur saves; Escape backs out. A name
- * another of the user's computers has comes back to the field, saying so, or
- * to a toast once the details are leaving: Back and Close blur it, which saves.
- */
-function EditableName({ name, onCommit }: { name: string; onCommit: (name: string) => Promise<void> }) {
-  const { t } = useTranslation();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(name);
-  // Why the server refused the draft as it stands; cleared by any edit.
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  // Bumped by every save and every keystroke, so a refusal that lands after
-  // the user typed another name does not put the refused one back over it.
-  const request = useRef(0);
-  // Whether the field can still say a refusal: the details fade out on Back
-  // or Close while the rename those sent is still out.
-  const present = useIsPresent();
-  const shown = useRef(false);
-  useEffect(() => {
-    shown.current = present;
-    return () => {
-      shown.current = false;
-    };
-  }, [present]);
-
-  useEffect(() => {
-    if (!editing) return;
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, [editing]);
-
-  const backOut = () => {
-    setDraft(name);
-    setRefusal(null);
-    setEditing(false);
-  };
-
-  const save = () => {
-    setEditing(false);
-    const next = draft.trim();
-    if (!next || next === name) return;
-    const ticket = ++request.current;
-    // Any other refusal is told by the rename's own toast.
-    onCommit(next).catch((err: unknown) => {
-      const taken = computerNameTakenMessage(err, t);
-      if (!taken || ticket !== request.current) return;
-      if (!shown.current) {
-        toast({ variant: 'destructive', title: t('computer.renameFailed', 'Could not rename computer'), description: taken });
-        return;
-      }
-      setDraft(next);
-      setRefusal(taken);
-      setEditing(true);
-    });
-  };
-
-  if (editing) {
-    return (
-      <div className="flex min-w-0 flex-col gap-1">
-        <NameRefusal refusal={refusal} edge="var(--color-border-default)">
-          {(field, borderColor) => (
-            <input
-              ref={inputRef}
-              value={draft}
-              maxLength={COMPUTER_NAME_MAX}
-              aria-label={t('computers:computer.renameLabel', 'Computer name')}
-              {...field}
-              className="computer-card-name min-w-0 w-full rounded border bg-transparent px-1.5 py-0.5"
-              style={{ borderColor, color: 'var(--color-text-primary)', backgroundColor: 'var(--color-bg-input)' }}
-              onChange={(e) => {
-                request.current += 1;
-                setDraft(e.target.value);
-                setRefusal(null);
-              }}
-              // Left with the refused name still standing, the field backs out.
-              onBlur={refusal ? backOut : save}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  // Enter on a refused name keeps the field and its reason.
-                  if (!refusal) save();
-                } else if (e.key === 'Escape') {
-                  // Claimed here so the dialog around it stays open.
-                  e.preventDefault();
-                  backOut();
-                }
-              }}
-            />
-          )}
-        </NameRefusal>
-      </div>
-    );
-  }
-  return (
-    <span className="group/name flex items-center gap-1 min-w-0">
-      <span className="computer-card-name truncate">
-        {name}
-      </span>
-      <button
-        type="button"
-        className="-m-1 shrink-0 rounded p-2 opacity-60 hover:opacity-100 focus-visible:opacity-100"
-        style={{ color: 'var(--color-text-tertiary)' }}
-        aria-label={t('computers:computer.rename', 'Rename computer')}
-        onClick={() => {
-          setDraft(name);
-          setEditing(true);
-        }}
-      >
-        <Pencil className="h-3 w-3" />
-      </button>
-    </span>
-  );
 }
 
 /**

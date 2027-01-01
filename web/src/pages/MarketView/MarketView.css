@@ -170,37 +170,6 @@ body.col-resizing * {
   gap: 12px;
 }
 
-/* Empty state area below chat input: placeholder and background when no messages */
-.market-chat-empty {
-  flex: 1;
-  min-height: 0;
-  border-radius: 8px;
-  /* Flat — the radial accent washes are retired with the quiet-workspace system. */
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border-muted);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-}
-
-.market-chat-empty-title {
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--color-text-primary);
-  margin: 0 0 8px 0;
-}
-
-.market-chat-empty-hint {
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-  line-height: 1.5;
-  margin: 0;
-  max-width: 280px;
-}
-
 /* Quick-start bubble cards */
 .market-quick-queries {
   display: flex;
@@ -209,8 +178,7 @@ body.col-resizing * {
   padding: 0 4px 4px;
 }
 
-/* The agent's suggestions: open boxes in the open card styles, which hold
-   still under the pointer. */
+/* The agent's suggestions: open boxes in the open card styles. */
 .market-quick-query-card {
   background: var(--color-shell-fill, var(--color-bg-card));
   border: 1px solid var(--color-shell-edge, var(--color-border-default));
@@ -222,12 +190,11 @@ body.col-resizing * {
   text-align: left;
   cursor: pointer;
   backdrop-filter: blur(8px);
-  transition: background var(--motion-quick) var(--ease-out), border-color var(--motion-quick) var(--ease-out);
+  transition: border-color var(--motion-quick) var(--ease-out);
 }
 
 .market-quick-query-card:hover {
-  background: var(--color-shell-fill, var(--color-bg-hover));
-  border-color: var(--color-shell-edge, var(--color-border-elevated));
+  border-color: var(--color-shell-edge-hover, var(--color-border-strong));
 }
 
 .market-quick-query-shuffle {
@@ -259,30 +226,6 @@ body.col-resizing * {
   min-height: 0;
   overflow: hidden;
   position: relative;
-}
-
-/* Floating pill button */
-.market-mobile-fab {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 14px;
-  border-radius: 20px;
-  border: 1px solid var(--color-border-muted);
-  background: var(--color-bg-elevated);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-  -webkit-tap-highlight-color: transparent;
-  transition: scale var(--motion-press) var(--ease-out);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .market-mobile-fab:active {
-    scale: var(--press-scale);
-  }
 }
 
 /* Floating chat input at bottom */

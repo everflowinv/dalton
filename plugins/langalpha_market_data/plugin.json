@@ -33,7 +33,9 @@
               "description": "Financial Modeling Prep API key for market prices, financial statements, and macroeconomic data.",
               "docs_url": "https://site.financialmodelingprep.com/developer/docs"
             }
-          ]
+          ],
+          "listed_together": true,
+          "concurrent_calls": 8
         },
         "fundamentals": {
           "tool_word": "market_data",
@@ -53,7 +55,9 @@
               "description": "SEC EDGAR compliant User-Agent header used for SEC filing lookups.",
               "docs_url": "https://www.sec.gov/os/accessing-edgar-data"
             }
-          ]
+          ],
+          "listed_together": true,
+          "concurrent_calls": 8
         },
         "macro": {
           "tool_word": "market_data",
@@ -67,13 +71,17 @@
               "description": "Financial Modeling Prep API key for market prices, financial statements, and macroeconomic data.",
               "docs_url": "https://site.financialmodelingprep.com/developer/docs"
             }
-          ]
+          ],
+          "listed_together": true,
+          "concurrent_calls": 8
         },
         "options": {
           "tool_word": "market_data",
           "description": "US options, delayed snapshots.",
           "instruction": "get_options_chain(symbol) takes the underlying and returns contract terms only. Pass contract symbols (O:AAPL260618C00220000) to get_options_snapshot(symbols) for prices, IV and Greeks.",
-          "tool_exposure_mode": "compact"
+          "tool_exposure_mode": "compact",
+          "listed_together": true,
+          "concurrent_calls": 8
         }
       }
     }

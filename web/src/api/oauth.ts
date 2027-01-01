@@ -6,13 +6,15 @@
  * themselves rather than showing the server's sentence.
  */
 import { api } from '@/api/client';
+import type { PlanReading } from '@/api/model';
 import { CLAUDE_CODE } from '@/lib/claudeCode';
 import { oauthProviderPath, type CredentialScope } from '@/lib/dalton/credentialRoutes'; // DALTON-HOOK(personal-credentials)
 
 /**
  * Every subscription, in the order they are offered: the provider it is saved
  * under, the short name its query key and copy (`modelAccess.<key>`) go by,
- * the name a connection row carries, and its routes.
+ * the name a connection row carries, its routes, and whether it says how much
+ * of its plan is used.
  */
 // DALTON-HOOK(native-oauth-ui): Dalton's own OAuth lines (Google Antigravity,
 // Meta Muse, xAI's SuperGrok CLI proxy) join the registry so listing,
@@ -20,11 +22,11 @@ import { oauthProviderPath, type CredentialScope } from '@/lib/dalton/credential
 // `grok-oauth` (api.x.ai) is not offered here: Dalton's Grok models are pinned
 // to the xai-oauth line, and that sign-in would connect a line nothing uses.
 export const SUBSCRIPTIONS = [
-  { provider: 'codex-oauth', key: 'codex', name: 'ChatGPT', path: '/api/v1/oauth/codex' },
-  { provider: 'claude-oauth', key: 'claude', name: 'Claude', path: '/api/v1/oauth/claude' },
-  { provider: 'antigravity-oauth', key: 'antigravity', name: 'Google Antigravity', path: '/api/v1/oauth/antigravity' },
-  { provider: 'muse-oauth', key: 'muse', name: 'Muse Code', path: '/api/v1/oauth/muse' },
-  { provider: 'xai-oauth', key: 'xai', name: 'Grok (SuperGrok)', path: '/api/v1/oauth/xai' },
+  { provider: 'codex-oauth', key: 'codex', name: 'ChatGPT', path: '/api/v1/oauth/codex', usage: true },
+  { provider: 'claude-oauth', key: 'claude', name: 'Claude', path: '/api/v1/oauth/claude', usage: false },
+  { provider: 'antigravity-oauth', key: 'antigravity', name: 'Google Antigravity', path: '/api/v1/oauth/antigravity', usage: false },
+  { provider: 'muse-oauth', key: 'muse', name: 'Muse Code', path: '/api/v1/oauth/muse', usage: false },
+  { provider: 'xai-oauth', key: 'xai', name: 'Grok (SuperGrok)', path: '/api/v1/oauth/xai', usage: false },
 ] as const;
 
 /** Every plan a user signs in to, in the order they are offered: the
@@ -52,6 +54,11 @@ export function subscriptionKey(provider: SubscriptionProvider): SubscriptionKey
 // DALTON-HOOK(native-oauth-ui): muse and xai sign in over Dalton's own device routes.
 export type DeviceProvider = 'codex-oauth' | 'muse-oauth' | 'xai-oauth';
 
+/** What the sign-in runs on, as its maker sells it: "ChatGPT Plus", or the
+ *  account's name alone while the plan has none. */
+export const planTitle = (provider: SubscriptionProvider, planName: string | null | undefined): string =>
+  [subscription(provider).name, planName].filter(Boolean).join(' ');
+
 export type ConnectionState = 'connected' | 'needs_reauth' | 'disconnected';
 
 export interface OAuthStatus {
@@ -62,6 +69,9 @@ export interface OAuthStatus {
   account_id: string | null;
   email: string | null;
   plan_type: string | null;
+  /** The plan's name after the account's ("Plus" of ChatGPT Plus); null for a
+   *  code the server has no name for. */
+  plan_name: string | null;
   expires_at: string | null;
   needs_reauth_at: string | null;
   last_error_code: string | null;
@@ -109,6 +119,7 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
     account_id: data?.account_id ?? null,
     email: data?.email ?? null,
     plan_type: data?.plan_type ?? null,
+    plan_name: data?.plan_name ?? null,
     expires_at: data?.expires_at ?? null,
     needs_reauth_at: data?.needs_reauth_at ?? null,
     last_error_code: data?.last_error_code ?? null,
@@ -120,6 +131,18 @@ function normalizeStatus(data: Partial<OAuthStatus> | null | undefined): OAuthSt
 export async function getOAuthStatus(provider: SubscriptionProvider, scope?: CredentialScope): Promise<OAuthStatus> { // DALTON-HOOK(personal-credentials)
   const { data } = await api.get(`${oauthProviderPath(subscription(provider).key, scope)}/status`); // DALTON-HOOK(personal-credentials)
   return normalizeStatus(data as Partial<OAuthStatus>);
+}
+
+/** A plan's use, and the account it was read for. */
+export interface SubscriptionUsage extends PlanReading {
+  account_id: string | null; // DALTON-HOOK(personal-credentials): null on a team account
+}
+
+/** How much of the sign-in's plan is used, asked of the provider at no cost
+ *  to the plan; null for one that does not say. */
+export async function getSubscriptionUsage(provider: SubscriptionProvider, scope?: CredentialScope): Promise<SubscriptionUsage | null> { // DALTON-HOOK(personal-credentials)
+  const { data } = await api.get(`${oauthProviderPath(subscription(provider).key, scope)}/usage`); // DALTON-HOOK(personal-credentials)
+  return (data as SubscriptionUsage | null) ?? null;
 }
 
 export async function disconnectOAuth(provider: SubscriptionProvider, scope?: CredentialScope): Promise<void> { // DALTON-HOOK(personal-credentials)

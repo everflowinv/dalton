@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useCallback, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useDashboardMarketStatus } from '../../hooks/useDashboardData';
+import { useMarketStatus } from '@/lib/quotes/useMarketStatus';
 import { useWatchlistData } from '../../hooks/useWatchlistData';
 // DALTON-HOOK(watchlist): expose personal coverage watchlist data (capped at 50 live quotes) on Dashboard context
 import { useCoverageWatchlistData } from '../../hooks/useCoverageWatchlistData';
@@ -60,7 +60,7 @@ interface ModalActions {
 }
 
 export interface DashboardDataContextValue {
-  marketStatus: ReturnType<typeof useDashboardMarketStatus>;
+  marketStatus: ReturnType<typeof useMarketStatus>;
   // DALTON-HOOK(watchlist): personal three-tier watchlist data for the PortfolioWatchlistWidget coverage tab
   coverage?: CoverageWatchlistData;
   watchlist: WatchlistData;
@@ -80,7 +80,7 @@ export interface DashboardDataContextValue {
 const Ctx = createContext<DashboardDataContextValue | null>(null);
 
 export function DashboardDataProvider({ children }: { children: ReactNode }) {
-  const marketStatus = useDashboardMarketStatus();
+  const marketStatus = useMarketStatus(true);
   // DALTON-HOOK(watchlist): load personal coverage watchlist (<=50 live quotes)
   const coverage = useCoverageWatchlistData();
   const watchlist = useWatchlistData();

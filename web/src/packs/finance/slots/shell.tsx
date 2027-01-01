@@ -40,7 +40,7 @@ const shell: ShellPart = {
       section: 'market',
       paths: ['/market'],
       load: withCopy(() => import('../../../pages/MarketView/MarketView'), [
-        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dalton', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'workspaces', // DALTON-HOOK(i18n)
+        'automation', 'bots', 'chatView', 'computers', 'customDashboard', 'dalton', 'dashboard', 'filePanel', 'marketView', 'mcp', 'models', 'orders', 'org', 'pageViewer', 'plugins', 'settings', 'toolArtifact', 'tradingPlans', 'workspaces', // DALTON-HOOK(i18n)
       ]),
       warm: { after: 'chat' },
     },

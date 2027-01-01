@@ -54,7 +54,6 @@ UNSERVED_REASON = "this connector is not available on this server"
 # the binder reads the group.
 Binding = Literal["computer", "direct", "both"]
 ALL_BINDINGS: frozenset[Binding] = frozenset(get_args(Binding))
-BINDINGS: frozenset[str] = ALL_BINDINGS
 
 
 @dataclass(frozen=True)
@@ -244,6 +243,15 @@ class ApprovalScheme(Protocol):
     def refusal(self, changes: Mapping[str, bool], level: Level) -> str | None: ...
 
     def to_store(self, stored: object, changes: Mapping[str, bool]) -> dict[str, bool]: ...
+
+
+@runtime_checkable
+class PreapprovalScheme(Protocol):
+    """What an :class:`ApprovalScheme` has as well where the user can approve
+    calls ahead: the modes it asks in, under a row's stored switches and that
+    standing, where something they approved can still let a call out."""
+
+    def preapproval_modes(self, stored: object, level: Level) -> frozenset[str]: ...
 
 
 class ConnectorFamily(Protocol):

@@ -1,8 +1,9 @@
 import { useSharedBubble } from './SharedThreadContext';
-import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, memo } from 'react';
+import React, { useState, useLayoutEffect, useRef, useMemo, memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Copy, GitBranch, Info, Pencil, RefreshCw, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { ThumbDownDialog } from '../ThumbDownSentDialog';
+import { useCopied } from '@/hooks/useCopied';
 import { copyText } from '@/lib/clipboard';
 import { AnimatePresence } from '@/lib/framer';
 import { focusIsLost, lastInputWasPointer } from '@/lib/inputModality';
@@ -18,7 +19,7 @@ import { isReportable, planStopOf } from '@/lib/upstreamFailure';
 import { ThreadTurnTail } from './ThreadTurnTail';
 import { useTouchReveal } from './useTouchReveal';
 import { SentMessageBody } from './SentMessageBody';
-import type { StructuredError } from '@/utils/rateLimitError';
+import { isComputerFailure, type StructuredError } from '@/utils/rateLimitError';
 import type { CreditPauseState, TurnModel, MessageProvenance, UserMessage, AnalystProposalState, SubagentTaskRecord, ToolApprovalState } from '@/types/chat';
 import { TextShimmer } from '@/components/ui/text-shimmer';
 import { AttachmentCard, InlineWidgetDeck } from './attachments';
@@ -74,11 +75,6 @@ import { FreshEyesActionSlot, FreshEyesCardsSlot } from '@/lib/dalton/FreshEyesS
 
 /** A bot of the reader's in a message they sent. */
 const ownBotToken: DraftTokenRenderer = (token) => (token.startsWith('@') ? <OwnBotChip token={token} /> : null);
-
-// --- MessageBubble ---
-
-/** How long Copy shows its check before it turns back. */
-const COPIED_MS = 1500;
 
 /** How far a message just sent rises into place, in px. */
 const SEND_RISE_PX = 8;
@@ -228,12 +224,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // or the composer after a save, whose turn hides the pencil while it runs.
   const refocusEditButton = useRef(false);
 
-  // Copy state
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-  }, []);
+  const [copied, markCopied] = useCopied();
 
   // Feedback state, seeded from the turn's stored rating. Data, not a lookup
   // callback: the old `getFeedbackForMessage` identity changed on every
@@ -340,17 +331,20 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
   // rated and forked from only in the original. Fork needs only `ownTurn`;
   // the rest also wait out the session's running turn (`ownActions`).
   const ownTurn = turnSettled && !borrowedFrom;
+  // Retry reruns the thread's latest attempt. A rule's refusal gets the same
+  // answer however often it is sent, so it has none; a limit can be lifted.
+  const ruled = !!failure?.ruleStop && failure.ruleStop.kind !== 'limit';
   const planStop = !!failure && !!planStopOf(failure);
   // The message waited for its computer and was never sent: the tail offers to
   // send it again, in place of the row for a reply there is none of.
   const neverSent = ownTurn && stop === 'not_sent' && !hasBody && isLatestReply && shared.canRewrite;
   // What a card offers itself, beside the footer's Retry: a plan's stop,
-  // retry now or on a model picked first; a computer that did not answer,
-  // retry once it is back.
-  const cardRetries = planStop || failure?.kind === 'computer_unreachable';
+  // retry now or on a model picked first; a computer that could not run it,
+  // retry once it can.
+  const cardRetries = planStop || (!!failure && isComputerFailure(failure));
   // DALTON-HOOK(perf-streaming): parameterize loading-sensitive affordances so leaf subscribers update without re-rendering settled bubbles
   const canRetryFor = (loading: boolean) => (
-    ownTurn && !loading && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !failure?.ruleStop && shared.canRewrite
+    ownTurn && !loading && isAssistant && hasError && !unloaded && !!onRetry && isLatestReply && !ruled && shared.canRewrite
   );
   // The footer buttons this bubble draws. The row shows, takes the focus and
   // shows its time only when one is drawn.
@@ -450,14 +444,7 @@ export const MessageBubble = memo(function MessageBubble({ message, contentProje
     const text = isUser
       ? sentMessageForCopy(userMessageText(message))
       : [turnSaid ?? replyText(message), quietEnd?.status].filter(Boolean).join('\n\n');
-    // Confirm only after the write lands (it can reject when the document
-    // loses focus); rapid re-copies reset the shared timer instead of
-    // stacking timers that would cut the newer indicator short.
-    copyText(text).then(() => {
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), COPIED_MS);
-    }).catch(() => {});
+    copyText(text).then(markCopied, () => {});
   });
 
   if (foldedAway) return null;

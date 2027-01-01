@@ -1,10 +1,11 @@
 /** Core API types — User, Workspace, Thread, and response wrappers */
 
 import type { CommandFailureReason, CommandTool } from './commands';
-import type { ArtifactCommentSendFields, ShareAudience } from './artifacts';
+import type { ComputerAllowance, ComputerRunningCost } from './computers';
+import type { ShareAudience } from './artifacts';
 import type { SharedThreadInfo } from './sharedWorkspaces';
 import type { ThreadPostFile } from './bots';
-import type { PackCommandReport, PackRequestContext } from '@/packs/wire';
+import type { PackCommandReport } from '@/packs/wire';
 
 /** How fast a turn runs, and so what it costs: Flex waits for spare capacity
  *  and is cheaper, Fast jumps the queue and is dearer. */
@@ -107,15 +108,33 @@ export type TradingLevel = 'no_trading' | 'approve_each' | AgreementLevel;
  * have parted.
  */
 export interface TradingPermission {
+  /** Real money, instructions staged at a brokerage included. */
   level: TradingLevel;
+  /** A brokerage's simulated account. Absent on a backend that predates it,
+   *  where paper answers to no level. */
+  paper_level?: TradingLevel;
+  /** Whether a new order says why, with real money and in a simulated account.
+   *  Absent on a backend that keeps no reason. */
+  rationale_rule?: OrderRationaleRule;
+  paper_rationale_rule?: OrderRationaleRule;
   agreement_version: number;
   agreed_at: string | null;
   updated_at: string | null;
 }
 
-/** A level behind the agreement cannot be written without the version of the
- *  text that was accepted; one that asks before every order carries none. */
+/** Whether the agent gives a reason with a new order: never asked, may, or must before it is sent. */
+export type OrderRationaleRule = 'off' | 'optional' | 'required';
+
+/** Which money a level speaks for. */
+export type TradingMoney = 'live' | 'paper';
+
+/** A live level behind the agreement cannot be written without the version of
+ *  the text that was accepted; one that asks before every order carries none,
+ *  and neither does a paper one, which risks nothing. */
 export type TradingPermissionUpdate =
+  | { paper_level: TradingLevel }
+  | { rationale_rule: OrderRationaleRule }
+  | { paper_rationale_rule: OrderRationaleRule }
   | { level: Exclude<TradingLevel, AgreementLevel> }
   | { level: AgreementLevel; agreement_version: number };
 
@@ -311,6 +330,12 @@ export interface WorkspaceQuota {
    * does. Absent from an older server, which is read as unknown.
    */
   computers?: WorkspaceCapacity | null;
+  /** What running a computer uses of the user's credits; absent where the
+   *  server says nothing of it. */
+  running_cost?: ComputerRunningCost | null;
+  /** Set for a user whose computers are held to totals; their sizes and count
+   *  of computers above are then null. */
+  allowance?: ComputerAllowance | null;
 }
 
 // --- Computer ---
@@ -331,11 +356,6 @@ export interface FileOperationArtifactPayload {
   old_string?: string;
   new_string?: string;
   error?: string;
-}
-
-export interface ReorderItem {
-  workspace_id: string;
-  position: number;
 }
 
 // --- Thread ---
@@ -627,12 +647,6 @@ export interface ThreadsResponse {
   offset: number;
 }
 
-export interface DeleteThreadResponse {
-  success: boolean;
-  thread_id: string;
-  message: string;
-}
-
 /**
  * The backend's public workflow-run status vocabulary — the `status` field of the
  * `/status` and dispatch-liveness responses. Single source of truth for the wire
@@ -685,8 +699,6 @@ export interface ThreadShareStatus {
 export type ThreadShareResponse = ThreadShareStatus;
 
 // --- Share links (files and apps) ---
-
-export type ShareLinkKind = 'file' | 'app';
 
 interface ShareLinkBase {
   code: string;
@@ -747,35 +759,6 @@ export type * from './artifacts';
 
 // --- Workspace Files ---
 
-export interface WorkspaceFile {
-  name: string;
-  path: string;
-  type: 'file' | 'directory';
-  size?: number;
-  modified?: string;
-  [key: string]: unknown;
-}
-
-export interface ListFilesResponse {
-  workspace_id: string;
-  path: string;
-  files: WorkspaceFile[];
-}
-
-export interface ReadFileResponse {
-  workspace_id: string;
-  path: string;
-  content: string;
-  mime: string;
-  truncated: boolean;
-}
-
-export interface WriteFileResponse {
-  workspace_id: string;
-  path: string;
-  size: number;
-}
-
 export type UnsavedReason =
   | 'too_large'
   | 'path_too_long'
@@ -819,113 +802,6 @@ export interface BackupStatusResponse {
   files_restore_offered_at?: string | null;
 }
 
-// --- Subagent ---
-
-export interface SubagentMessageResponse {
-  success: boolean;
-  tool_call_id: string;
-  display_id: string;
-  queue_position: number;
-}
-
-// --- Feedback ---
-
-export interface FeedbackPayload {
-  turn_index: number;
-  rating: number;
-  issue_categories?: string[] | null;
-  comment?: string | null;
-  consent_human_review?: boolean;
-}
-
-// --- OAuth ---
-
-export interface OAuthStatus {
-  connected: boolean;
-  account_id: string | null;
-  email: string | null;
-  plan_type: string | null;
-}
-
-export interface CodexDeviceInitResponse {
-  user_code: string;
-  verification_url: string;
-  interval: number;
-}
-
-export type CodexDevicePollResponse =
-  | { pending: true }
-  | { success: true; email: string; plan_type: string; account_id: string };
-
-// --- News ---
-
-export interface NewsArticle {
-  id: string;
-  title: string;
-  url: string;
-  source?: string;
-  published_at?: string;
-  tickers?: string[];
-  [key: string]: unknown;
-}
-
-export interface NewsResponse {
-  results: NewsArticle[];
-  count: number;
-  next_cursor: string | null;
-}
-
-// --- Earnings ---
-
-export interface EarningsEntry {
-  symbol: string;
-  date: string;
-  epsEstimated?: number;
-  revenueEstimated?: number;
-  [key: string]: unknown;
-}
-
-export interface EarningsCalendarResponse {
-  data: EarningsEntry[];
-  count: number;
-}
-
-// --- SSE Streaming ---
-
-export interface StreamFetchResult {
-  disconnected: boolean;
-}
-
-export type SSEEventCallback = (event: SSEEventData) => void;
-
-export interface SSEEventData {
-  event?: string;
-  agent?: string;
-  content?: string;
-  timestamp?: string | number;
-  metadata?: Record<string, unknown>;
-  _eventId?: number | string;
-  [key: string]: unknown;
-}
-
-// --- Chat Message Send Body ---
-
-/** The fields a pack adds (`PackRequestContext`) sit after `additional_context`. */
-export interface ChatMessageBody extends ArtifactCommentSendFields, PackRequestContext {
-  workspace_id: string;
-  messages: Array<{ role: string; content: string }>;
-  locale: string;
-  timezone: string;
-  additional_context?: unknown;
-  checkpoint_id?: string;
-  fork_from_turn?: number;
-  expected_latest_run_id?: string;
-  llm_model?: string;
-  reasoning_effort?: string;
-  speed?: Speed;
-  hitl_response?: HitlResponseBody;
-}
-
 export interface HandoffOverrides {
   report_back?: boolean;
   /** Omit to keep the proposal. An empty string restores the thread or account default. */
@@ -944,7 +820,7 @@ export interface ElicitationResponseEntry {
 export interface HitlDecisionBody {
   type: string;
   message?: string;
-  overrides?: HandoffOverrides;
+  overrides?: HandoffOverrides | { terms: Record<string, unknown> };
   // DALTON-HOOK(notify-routes): echoed confirmation token for Dalton notify approvals.
   confirm_token?: string;
   // DALTON-HOOK(personal-integrations): L2 confirmation receipt & Google MCP elicitation responses.

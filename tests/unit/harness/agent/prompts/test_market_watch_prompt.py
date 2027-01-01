@@ -1,9 +1,6 @@
-"""Market-watch guidance lives in a skill now, not a system-prompt flag.
-
-The flag-gated ``<market_watch>`` section was removed; its guidance moved into
-the ``market-watch`` skill. These tests pin both halves: the section tag never
-renders (regardless of any lingering flag), and the skill file is present,
-parses, and carries the feed vocabulary the agent needs.
+"""Market-watch guidance lives in the ``market-watch`` skill: its row in the
+tool table follows the master switch, and the skill file is present, parses,
+and carries the feed vocabulary the agent needs.
 """
 
 import re
@@ -41,8 +38,6 @@ def test_system_prompt_never_renders_the_market_watch_section():
             **kwargs,
         )
         assert "<market_watch>" not in prompt
-
-
 def test_tool_guide_row_follows_the_master_switch():
     """watch_market lists in the tool table by default (yaml default: enabled)
     and disappears when the render passes the master switch as off."""

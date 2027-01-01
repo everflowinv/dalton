@@ -107,10 +107,9 @@ export function BrowserCrumbs({
         <Button
           type="button"
           variant={holding ? 'default' : 'outline'}
-          size="sm"
-          // The row's height, as the field and icons beside it are.
+          size="xs"
           // DALTON-HOOK(mobile-web): expand coarse-pointer touch target on take/release control button
-          className="tap-target h-6 shrink-0 gap-1 rounded px-2 text-xs"
+          className="shrink-0"
           disabled={control === 'taking'}
           onClick={() => (holding ? view.releaseControl() : view.takeControl())}
         >

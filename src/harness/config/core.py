@@ -32,12 +32,60 @@ DEFAULT_ALLOWED_IMPORTS = [
 DEFAULT_BLOCKED_PATTERNS: list[str] = []
 
 
+_RESOURCES = ("cpu", "memory", "disk")
+_CUSTOM_TIER = re.compile(r"c([1-9]\d{0,3})-m([1-9]\d{0,4})-d([1-9]\d{0,5})")
+
+
 class ResourceTier(BaseModel):
-    """A named sandbox resource preset (vCPU cores, memory GiB, disk GiB)."""
+    """A sandbox size (vCPU cores, memory GiB, disk GiB): a named preset, or a
+    custom one its owner set, whose tier id spells the size out."""
 
     cpu: int = Field(ge=1)
     memory: int = Field(ge=1)
     disk: int = Field(ge=1)
+
+    @property
+    def custom_id(self) -> str:
+        """The tier id of this size where no preset names it: ``c4-m6-d30``."""
+        return f"c{self.cpu}-m{self.memory}-d{self.disk}"
+
+
+def tier_size(
+    tier: str | None, resource_tiers: Mapping[str, ResourceTier]
+) -> ResourceTier | None:
+    """The size a tier id stands for: its preset, or what a custom id spells.
+
+    A custom id is read whatever the config offers now, so a computer keeps its
+    size after the values it was made of are taken off the list.
+    """
+    if not tier:
+        return None
+    preset = resource_tiers.get(tier)
+    if preset is not None:
+        return preset
+    found = _CUSTOM_TIER.fullmatch(tier)
+    if found is None:
+        return None
+    cpu, memory, disk = map(int, found.groups())
+    return ResourceTier(cpu=cpu, memory=memory, disk=disk)
+
+
+class CustomSizes(BaseModel):
+    """The values a user may size a computer with, beside the named tiers."""
+
+    cpu: list[int] = Field(min_length=1)
+    memory: list[int] = Field(min_length=1)
+    disk: list[int] = Field(min_length=1)
+
+    @field_validator("cpu", "memory", "disk")
+    @classmethod
+    def _smallest_first(cls, v: list[int]) -> list[int]:
+        if v != sorted(set(v)):
+            raise ValueError("values must be listed once each, smallest first")
+        return v
+
+    def allows(self, size: ResourceTier) -> bool:
+        return all(getattr(size, r) in getattr(self, r) for r in _RESOURCES)
 
 
 # Daytona's largest sandbox; a tier above it is refused at create.
@@ -84,6 +132,9 @@ class ResourceTieredConfig(BaseModel):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_default_resource_tiers, validate_default=True
     )
+    # Values users may size a computer with themselves; None offers the named
+    # tiers alone. A provider builds one image for each size in use.
+    custom_sizes: CustomSizes | None = None
     # Whether running jobs' live progress is streamed from this kind of
     # computer (one long-lived ``tail -F`` a computer) where its runtime can
     # stream a process; else, or when off, it is read by held reads.
@@ -92,6 +143,10 @@ class ResourceTieredConfig(BaseModel):
     # computer: at most one exec a tick for all its followed jobs while they
     # write (``jobs/LIVE_PROGRESS.md``).
     progress_tick_s: float = Field(default=1.0, ge=1.0)
+
+    def code_run_tiers(self) -> dict[str, ResourceTier]:
+        """The tiers as code runs are admitted by them (``code_admission``)."""
+        return self.resource_tiers
 
     @field_validator("resource_tiers")
     @classmethod
@@ -109,7 +164,7 @@ class ResourceTieredConfig(BaseModel):
         for name, tier in v.items():
             over = [
                 f"{resource}={getattr(tier, resource)} (max {getattr(ceiling, resource)})"
-                for resource in ("cpu", "memory", "disk")
+                for resource in _RESOURCES
                 if getattr(tier, resource) > getattr(ceiling, resource)
             ]
             if over:
@@ -129,6 +184,80 @@ class ResourceTieredConfig(BaseModel):
                 f"resource_tiers (available: {sorted(self.resource_tiers)})"
             )
         return self
+
+    @model_validator(mode="after")
+    def _custom_sizes_fit(self) -> "ResourceTieredConfig":
+        """Fit the custom values to the tiers, and hold them to what the
+        provider builds.
+
+        Every tier is a point on the lists, since a user starts from one and
+        moves a value, so a tier's own values join them. None is below the
+        default tier, so a custom size is always one a plan counts as larger
+        than it.
+        """
+        custom = self.custom_sizes
+        if custom is None:
+            return self
+        base, ceiling = self.resource_tiers[self.default_tier], self.TIER_CEILING
+        fitted = {}
+        for r in _RESOURCES:
+            values = {*getattr(custom, r), *(getattr(t, r) for t in self.resource_tiers.values())}
+            fitted[r] = sorted(v for v in values if v >= getattr(base, r))
+            if ceiling is not None and fitted[r][-1] > getattr(ceiling, r):
+                raise ValueError(
+                    f"custom_sizes.{r} exceeds what {type(self).__name__} "
+                    f"can build (max {getattr(ceiling, r)})"
+                )
+        self.custom_sizes = CustomSizes(**fitted)
+        return self
+
+    def size_of(self, tier: str | None) -> ResourceTier | None:
+        """The size ``tier`` stands for (``tier_size``)."""
+        return tier_size(tier, self.resource_tiers)
+
+    def tier_for(self, size: ResourceTier) -> str | None:
+        """The tier id a computer of ``size`` is kept under: a preset's name
+        where one is that size, else its custom id; None where it is not offered."""
+        for name, preset in self.resource_tiers.items():
+            if preset == size:
+                return name
+        if self.custom_sizes is not None and self.custom_sizes.allows(size):
+            return size.custom_id
+        return None
+
+    def offers(self, tier: str) -> bool:
+        """Whether a computer may be put on ``tier`` now."""
+        if tier in self.resource_tiers:
+            return True
+        size = self.size_of(tier)
+        return size is not None and self.tier_for(size) == tier
+
+    def outsized(self, size: ResourceTier) -> bool:
+        """Whether no named tier is as large as ``size``, so that no plan
+        entitlement told by name covers it."""
+        return not any(
+            p.cpu >= size.cpu and p.memory >= size.memory and p.disk >= size.disk
+            for p in self.resource_tiers.values()
+        )
+
+    def plan_tier(self, tier: str | None) -> str:
+        """The named tier whose plan entitlement covers ``tier``.
+
+        What a plan opens is told by name, so a custom size takes the smallest
+        named one with its CPU and memory, or the largest where none has them.
+        Disk opens nothing: it is paid for where its provider charges for it.
+        """
+        name = tier or self.default_tier
+        size = self.size_of(name)
+        if name in self.resource_tiers or size is None:
+            return name
+        by_size = sorted(
+            self.resource_tiers.items(), key=lambda i: (i[1].cpu, i[1].memory, i[1].disk)
+        )
+        return next(
+            (n for n, p in by_size if p.cpu >= size.cpu and p.memory >= size.memory),
+            by_size[-1][0],
+        )
 
 
 class CredentialedSandboxConfig(ResourceTieredConfig):
@@ -196,7 +325,10 @@ class DaytonaConfig(CredentialedSandboxConfig):
     TIER_CEILING: ClassVar[ResourceTier | None] = DAYTONA_TIER_CEILING
 
     base_url: str = "https://app.daytona.io/api"
-    auto_stop_interval: int = 1800  # Daytona stops it; the idle sweep runs 10 min ahead
+    # Daytona stops the sandbox itself after this. A backstop: the server stops
+    # it first (``IdleStopConfig``), and no stay is longer than this less ten
+    # minutes.
+    auto_stop_interval: int = 4200
     auto_archive_interval: int = 604800  # 7 days, keep stopped (fast restart) before cold storage
     auto_delete_interval: int = 7776000  # 90 days, total dormant lifetime
     # How long a computer's starts may be refused by a recovering host before
@@ -257,9 +389,10 @@ class E2BConfig(CredentialedSandboxConfig):
     domain: str = ""
     api_url: str = ""
     sandbox_url: str = ""
-    # Seconds without activity before a sandbox pauses. E2B keeps a paused
-    # sandbox (memory included) indefinitely and bills nothing for it.
-    auto_stop_interval: int = Field(default=1500, ge=60)
+    # Seconds without activity before E2B pauses a sandbox itself, a backstop as
+    # Daytona's is, up to ``max_timeout``. E2B keeps a paused sandbox (memory
+    # included) indefinitely and bills nothing for it.
+    auto_stop_interval: int = Field(default=4200, ge=60)
     # The plan's longest continuous run (3600 on Hobby, 86400 on Pro). It caps
     # every timeout we ask for.
     max_timeout: int = Field(default=3600, ge=300, le=86400)
@@ -271,6 +404,15 @@ class E2BConfig(CredentialedSandboxConfig):
     # the deployment must set PREVIEW_PROXY_BASE_URL. Fixed when a sandbox is
     # created: changing it reaches new computers only.
     public_traffic: bool = True
+
+    @field_validator("custom_sizes")
+    @classmethod
+    def _cpu_is_one_or_even(cls, v: CustomSizes | None) -> CustomSizes | None:
+        # E2B refuses the build otherwise.
+        odd = [cpu for cpu in v.cpu if cpu > 1 and cpu % 2] if v else []
+        if odd:
+            raise ValueError(f"E2B builds 1 vCPU or an even number, not {odd}")
+        return v
 
 
 class DaytonaV2Config(CredentialedSandboxConfig):
@@ -300,9 +442,9 @@ class DaytonaV2Config(CredentialedSandboxConfig):
     # Where the image is built, which must be one place rather than a wide
     # region. Computers anywhere can start from it.
     image_region: str = "us-east-ash-1"
-    # Seconds without activity before a computer pauses; the idle sweep runs
-    # 10 min ahead.
-    auto_stop_interval: int = Field(default=1800, ge=60)
+    # Seconds without activity before Daytona pauses a computer itself, a
+    # backstop as the first platform's is.
+    auto_stop_interval: int = Field(default=4200, ge=60)
     # Hours a stopped computer keeps its memory before only its disk is kept.
     # Within them it comes back with its processes running; Daytona bills the
     # memory it holds. 0 never keeps it.
@@ -781,6 +923,16 @@ class MCPServerConfig(BaseModel):
     # paid call can read the reply back rather than pay again. Only for a
     # trusted server: the client ignores it on a user or organization one.
     save_results: bool = False
+    # Whether boot may read this server's tools from a process it shares with
+    # others that say so (``harness.core.mcp_shared_listing``). Only for a
+    # bundle's own script, which lists there what it lists alone.
+    listed_together: bool = False
+    # How many calls the computer's client lets this stdio server answer at
+    # once. One by default, since a server may keep state between calls or
+    # block on each. Only for a trusted server, and only one whose tools are
+    # async: the client ignores it on a user or organization one. An http
+    # server's calls always overlap.
+    concurrent_calls: int = Field(default=1, ge=1, le=16)
 
     @property
     def relay_bound(self) -> bool:
@@ -1022,9 +1174,6 @@ class MCPConfig(BaseModel):
     """
 
     servers: list[MCPServerConfig] = Field(default_factory=list)
-    tool_discovery_enabled: bool = True
-    lazy_load: bool = True
-    cache_duration: int | None = None
     tool_exposure_mode: ToolExposureMode = "summary"
     # Networks (CIDR) where the relay, and discovery, may dial a built-in
     # that sets ``relay``, over http as well as https. Anywhere else it dials public addresses only, over
@@ -1060,7 +1209,6 @@ class LoggingConfig(BaseModel):
     """Logging configuration with sensible defaults."""
 
     level: str = "INFO"
-    file: str = "logs/agent.log"
 
 
 class FilesystemConfig(BaseModel):
@@ -1133,9 +1281,8 @@ class DockerConfig(ResourceTieredConfig):
     # above it at create.
     image: str = "langalpha-sandbox:latest"
     working_dir: str = "/home/workspace"  # fallback; filesystem.working_directory is authoritative
-    # Docker never stops a container on idle, so the server's idle reaper
-    # stops a docker computer by this interval. Daytona's default, which is
-    # what a docker computer was reaped by before it had one of its own.
+    # Docker never stops a container on idle, only the server does. The longest
+    # it leaves one up, whatever its owner's stay (``IdleStopConfig``).
     auto_stop_interval: int = 3600
     # Floor for every tier: a single-host deployment sized its containers here
     # before tiers existed, and a named tier may only raise that, never lower it.
@@ -1299,6 +1446,21 @@ class SSHConfig(ResourceTieredConfig):
         return cls(**(data or {}))
 
 
+def _this_machine_cpus() -> int:
+    """The CPUs of this machine that code may run on at once: no more than the
+    largest tier a cloud computer has, nor than one for each share of memory
+    that tier gives a CPU. The machine is its owner's, and at work on other
+    things too."""
+    most = _large_resource_tiers()["xlarge"]
+    try:
+        memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30
+    except (AttributeError, OSError, ValueError):
+        memory = 0.0  # not said here: one run at a time
+    # Rounded, since a machine reports a little less than it was sold with.
+    by_memory = round(memory * most.cpu / most.memory)
+    return max(1, min(os.cpu_count() or 1, most.cpu, by_memory))
+
+
 class LocalConfig(ResourceTieredConfig):
     """The machine the server itself runs on, as the desktop app bundles it.
 
@@ -1315,6 +1477,14 @@ class LocalConfig(ResourceTieredConfig):
     resource_tiers: dict[str, ResourceTier] = Field(
         default_factory=_single_tier, validate_default=True
     )
+
+    def code_run_tiers(self) -> dict[str, ResourceTier]:
+        """With this machine's CPUs, which the placeholder tier does not say;
+        tiers the deployment wrote stand."""
+        if "resource_tiers" in self.model_fields_set:
+            return self.resource_tiers
+        cpu = _this_machine_cpus()
+        return {n: t.model_copy(update={"cpu": cpu}) for n, t in self.resource_tiers.items()}
 
 
 class PlatformSecretDefinition(BaseModel):
@@ -1374,6 +1544,48 @@ class PlatformSecretDefinition(BaseModel):
         return v
 
 
+class IdleStays(BaseModel):
+    """Seconds a computer stays up once nothing runs on it, by what used it last."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # An automation's or a wakeup's turn, which leaves nobody waiting.
+    unattended: int = Field(ge=60)
+    # A start ahead of a message (a click in the app, a workspace opened) that
+    # none followed. The web app asks again every 4 minutes while someone works
+    # in it, so a shorter one stops a computer under them.
+    warm: int = Field(ge=60)
+    # A person's use: a message, a file edit, a terminal.
+    inactive: int = Field(ge=60)
+
+    @model_validator(mode="after")
+    def _longer_for_a_likelier_return(self) -> Self:
+        # Every use moves the stamp ``unattended`` counts from, so a shorter
+        # stay for another use would never be the one that counts.
+        if not self.unattended <= self.warm <= self.inactive:
+            raise ValueError("an idle_stop profile needs unattended <= warm <= inactive")
+        return self
+
+    def capped(self, longest: int) -> "IdleStays":
+        return IdleStays(**{use: min(s, longest) for use, s in self.model_dump().items()})
+
+
+class IdleStopConfig(BaseModel):
+    """The profiles a computer's owner picks from (``Readiness``). A provider's
+    ``auto_stop_interval`` caps every stay, and a machine the user brings is
+    never stopped."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    saver: IdleStays = IdleStays(unattended=120, warm=300, inactive=300)
+    balanced: IdleStays = IdleStays(unattended=300, warm=300, inactive=1200)
+    ready: IdleStays = IdleStays(unattended=300, warm=600, inactive=3600)
+
+    def profile(self, readiness: str | None) -> IdleStays:
+        """The one named, balanced when none is."""
+        return {"saver": self.saver, "ready": self.ready}.get(readiness or "", self.balanced)
+
+
 class SandboxConfig(BaseModel):
     """Provider-agnostic sandbox configuration wrapper."""
 
@@ -1389,12 +1601,16 @@ class SandboxConfig(BaseModel):
     offered_providers: tuple[
         Literal["daytona", "daytona_v2", "docker", "e2b", "local", "ssh"], ...
     ] = ()
+    # Kinds only some people may pick, whom the server knows by a grant rather
+    # than by their plan. One listed in ``offered_providers`` too is open to all.
+    granted_providers: tuple[Literal["daytona", "daytona_v2", "docker", "e2b"], ...] = ()
     daytona: DaytonaConfig = Field(default_factory=DaytonaConfig)
     daytona_v2: DaytonaV2Config = Field(default_factory=DaytonaV2Config)
     e2b: E2BConfig = Field(default_factory=E2BConfig)
     docker: DockerConfig = Field(default_factory=DockerConfig)
     ssh: SSHConfig = Field(default_factory=SSHConfig)
     local: LocalConfig = Field(default_factory=LocalConfig)
+    idle_stop: IdleStopConfig = Field(default_factory=IdleStopConfig)
     platform_secrets: tuple[PlatformSecretDefinition, ...] = ()
     # Held progress reads a second each server worker may spend across the
     # computers it follows; past it every such follower's tick stretches to
@@ -1419,8 +1635,16 @@ class SandboxConfig(BaseModel):
         refused = kind_refusals(environ)
         return tuple(
             kind
-            for kind in dict.fromkeys((self.provider, *self.offered_providers))
+            for kind in dict.fromkeys(
+                (self.provider, *self.offered_providers, *self.granted_providers)
+            )
             if refused.get(kind) != KIND_NOT_OFFERED
+        )
+
+    def needs_grant(self, kind: str) -> bool:
+        """Whether ``kind`` is offered through ``granted_providers`` alone."""
+        return kind in self.granted_providers and kind not in (
+            self.provider, *self.offered_providers
         )
 
     def settings_for(
@@ -1521,10 +1745,8 @@ async def docker_reachable(timeout: float = 1.5) -> bool:
     """A real ping of the daemon, the same socket lookup the provider uses."""
     import asyncio
 
-    try:
-        import aiodocker
-    except ImportError:
-        return False
+    import aiodocker
+
     client = None
     try:
         async with asyncio.timeout(timeout):
@@ -1613,11 +1835,6 @@ class CoreConfig(BaseModel):
     logging: LoggingConfig
     filesystem: FilesystemConfig
     config_file_dir: Path | None = Field(default=None, exclude=True)
-
-    @property
-    def daytona(self) -> DaytonaConfig:
-        """Backward-compat shim: config.daytona -> config.sandbox.daytona."""
-        return self.sandbox.daytona
 
     def validate_api_keys(self) -> None:
         """Validate that required API keys are present.

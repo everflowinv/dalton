@@ -532,11 +532,11 @@ def test_2a_interrupt_redaction_and_redis_key_builders():
 
     keys = collect_redis_keys_for_suffix("tid-1", ["run-1"], ["task-1"], ["trun-1"])
     assert "workflow:stream:tid-1:run-1" in keys
-    assert "workflow:events:meta:tid-1:run-1" in keys
     assert "subagent:stream:tid-1:task-1" in keys
-    assert "subagent:events:meta:tid-1:task-1" in keys
     assert "subagent:events:tid-1:task-1" in keys
     assert "subagent:stream:tid-1:trun-1" in keys
+    # Upstream #1300 removed stream_meta_key / task_meta_key (legacy meta hashes no longer written).
+    assert not any(":events:meta:" in key for key in keys)
 
 
 # ---------------------------------------------------------------------------

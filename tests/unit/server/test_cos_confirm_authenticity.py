@@ -809,6 +809,10 @@ async def test_first_cos_message_without_primary_binds_home_and_reaches_session_
             ),
         ),
         patch(
+            f"{ptc}.moving_with_computer",
+            new=create_autospec(ptc_run.moving_with_computer, return_value=False),
+        ),
+        patch(
             f"{ptc}.BackgroundRegistryStore.get_instance",
             new=create_autospec(
                 BackgroundRegistryStore.get_instance,

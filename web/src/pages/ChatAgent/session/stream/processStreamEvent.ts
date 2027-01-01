@@ -14,7 +14,6 @@ import { readStop, settleFailedBubble, settleStoppedBubble } from './stopBubble'
 import { readStreamFailure } from './streamFailure';
 import { readHomeFallback, stampHomeFallback } from './turnPlacement';
 import { readComputerWait } from '../computerWait';
-import { continuationChain } from './continuedBubbles';
 import { readRetryNotice } from './autoRetry';
 import { noteLiveRun } from '../latestRun';
 import { withContinuedRunId } from '@/lib/dalton/turnRuns'; // DALTON-HOOK(fresh-eyes)
@@ -35,6 +34,7 @@ import type { HtmlWidgetData } from '../../hooks/utils/types';
 import {
   ZERO_USAGE, extractTokenUsageDelta, accumulateTokenUsage,
 } from '../../utils/tokenUsage';
+import { markSteeredResumeCards } from '../history/resumeSettlement';
 import { computeSteeringBoundary, keepSegmentsThrough, shouldSkipSteeringRollback } from './steeringRollback';
 // DALTON-HOOK(chat-large-upload): fold live undelivered steer attachment failure events
 import { foldFailedSteer, foldSteeringDelivery, steeringDeliveredEntries, withContinuation } from './steeringDelivery';
@@ -43,7 +43,7 @@ import {
   buildModelFallbackSegment, appendNotificationSegmentOnce,
   isWorkspaceChangingToolSuccess, mapToolCallIdToAgentId,
 } from '../../hooks/utils/messageFinalizers';
-import { handleContextWindowEvent } from '../../hooks/utils/contextWindowEvent';
+import { handleContextWindowEvent, taskContextNotice } from '../../hooks/utils/contextWindowEvent';
 import { withServerTotals } from '../tokenUsage';
 import { BUSY_REPLY_KEYS, isBusyCode } from '../../hooks/utils/forkRefusal';
 import {
@@ -51,7 +51,7 @@ import {
   // DALTON-HOOK(empty-turn-guard): live message_discarded handler
   handleMessageDiscarded,
   handleToolCalls, handleToolCallResult, handleToolCallChunks,
-  handleHtmlWidget, handlePlanBilled, handleCliQueue,
+  handlePlanBilled, handleCliQueue,
   // DALTON-HOOK(personal-integrations): live first-touch privacy notice handler
   handlePersonalIntegrationNotice,
 } from './mainEventHandlers';
@@ -85,6 +85,8 @@ import { noteAccountSuspended } from '@/lib/accountSuspension';
 import { recordSubagentErrorEvent } from '@/lib/dalton/subagentFailureFrame'; // DALTON-HOOK(subagent-upstream-failure)
 import { latestRun, runsOfTask } from '../subagents/taskRuns'; // DALTON-HOOK(subagent-upstream-failure)
 import { applyPlanSnapshot, readPlanSteps } from '../planUpdate';
+import { applyHtmlWidget } from './htmlWidget';
+import { normalizeAction } from '../../hooks/utils/eventUtils';
 import { syncToolCallResult } from '@/lib/jobProgress/store';
 
 /** The tools whose result is when the chip and the Status panel re-read what
@@ -206,14 +208,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
   let heldFor: string | null = null;
   // Whether the turn shows its failure already, which a later internal signal
   // for it (a second frame, the run's closing outcome) must not show again.
-  // After a drop the failure sits on a bubble of the turn's chain
-  // (continuedBubbles.ts), which is all a reconnect's processor, never having
-  // seen the frame, can go by.
+  // After a drop the failure on the bubble is all a reconnect's processor,
+  // never having seen the frame, can go by.
   const turnShowsFailure = (): boolean => {
-    if (failureShown) return true;
-    const read = deps.readMessage;
-    if (!read) return false;
-    return continuationChain((id) => read(id) as AssistantMessage | undefined, assistantMessageId).some((msg) => msg.error);
+    return failureShown || !!(deps.readMessage?.(assistantMessageId) as AssistantMessage | undefined)?.error;
   };
 
   // FIFO queue for matching Task tool call IDs to artifact 'spawned' events.
@@ -283,8 +281,10 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
     // Every call's result, a subagent's too, may end the job it ran in its lane.
     if (eventType === 'tool_call_result') syncToolCallResult({ threadId: rt.threadIdRef.current, agent: event.agent ?? 'main', toolCallId: event.tool_call_id }, event.artifact);
 
-    // Track last event ID for reconnection (main lane only)
-    if (event._eventId != null && !isSubagent) {
+    // Track last event ID for reconnection (main lane only). A stream that
+    // asked the user something can still end once the answer has its own, whose
+    // cursor its last frames must not move.
+    if (event._eventId != null && !isSubagent && rt.mainStreamAbortRef?.current === reader) {
       rt.lastEventIdRef.current = event._eventId;
     }
 
@@ -682,21 +682,9 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
         // token_usage is handled and returned above; this branch is now
         // for summarize / offload / future actions only.
         if (taskId) {
-          const action = event.action;
-          let text;
-          let detail: string | undefined;
-          if (action === 'summarize' && event.signal === 'complete') {
-            text = rt.t('chatView:chat.compactedNotification', { from: event.original_message_count });
-            detail = (event.summary_text as string | undefined) || undefined;
-          } else if (action === 'offload' && event.signal === 'complete') {
-            const args = event.offloaded_args || 0;
-            const reads = event.offloaded_reads || 0;
-            if (args > 0 && reads > 0) text = rt.t('chatView:chat.offloadedNotification', { args, reads });
-            else if (reads > 0) text = rt.t('chatView:chat.offloadedReadsNotification', { count: reads });
-            else if (args > 0) text = rt.t('chatView:chat.offloadedArgsNotification', { count: args });
-          }
-          if (text) {
-            appendTaskNotification(taskId, text, detail);
+          const notice = taskContextNotice(event, rt.t);
+          if (notice) {
+            appendTaskNotification(taskId, notice.text, notice.detail);
           }
         }
         return;
@@ -1084,8 +1072,9 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       // display by kind to avoid showing the same error twice:
       //   - upstream → inline card on the failed assistant turn (part of
       //     the transcript; the user's model choice is what triggered it)
-      //   - computer_unreachable → inline too: the user's own machine did
-      //     not answer, and the card says how to bring it back
+      //   - computer_unreachable, computer_not_ready → inline too: the
+      //     user's own machine did not answer or could not be set up, and
+      //     the card says what to do about it
       //   - internal → banner near the chat input (our service failed;
       //     don't pollute the conversation history)
       // Either way what the turn streamed stays its reply: the failure rides
@@ -1148,19 +1137,14 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       if (steps) {
         applyPlanSnapshot(setMessagesForHandlers, assistantMessageId, steps, eventOrder(event, nextCount));
       } else if (artifactType === 'html_widget') {
-        handleHtmlWidget({
-          assistantMessageId,
-          artifactType,
-          artifactId: event.artifact_id as string,
-          payload: (event.payload || {}) as unknown as HtmlWidgetData,
-          refs,
-          setMessages: setMessagesForHandlers,
-          eventId: event._eventId as number,
-        });
+        applyHtmlWidget(
+          setMessagesForHandlers, assistantMessageId, event.artifact_id as string,
+          (event.payload || {}) as Partial<HtmlWidgetData>, eventOrder(event, nextCount),
+        );
       } else if (artifactType === 'task') {
         const payload = (event.payload || {}) as Record<string, unknown>;
         const { task_id, action: rawAction, description, prompt, type } = payload;
-        const action = (() => { if (rawAction === 'spawned') return 'init'; if (rawAction === 'steering_accepted') return 'update'; if (rawAction === 'resumed') return 'resume'; return rawAction || 'init'; })() as string;
+        const action = normalizeAction(rawAction as string | undefined);
         if (!task_id) return;
         const agentId = `task:${task_id}`;
 
@@ -1259,20 +1243,7 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
             rt.updateSubagentCard(agentId, { steeringMessage: prompt || payload.description });
           }
           // Update inline card to show "Updated" instead of "Resumed"
-          rt.setMessages(prev => prev.map(msg => {
-            if (msg.role !== 'assistant') return msg;
-            const aMsg = msg as AssistantMessage;
-            if (!aMsg.subagentTasks) return msg;
-            let changed = false;
-            const newTasks = { ...aMsg.subagentTasks };
-            for (const [tcId, task] of Object.entries(newTasks)) {
-              if (task.resumeTargetId === agentId && task.action === 'resume') {
-                newTasks[tcId] = { ...task, action: 'update' };
-                changed = true;
-              }
-            }
-            return changed ? { ...aMsg, subagentTasks: newTasks } : msg;
-          }));
+          rt.setMessages((prev) => markSteeredResumeCards(prev, new Set([agentId])));
         }
       }
       return;
@@ -1301,7 +1272,6 @@ export const createStreamEventProcessor = (rt: StreamRuntime, deps: StreamRouter
       handleToolCalls({
         assistantMessageId,
         toolCalls: (event.tool_calls || []) as unknown as Record<string, unknown>[],
-        finishReason: event.finish_reason,
         earlyEnd: event.early_end,
         refs,
         setMessages: setMessagesForHandlers,

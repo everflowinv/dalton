@@ -2,8 +2,9 @@ import { BRAND_NAME } from '@/config/brand'; // DALTON-HOOK(brand-name)
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 // DALTON-HOOK(dalton-setup): Dalton build & team credentials imports
-import { ChevronRight, Cloud, ExternalLink, Laptop, Server } from 'lucide-react';
+import { Cloud, ExternalLink, Laptop, Server } from 'lucide-react';
 import { isDaltonBuild } from '@/config/brand';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { WizardSection, WizardStepHeader } from '@/components/ui/wizard';
 import { ExternalRedirect } from '@/components/ExternalRedirect';
 import { DESKTOP_DOWNLOAD_URL, HOSTED_OR_SELF_HOSTED_URL, ONBOARDING_USE_URL } from '@/config/supportLinks';
@@ -314,7 +315,7 @@ function UseForm() {
                 style={{ color: 'var(--color-text-tertiary)' }}
                 aria-expanded={advancedOpen || pickedRunsOn === 'own_computer'}
               >
-                <ChevronRight className={`h-3 w-3 transition-transform ${(advancedOpen || pickedRunsOn === 'own_computer') ? 'rotate-90' : ''}`} />
+                <FoldArrow open={advancedOpen || pickedRunsOn === 'own_computer'} className="size-3" />
                 {t('setup:answers.use.advancedComputer')}
               </button>
               {(advancedOpen || pickedRunsOn === 'own_computer') && (

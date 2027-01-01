@@ -375,7 +375,6 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
         selectedFile="results/report.html"
         isEditing={false}
         workspaceId="ws-1"
-        fileContent="<html></html>"
         fileMime="text/html"
         canEdit={false}
         onStartEdit={vi.fn()}
@@ -567,7 +566,6 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
         selectedFile="results/report.html"
         isEditing={false}
         workspaceId="ws-1"
-        fileContent="<html></html>"
         fileMime="text/html"
         canEdit={false}
         onStartEdit={vi.fn()}
@@ -634,7 +632,6 @@ describe('ThreadSharePanel, ShareButton, and FileHeaderActions permissions', () 
         selectedFile="notes/memo.md"
         isEditing={false}
         workspaceId="ws-1"
-        fileContent="# Memo"
         fileMime="text/markdown"
         canEdit={false}
         onStartEdit={vi.fn()}

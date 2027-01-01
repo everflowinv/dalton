@@ -351,6 +351,34 @@ async def test_group_c_guidepoint_persisted_refresh_metrics(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "rejected"), [(403, True), (503, False)])
+async def test_guidepoint_notes_when_its_login_is_refused(tmp_path: Path, status: int, rejected: bool) -> None:
+    token_file = tmp_path / "guidepoint_mcp_tokens.json"
+    token_file.write_text(json.dumps({"access_token": "old", "refresh_token": "ref"}), encoding="utf-8")
+    request = httpx.Request("POST", "https://example.test/token")
+    answers = [httpx.Response(status, request=request), httpx.Response(200, json={"access_token": "new"}, request=request)]
+
+    async def _post_oauth(*_args: Any, **_kwargs: Any) -> Any:
+        return answers.pop(0)
+
+    mgr = GuidepointTokenManager(
+        token_file,
+        client_id="cid",
+        client_secret="csec",
+        http_client_factory=lambda **_kw: _make_httpx_async_client_double(_post_oauth),
+    )
+    mgr.initialize()
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            await mgr.ensure_fresh_token()
+        assert bool(json.loads(mgr.metrics_file.read_text())["login_rejected_at"]) is rejected
+        assert await mgr.ensure_fresh_token() == "new"
+        assert json.loads(mgr.metrics_file.read_text())["login_rejected_at"] is None
+    finally:
+        mgr.release_owner_lock()
+
+
+@pytest.mark.asyncio
 async def test_group_c_public_stdio_probes_and_trace_outcomes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

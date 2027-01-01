@@ -55,6 +55,7 @@ from src.server.services.store_multipart import (
     PARTS_MISSING,
     UPLOAD_PART_BYTES,
     MultipartUpload,
+    shown_state,
     StoreUnreachable,
     assemble_parts,
     discard_upload,
@@ -130,11 +131,7 @@ def _md5_of(etag: str) -> str | None:
 
 
 async def status(row: dict[str, Any], *, parts: bool = True) -> dict[str, Any]:
-    state = row["state"]
-    if state == "uploading" and row["expires_at"] <= datetime.now(row["expires_at"].tzinfo):
-        # Past its deadline and not swept yet: a sign or a completion already
-        # refuses it as ended, so it is not offered as one to continue.
-        state = "aborted"
+    state = shown_state(row["state"], row["expires_at"])
     out: dict[str, Any] = {
         "upload_id": row["upload_id"],
         "state": state,
@@ -537,7 +534,7 @@ async def _fail(row: dict[str, Any], code: str, message: str) -> None:
 async def _report(row: dict[str, Any], outcome: dict[str, Any]) -> None:
     """File how a save in parts ended for the command that began it, if one
     did: its tool result says so even when nobody reads the upload again."""
-    report = rows.report_of(row)
+    report = row["report"]
     if not report or not report.get("computer_id"):
         return
     try:
@@ -761,7 +758,7 @@ async def _record(
     row = lease.row
     owner = space.bytes_owner
     ref = ContentRef(sha, row["size"], False, row["content_type"])
-    actor = drive.Actor(**rows.actor_of(row))
+    actor = drive.Actor(**row["actor"])
 
     async def done(tx: Any, entry: drive.Entry) -> None:
         if not await rows.mark_done(tx.cur, lease.upload_id, lease.token, entry.entry_id):
@@ -806,7 +803,7 @@ async def _record(
     ended = await rows.get(lease.upload_id)
     if ended is not None:
         outcome: dict[str, Any] = {"ok": True, "size": row["size"]}
-        shown = (rows.report_of(ended) or {}).get("path")
+        shown = (ended["report"] or {}).get("path")
         line = await memo.unchecked(entry, shown, actor, folder=space.folder)
         if line is not None:
             outcome["report"] = line

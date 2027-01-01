@@ -880,3 +880,63 @@ async def test_should_quote_side_chat_attachment_for_cross_user_and_private(
         )
         is True
     )
+
+
+@pytest.mark.asyncio
+async def test_list_automations_computer_scope_pagination_param_order(monkeypatch):
+    """Sync #44 regression: paged subquery binds (*params, limit, offset) before lateral reach_params."""
+    from src.server.database import automation as automation_db
+
+    home_id = "00000000-0000-0000-0000-000000000001"
+    comp_id = "11111111-1111-1111-1111-111111111111"
+    executed: list[tuple[str, tuple]] = []
+
+    class _Cur:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def execute(self, sql, params):
+            executed.append((sql, tuple(params)))
+
+        async def fetchone(self):
+            return {"cnt": 0}
+
+        async def fetchall(self):
+            return []
+
+    class _Conn:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        def cursor(self, **_kw):
+            return _Cur()
+
+    monkeypatch.setattr(automation_db, "get_db_connection", lambda: _Conn())
+    monkeypatch.setattr(automation_db, "get_home_workspace_id", lambda _u: home_id)
+
+    rows, total = await automation_db.list_automations(
+        OWNER,
+        status="active",
+        computer_id=comp_id,
+        for_computer_token=True,
+        limit=10,
+        offset=5,
+    )
+
+    assert rows == []
+    assert total == 0
+    assert len(executed) == 2
+    page_sql, page_params = executed[1]
+    assert "LIMIT %s OFFSET %s" in page_sql
+    assert page_sql.count("%s") == len(page_params)
+    expected_where = (OWNER, "active", home_id, comp_id, OWNER, OWNER, OWNER)
+    expected_reach = (home_id, comp_id) * 6
+    assert page_params == (*expected_where, 10, 5, *expected_reach)
+    assert page_sql.index("LIMIT %s OFFSET %s") < page_sql.index("LEFT JOIN LATERAL")
+

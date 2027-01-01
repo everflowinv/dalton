@@ -1818,8 +1818,8 @@ async def test_p2_first_touch_notice_persisted_on_turn_replayed_and_visible_on_c
         open_runs={},
         personal_first_touch_event=ft_event,
     )
-    anchor0 = TurnAnchor(turn_ordinal=0, input_checkpoint_id="cp0", tail_checkpoint_id="cp0", turn_index=0)
-    anchor1 = TurnAnchor(turn_ordinal=1, input_checkpoint_id="cp1", tail_checkpoint_id="cp1", turn_index=1)
+    anchor0 = TurnAnchor(input_checkpoint_id="cp0", tail_checkpoint_id="cp0", turn_index=0)
+    anchor1 = TurnAnchor(input_checkpoint_id="cp1", tail_checkpoint_id="cp1", turn_index=1)
     turn0 = TurnSlice(anchor=anchor0, messages=[HumanMessage(content="hi")], new_ui_records=[])
     turn1 = TurnSlice(anchor=anchor1, messages=[HumanMessage(content="update meeting")], new_ui_records=[])
 

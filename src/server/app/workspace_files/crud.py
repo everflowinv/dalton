@@ -37,6 +37,7 @@ from src.server.utils.error_sanitization import (
     COMPUTER_UNREACHABLE_HEADER,
     sandbox_failure_http,
 )
+from src.server.utils.file_slices import SLICES_DESCRIPTION, requested_slices
 from src.server.utils.http_headers import INERT_FILE_HEADERS, content_disposition
 from fastapi.responses import JSONResponse, Response, StreamingResponse  # DALTON-HOOK(weixin-multi-account)
 
@@ -77,7 +78,7 @@ from src.server.services.workspace_file_containment import (
     is_within,
     ContainedFile,
     read_contained_sandbox_file_versioned,
-    read_contained_sandbox_range,
+    read_contained_sandbox_ranges,
 )
 from src.server.services.served_paths import (
     is_always_hidden_path,
@@ -120,9 +121,10 @@ from ._shared import (
     _virtual_file,
     _virtual_files_in_scope,
     folder_unmoved,
+    line_page,
     _build_download_response,
     _range_length,
-    _range_response,
+    _ranges_response,
     _starts_as_text,
     _unsatisfiable,
     requested_byte_range,
@@ -264,7 +266,7 @@ async def list_workspace_files(
     sandbox_owner_id = x_user_id if is_shared_ws else str(workspace.get("user_id") or x_user_id)
 
     async def live() -> dict[str, Any]:
-        async with acquire_sandbox_to_change(workspace_id, sandbox_owner_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, sandbox_owner_id, reading=True) as (sandbox, held):
             # Fast path: return empty list if sandbox is still initializing and wait_for_sandbox=False
             # This allows CLI autocomplete to populate later without blocking startup
             if not wait_for_sandbox and not sandbox.is_ready():
@@ -501,7 +503,7 @@ async def resolve_workspace_file(
         return {**resolve_file_ref(refs, visible_paths(paths, refs), writes), **source}
 
     async def live() -> dict[str, Any]:
-        async with acquire_sandbox_to_change(workspace_id, sandbox_owner_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, sandbox_owner_id, reading=True) as (sandbox, held):
             if not sandbox.is_ready():
                 return {
                     "status": "unavailable",
@@ -579,13 +581,7 @@ async def read_workspace_file(
         if is_non_owner_reader:
             raise HTTPException(status_code=404, detail="File not found")
         text_content = await _load_virtual_file(virtual, normalized_path, workspace["user_id"])
-        if unlimited:
-            content = text_content
-            truncated = False
-        else:
-            lines = text_content.splitlines()
-            content = "\n".join(lines[offset : offset + limit])
-            truncated = len(lines) > offset + limit
+        content, truncated = line_page(text_content, offset, limit, unlimited)
         return {
             "workspace_id": workspace_id,
             "path": normalized_path,
@@ -650,7 +646,7 @@ async def _read_live(
 ) -> dict[str, Any]:
     # DALTON-HOOK(workspace-sharing-settings): acquire owner sandbox for live read and re-check canonical path
     async with acquire_sandbox_to_change(
-        workspace_id, sandbox_owner_id or user_id
+        workspace_id, sandbox_owner_id or user_id, reading=True
     ) as (sandbox, workspace):
         paths = paths.at(workspace)
         read = await _read_contained_target(
@@ -684,14 +680,7 @@ async def _read_live(
     vault_secrets = await get_vault_secrets_for_redaction(workspace["user_id"])
     text_content = get_redactor().redact(text_content, vault_secrets=vault_secrets)
 
-    # Apply line range (skip when unlimited=True for edit mode)
-    if unlimited:
-        content = text_content
-        truncated = False
-    else:
-        lines = text_content.splitlines()
-        content = "\n".join(lines[offset : offset + limit])
-        truncated = len(lines) > offset + limit
+    content, truncated = line_page(text_content, offset, limit, unlimited)
 
     mime = resolve_content_type(client_path, default="text/plain")
 
@@ -905,7 +894,8 @@ class _FileChangedWhileSending(Exception):
 async def _kept_alive(
     body: AsyncIterator[bytes], workspace_id: str, sandbox: Any
 ) -> AsyncIterator[bytes]:
-    """Yield ``body``, counting it as use of the computer about once a minute.
+    """Yield ``body``, counting it as use of the computer about once a minute,
+    of the kind any read is (``acquire_sandbox``'s ``reading``).
 
     A download is no turn and, once open, makes no provider call, so neither
     the idle sweep nor E2B's deadline would see it, and a long one could be
@@ -918,7 +908,7 @@ async def _kept_alive(
             due = now + _STREAM_KEEP_ALIVE_S
             try:
                 await WorkspaceManager.get_instance().keep_sandbox_alive(
-                    workspace_id, sandbox.sandbox_id, runtime=sandbox.runtime
+                    workspace_id, sandbox.sandbox_id, runtime=sandbox.runtime, use="warm"
                 )
             except Exception as e:
                 logger.debug("Download did not count as activity: %s", e)
@@ -946,26 +936,24 @@ async def _live_range_response(
     sandbox: Any,
     candidate: str,
     paths: RoutePaths,
-    byte_range: tuple[int, int],
+    ranges: Sequence[tuple[int, int]],
     disposition: str,
     *,
     blocked_for_non_owner: bool = False,  # DALTON-HOOK(team-sharing): canonical-path block for non-owner Range reads
 ) -> Response | None:
-    """A range of a live file, read in the exec that checks its containment.
+    """Ranges of a live file, read in the one exec that checks its containment.
 
     None for a file that goes whole: one that may be text (a binary name linked
     to a text file, or text under a binary type), and one the sandbox gave no
     version for, whose size alone cannot tell two versions apart. A 416
     carries no validator, so it is decided on the size alone.
     """
-    first, last = byte_range
     try:
-        sliced = await read_contained_sandbox_range(
+        sliced = await read_contained_sandbox_ranges(
             sandbox,
             candidate,
             work_dir=paths.work_dir,
-            offset=first,
-            length=_range_length(first, last),
+            byte_ranges=[(first, _range_length(first, last)) for first, last in ranges],
         )
     except FileChangedWhileRead:
         # The file panel tells this apart from an unreachable sandbox by code.
@@ -992,14 +980,13 @@ async def _live_range_response(
     mime = resolve_content_type(filename)
     if is_text_content_type(mime):
         return None
-    if sliced.content is None:
+    if sliced.parts is None:
         raise _unsatisfiable(sliced.size)
     if sliced.version is None or _starts_as_text(sliced.head, sliced.size):
         return None
-    record_fs_bytes("download", len(sliced.content))
-    return _range_response(
-        sliced.content,
-        first,
+    record_fs_bytes("download", sum(len(content) for _, content in sliced.parts))
+    return _ranges_response(
+        sliced.parts,
         sliced.size,
         sliced.version,
         filename,
@@ -1012,7 +999,7 @@ async def _warm_range_response(
     paths: RoutePaths,
     workspace_id: str,
     candidate: str,
-    byte_range: tuple[int, int],
+    ranges: Sequence[tuple[int, int]],
     disposition: str,
     *,
     blocked_for_non_owner: bool = False,  # DALTON-HOOK(team-sharing): forwarded to the Range helper
@@ -1036,7 +1023,7 @@ async def _warm_range_response(
             sandbox,
             candidate,
             paths,
-            byte_range,
+            ranges,
             disposition,
             blocked_for_non_owner=blocked_for_non_owner,  # DALTON-HOOK(team-sharing)
         )
@@ -1069,11 +1056,13 @@ async def download_workspace_file(
     attachment: bool = Query(
         False, description="Ask the browser to save the file rather than show it."
     ),
+    slices: Annotated[str | None, Query(description=SLICES_DESCRIPTION)] = None,
     backup_ok: BackupOk = False,
 ) -> Response:
     """Download raw bytes from the workspace's sandbox, or from DB if stopped or its machine is away."""
     disposition = "attachment" if attachment else "inline"
     byte_range = requested_byte_range(request.headers)
+    ranges = requested_slices(slices, byte_range) or (byte_range and [byte_range])
 
     # --- DALTON-HOOK(workspace-sharing-settings): begin ---
     workspace, _ = await reached_workspace_on_computer(workspace_id, x_user_id, need="read")
@@ -1103,8 +1092,8 @@ async def download_workspace_file(
 
     async def live() -> Response:
         # Local, so a backup taking over after this still serves the range.
-        live_range = byte_range
-        if live_range is not None:
+        live_ranges = ranges
+        if live_ranges is not None:
             candidate = contained_absolute_path(path, paths.work_dir, paths.previous_dirs)
             if candidate is not None and not is_text_content_type(
                 resolve_content_type(candidate.rsplit("/", 1)[-1])
@@ -1113,7 +1102,7 @@ async def download_workspace_file(
                     paths,
                     workspace_id,
                     candidate,
-                    live_range,
+                    live_ranges,
                     disposition,
                     blocked_for_non_owner=is_non_owner,
                 )
@@ -1122,14 +1111,14 @@ async def download_workspace_file(
                 if settled:
                     # The file goes whole, which another ranged read would only
                     # find again.
-                    live_range = None
+                    live_ranges = None
         return await _download_live(
             workspace_id,
             x_user_id,
             request,
             paths,
             path,
-            live_range,
+            live_ranges,
             disposition,
             sandbox_owner_id=sandbox_owner_id,
             is_non_owner=is_non_owner,
@@ -1146,7 +1135,7 @@ async def download_workspace_file(
                 path,
                 paths.work_dir,
                 paths.previous_dirs,
-                byte_range,
+                ranges,
                 request,
                 disposition,
                 is_non_owner=is_non_owner,
@@ -1177,7 +1166,7 @@ async def _download_live(
     request: Request,
     paths: RoutePaths,
     path: str,
-    byte_range: tuple[int, int] | None,
+    ranges: Sequence[tuple[int, int]] | None,
     disposition: str,
     *,
     sandbox_owner_id: str | None = None,
@@ -1190,7 +1179,7 @@ async def _download_live(
         # would end the download.
         sandbox, workspace = await folder.enter_async_context(
             # DALTON-HOOK(workspace-sharing-settings): acquire owner sandbox for live download
-            acquire_sandbox_to_change(workspace_id, sandbox_owner_id or user_id)
+            acquire_sandbox_to_change(workspace_id, sandbox_owner_id or user_id, reading=True)
         )
         paths = paths.at(workspace)
         work_dir = paths.work_dir
@@ -1200,7 +1189,7 @@ async def _download_live(
             raise HTTPException(status_code=404, detail="File not found")
         # DALTON-HOOK(team-sharing): ro colleagues never take a live Range answer
         if (
-            byte_range is not None
+            ranges is not None
             and not is_non_owner_reader
             and not is_text_content_type(
                 resolve_content_type(candidate.rsplit("/", 1)[-1])
@@ -1210,7 +1199,7 @@ async def _download_live(
                 sandbox,
                 candidate,
                 paths,
-                byte_range,
+                ranges,
                 disposition,
                 blocked_for_non_owner=is_non_owner,
             )
@@ -1328,18 +1317,17 @@ async def _large_file_may_be_text(
     if is_text_content_type(mime):
         return True
     try:
-        sniffed = await read_contained_sandbox_range(
+        sniffed = await read_contained_sandbox_ranges(
             sandbox,
             too_large.canonical,
             work_dir=work_dir,
-            offset=0,
-            length=UTF8_SNIFF_BYTES,
+            byte_ranges=[(0, UTF8_SNIFF_BYTES)],
         )
     except FileChangedWhileRead:
         # The size and the head did not describe one file; refusing sends the
         # caller to a fresh read instead of an unredactable body.
         return True
-    if sniffed is None or sniffed.content is None:
+    if sniffed is None or sniffed.parts is None:
         return True
     return _starts_as_text(sniffed.head, sniffed.size)
 
@@ -1435,7 +1423,7 @@ async def workspace_file_download_url(
 
     async def live() -> dict[str, str | None]:
         # Held through the export too, which reads the file by path.
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, held):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, held):
             live_paths = paths.at(held)
             try:
                 canonical = await contained_target(
@@ -1817,36 +1805,25 @@ async def get_backup_status(
 
     paths = RoutePaths.of(workspace, x_user_id)
 
+    async def stored_only() -> dict[str, Any]:
+        total_size = await get_workspace_total_size(workspace_id)
+        backed_up = await paths.visible(list(db_meta.keys()))
+        return {**empty, "backed_up": backed_up, "total_backed_up_size": total_size}
+
     # If sandbox is stopped, everything in DB is "backed_up", nothing else
     if served_from_mirror(workspace.get("status")):
-        total_size = await get_workspace_total_size(workspace_id)
-        return {
-            "workspace_id": workspace_id,
-            "backed_up": await paths.visible(list(db_meta.keys())),
-            "modified": [],
-            "untracked": [],
-            "total_backed_up_size": total_size,
-            **choice,
-        }
+        return await stored_only()
 
     # Sandbox is running: compare sandbox files against DB. Not ready, folder
     # moving or a failed scan all return DB-only info.
     try:
-        async with acquire_sandbox_to_change(workspace_id, x_user_id) as (sandbox, workspace):
+        async with acquire_sandbox_to_change(workspace_id, x_user_id, reading=True) as (sandbox, workspace):
             # DALTON-HOOK(chat-large-upload): resolve owner layout via crud/shared bridge
             sandbox_meta = await FilePersistenceService.list_sandbox_files(
                 sandbox, layout=_resolve_owner_layout(workspace)
             )
     except Exception:
-        total_size = await get_workspace_total_size(workspace_id)
-        return {
-            "workspace_id": workspace_id,
-            "backed_up": await paths.visible(list(db_meta.keys())),
-            "modified": [],
-            "untracked": [],
-            "total_backed_up_size": total_size,
-            **choice,
-        }
+        return await stored_only()
 
     backed_up: list[str] = []
     modified: list[str] = []

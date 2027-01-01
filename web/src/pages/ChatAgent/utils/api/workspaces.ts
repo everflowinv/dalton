@@ -543,5 +543,3 @@ export async function updateWorkspaceSettings(
   );
   return data;
 }
-
-// --- Threads ---

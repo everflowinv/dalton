@@ -189,7 +189,7 @@ _resolved_effective_model: ContextVar[list[str] | None] = ContextVar(
 
 @contextmanager
 def capture_resolved_effective_model():
-    """Capture ``selection.effective_model`` selected inside ``resolve_llm_config``."""
+    """Capture the model selected inside ``resolve_llm_config``."""
     sink: list[str] = []
     token = _resolved_effective_model.set(sink)
     try:

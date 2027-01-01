@@ -9,7 +9,7 @@ is ``user_models``.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, replace  # DALTON-HOOK(antigravity-series)
+from dataclasses import replace  # DALTON-HOOK(subagent-cross-family-reviewer)
 from typing import TYPE_CHECKING, Any
 
 from harness.agent.roles import AgentRole
@@ -241,18 +241,11 @@ def deployment_serves_default() -> bool:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class ModelSelection:
-    """Which model this turn runs, and the ``LLMConfig`` field that named it."""
-
-    effective_model: str
-    model_field: str
-
-
 def select_model(
     config, model_pref: dict, slot: str, request_model: str | None
-) -> ModelSelection:
-    """Settle this turn's model and the other slots that follow from it.
+) -> str:
+    """Settle this turn's model, which it returns, and the other slots that
+    follow from it.
 
     Priority is per-request > user preference > deployment default; slot picks
     which config field and preference key that means (see ``_SLOT_MODEL_MAP``).
@@ -333,10 +326,7 @@ def select_model(
     if config.llm.fallback:
         config.llm.fallback = config.llm.fallbacks_for(None)
 
-    return ModelSelection(
-        effective_model=slot_model(config.llm, slot),
-        model_field=model_field,
-    )
+    return slot_model(config.llm, slot)
 
 
 async def gate_models_by_plan(
@@ -536,7 +526,7 @@ async def require_runnable_default(
 
 
 def apply_policy_to_roles(
-    config, model_pref: dict, selection: ModelSelection, slot: str, *, policy: Policy,
+    config, model_pref: dict, effective: str, slot: str, *, policy: Policy,
 ) -> None:
     """Hold every model the turn's config names to the policy, in place.
 
@@ -550,7 +540,6 @@ def apply_policy_to_roles(
     """
     if policy.unrestricted:
         return
-    effective = selection.effective_model
     if rule := policy_refuses(policy, model_pref, effective):
         if rule == MODELS_ALLOWED:
             raise_no_model_allowed(policy, effective)
@@ -938,8 +927,8 @@ async def resolve_llm_config(
                 config, user_id, model_pref, slot, request_model,
                 saved_pref=saved_pref, policy=policy, permits=permits, is_byok=is_byok,
             )
-        selection = select_model(config, model_pref, slot, request_model)
-        apply_policy_to_roles(config, model_pref, selection, slot, policy=policy)
+        effective_model = select_model(config, model_pref, slot, request_model)
+        apply_policy_to_roles(config, model_pref, effective_model, slot, policy=policy)
         # DALTON-HOOK(antigravity-series): map an explicit turn reasoning_effort
         # (e.g. from delegate_to_analyst) on a built-in Antigravity model to the
         # closest allowed series variant (same series, step down then up) and
@@ -953,8 +942,8 @@ async def resolve_llm_config(
 
             _ag_mc = LLMFactory.get_model_config()
             _ag_entry = (
-                _ag_mc.get_model_config(selection.effective_model)
-                if custom_model(model_pref, selection.effective_model) is None
+                _ag_mc.get_model_config(effective_model)
+                if custom_model(model_pref, effective_model) is None
                 else None
             )
             if isinstance(_ag_entry, dict) and _ag_entry.get("provider") == ANTIGRAVITY_PROVIDER:
@@ -963,7 +952,7 @@ async def resolve_llm_config(
                     None
                     if preserve_antigravity_variant
                     else resolve_antigravity_effort_model(
-                        selection.effective_model,
+                        effective_model,
                         reasoning_effort,
                         model_config=_ag_mc,
                         allowed_filter=lambda m: policy_refuses(policy, model_pref, m) is None,
@@ -971,7 +960,7 @@ async def resolve_llm_config(
                 )
                 if _ag_mapped is not None:
                     _ag_target = _ag_mapped[0]
-                    if _ag_target != selection.effective_model:
+                    if _ag_target != effective_model:
                         if _ag_target not in plan_exempt_models(base_config.llm, slot):
                             _ag_covered = await plan_covers(
                                 user_id,
@@ -989,16 +978,16 @@ async def resolve_llm_config(
                                 raise quota_service_unavailable()
                             if not _ag_covered:
                                 raise_model_not_on_plan(_ag_target)
-                        selection = replace(selection, effective_model=_ag_target)
+                        effective_model = _ag_target
                         if config.llm is not None:
                             config.llm.name = _ag_target
                             config.llm_client = None
-                if rule := policy_refuses(policy, model_pref, selection.effective_model):
+                if rule := policy_refuses(policy, model_pref, effective_model):
                     if rule == MODELS_ALLOWED:
-                        raise_no_model_allowed(policy, selection.effective_model)
-                    raise_model_denied(policy, rule, selection.effective_model)
+                        raise_no_model_allowed(policy, effective_model)
+                    raise_model_denied(policy, rule, effective_model)
                 reasoning_effort = None
-        if shared and is_claude_code_model(selection.effective_model):
+        if shared and is_claude_code_model(effective_model):
             # Its session files would be laid out on a member's own computer.
             raise HTTPException(
                 status_code=400,
@@ -1006,7 +995,7 @@ async def resolve_llm_config(
                     "type": "claude_code_shared_workspace",
                     "message": "Claude Code is not available in a shared workspace. "
                     "Choose another model.",
-                    "model": selection.effective_model,
+                    "model": effective_model,
                 },
             )
         # DALTON-HOOK(automation-subscription-fallback): record selected effective_model so fallback notices name the rejected model
@@ -1014,10 +1003,10 @@ async def resolve_llm_config(
             note_resolved_effective_model,
         )
 
-        note_resolved_effective_model(selection.effective_model)
-        if is_claude_code_model(selection.effective_model):
+        note_resolved_effective_model(effective_model)
+        if is_claude_code_model(effective_model):
             config.claude_code_admitted = await require_runnable(
-                config, selection.effective_model, user_id=user_id, workspace_id=workspace_id,
+                config, effective_model, user_id=user_id, workspace_id=workspace_id,
                 thread_id=thread_id, where=where,
             )
             config.claude_code = True
@@ -1030,13 +1019,13 @@ async def resolve_llm_config(
         # a profile beats the account-wide value; reading the account-wide value
         # directly is what applied one compaction threshold to both a 200k-context
         # model and a 1M one.
-        tuning = resolve_tuning(model_pref, selection.effective_model)
-        config.prompt_guidance = user_models.guidance_for(model_pref, selection.effective_model)
+        tuning = resolve_tuning(model_pref, effective_model)
+        config.prompt_guidance = user_models.guidance_for(model_pref, effective_model)
         apply_compaction(
             config,
             tuning,
-            user_models.model_entry(model_pref, selection.effective_model),
-            custom=custom_model(model_pref, selection.effective_model) is not None,
+            user_models.model_entry(model_pref, effective_model),
+            custom=custom_model(model_pref, effective_model) is not None,
         )
         config.prompt_suggestions.context = tuning.suggestion_context
         await gate_capabilities(config, user_id, model_pref, permits)
@@ -1081,7 +1070,7 @@ async def resolve_llm_config(
         resume_target = get_active_resume_verify_target()
         if resume_target is not None:
             live_route = await resolve_live_route_fingerprint(
-                selection.effective_model,
+                effective_model,
                 user_id=user_id,
                 model_pref=model_pref,
                 ignore_custom_models=ignore_custom_models,
@@ -1098,7 +1087,7 @@ async def resolve_llm_config(
     # The saved prefs, not the view: attribution asks whether the refused name
     # is one the user saved, and a dropped role may be that name.
     user_defined = await check_model_available(
-        config, user_id, saved_pref, selection.effective_model,
+        config, user_id, saved_pref, effective_model,
         request_model, is_byok=is_byok, scrub=user_facing,
     )
 
@@ -1113,7 +1102,7 @@ async def resolve_llm_config(
             config.subagents.resolved,
             user_id=user_id,
             model_pref=model_pref,
-            turn_model=selection.effective_model,
+            turn_model=effective_model,
             policy=policy,
             role=role,
         )
@@ -1122,7 +1111,7 @@ async def resolve_llm_config(
         subagent_roles(
             turn_roster(config.subagents),
             model_pref,
-            selection.effective_model,
+            effective_model,
             role=role,
             policy=policy,
         )
@@ -1142,7 +1131,7 @@ async def resolve_llm_config(
     # Settings, still wins; callers that name their model (Dalton assist: number audit,
     # language review, dedup) keep their own; models with no reasoning ladder are untouched.
     if slot == "background" and request_model is None and reasoning_effort is None:
-        reasoning_effort = background_default_effort(model_pref, selection.effective_model)
+        reasoning_effort = background_default_effort(model_pref, effective_model)
     # DALTON-HOOK(team-model-catalog): pin the verified catalog-variant binding across
     # resolve_clients so a credential rotation/deletion in the TOCTOU window refuses with 400.
     with (
@@ -1151,7 +1140,7 @@ async def resolve_llm_config(
         else nullcontext()
     ):
         await resolve_clients(
-            config, user_id, selection.effective_model, model_pref, roles,
+            config, user_id, effective_model, model_pref, roles,
             is_byok=is_byok, thread_id=thread_id,
             reasoning_effort=reasoning_effort,
             speed=speed,
@@ -1164,7 +1153,7 @@ async def resolve_llm_config(
     # DALTON-HOOK(subagent-model-pin): only inspect subagents compiled for this
     # turn's role on the primary slot.
     demote_clientless(config, role=role, slot=slot)
-    config.runs_on = card_model(model_pref, config.llm_client, selection.effective_model)
+    config.runs_on = card_model(model_pref, config.llm_client, effective_model)
     if slot == "primary":
         # DALTON-HOOK(computer-cli-guard): compute turn CLI availability once per turn
         from src.dalton.computer_cli_guard import is_turn_cli_available
@@ -1178,7 +1167,7 @@ async def resolve_llm_config(
         config.task_models = TaskModelGate(
             config, user_id=user_id, workspace_id=workspace_id, thread_id=thread_id,
             model_pref=model_pref, permits=permits, is_byok=is_byok,
-            turn_model=selection.effective_model,
+            turn_model=effective_model,
             plan_exempt=plan_exempt_models(base_config.llm, "primary"),
             policy=policy,
         )
@@ -1209,9 +1198,9 @@ async def resolve_llm_config(
                 _gp_client = config.subsidiary_llm_clients.get(f"subagent:{_compared_name}")  # DALTON-HOOK(subagent-cross-family-reviewer)
                 _gp_defn = config.subagents.resolved.definitions.get(_compared_name)
                 _eff_gp_model = (
-                    (card_model(model_pref, _gp_client, (_gp_defn.model if _gp_defn else None) or selection.effective_model) or {}).get("id")
+                    (card_model(model_pref, _gp_client, (_gp_defn.model if _gp_defn else None) or effective_model) or {}).get("id")
                     if _gp_client is not None
-                    else ((_gp_defn.model if _gp_defn and _gp_defn.model else None) or selection.effective_model)
+                    else ((_gp_defn.model if _gp_defn and _gp_defn.model else None) or effective_model)
                 )
 
                 async def _verify_via_gate(cand_name: str) -> Any:
@@ -1244,7 +1233,7 @@ async def resolve_llm_config(
                         config.subagents.resolved, definitions=_defs
                     )
         config.subagent_models = subagent_models(
-            config, model_pref, selection.effective_model, role=role,
+            config, model_pref, effective_model, role=role,
         )
 
     return config

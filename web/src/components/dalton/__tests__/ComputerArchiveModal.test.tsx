@@ -89,7 +89,7 @@ describe('ComputerArchiveModal and ComputersDialog integration', () => {
 
     openDialog({ view: 'details', computerId: SECOND_ID });
     await user.click(await screen.findByRole('button', { name: 'Manage computer' }));
-    await user.click(await screen.findByRole('button', { name: 'Archive' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Archive' }));
 
     const archiveDialog = await screen.findByRole('dialog', { name: /confirm computer archive/i });
     expect(await within(archiveDialog).findByText('NVDA')).toBeInTheDocument();

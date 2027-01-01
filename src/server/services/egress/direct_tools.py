@@ -341,11 +341,13 @@ class DirectMCPBinding:
 
     def ask_every_order(self) -> None:
         """Put every order of this turn to the user first, whatever their
-        settings: for a turn that starts long after it was asked for."""
+        settings or plans: for a turn that starts long after it was asked for,
+        or that a teammate's words set off."""
         for tool in self.tools:
             stamp = (tool.metadata or {}).get(METADATA_KEY)
             if stamp and stamp.get("order") is not None:
                 stamp["approval"] = True
+                stamp["preapproval"] = False
 
     def add_server(self, name: str, client: Any) -> None:
         self._clients.append((name, client))
@@ -404,11 +406,6 @@ class DirectMCPBinding:
         or fail per call with the same reason, and the rest of the toolset is
         unaffected.
         """
-        if not self._clients:
-            async with aclosing(stream):
-                async for event in stream:
-                    yield event
-            return
         async with AsyncExitStack() as stack:
 
             async def _open(server: str, client: Any) -> None:
@@ -757,7 +754,12 @@ async def prepare_direct_mcp_tools(
                     # holds a call to before the card shows it: a key the
                     # schema does not name is one no card can show.
                     **(
-                        {"parameters": _declared_parameters(schema)}
+                        {
+                            "parameters": _declared_parameters(schema),
+                            # Asks, unless something the user approved ahead
+                            # covers the call.
+                            "preapproval": direct.resolved.order.preapproval,
+                        }
                         if direct.resolved.order is not None
                         else {}
                     ),

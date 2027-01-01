@@ -13,7 +13,7 @@ import pytest
 
 from src.server.contracts.status import TERMINAL_STATUSES
 from src.server.database.runs import steers as steers_db
-from src.server.database.runs.outbox import (
+from src.server.database.runs.hook_jobs import (
     build_finalize_jobs,
     build_finalize_jobs_from_run_row,
 )
@@ -1082,10 +1082,10 @@ class TestDrainerExecute:
         error.assert_not_called()
 
     def test_the_steer_executor_registers_its_exhaust_followup(self):
-        from src.server.services.report_back import steer_executor
+        from src.server.services.report_back import steer_executor, task_steer
 
         steer_executor.register_outbox_executors()
-        assert outbox_port._EXHAUST_FOLLOWUPS["steer"] is steer_executor._on_exhausted
+        assert outbox_port._EXHAUST_FOLLOWUPS["steer"] is task_steer.refresh_exhausted
 
     # Dead-letter compensation is inserted ATOMICALLY inside
     # nack_outbox_job / park_exhausted_jobs (data-modifying CTE) — there is

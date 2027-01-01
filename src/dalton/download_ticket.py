@@ -28,7 +28,7 @@ from src.dalton.settings import (
     get_jwt_signing_secret,
 )
 from src.server.database.workspace_file import get_file_locator
-from src.server.services.workspace_file_containment import read_contained_sandbox_range
+from src.server.services.workspace_file_containment import read_contained_sandbox_ranges
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +196,8 @@ async def maybe_attach_live_download_ticket(
         return response_payload
 
     try:
-        sliced = await read_contained_sandbox_range(
-            sandbox, canonical, work_dir=work_dir, offset=0, length=1
+        sliced = await read_contained_sandbox_ranges(
+            sandbox, canonical, work_dir=work_dir, byte_ranges=[(0, 1)]
         )
     except Exception as exc:
         logger.debug(

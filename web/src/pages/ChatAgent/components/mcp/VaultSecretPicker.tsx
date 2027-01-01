@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { readersSentence } from '@/hooks/useSecretUsage';
 import { useSecretNameInput } from '@/hooks/useSecretNameInput';
+import { isImeComposing } from '@/lib/ime';
 import { normalizeSecretName } from '@/lib/secretNames';
 import { SecretValueInput } from '@/pages/Plugins/components/secrets/SecretValueInput';
 import { formatApiErrorDetail } from '../../utils/api';
@@ -253,9 +254,9 @@ export function VaultSecretPicker({
 
   return (
     <div className="flex flex-col gap-1 min-w-0 flex-1">
-      <div className="flex flex-col sm:flex-row gap-1.5 min-w-0 sm:items-start">
-        {lead && <div className="flex gap-1.5 min-w-0 sm:shrink-0">{lead}</div>}
-        <div className="flex gap-1.5 min-w-0 flex-1 items-start">
+      <div className="flex flex-col gap-1.5 min-w-0">
+        {lead && <div className="flex gap-1.5 min-w-0">{lead}</div>}
+        <div className="flex gap-1.5 min-w-0 items-start">
           {selectedRef !== null ? (
             <div
               className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2 py-1 text-xs rounded font-mono"
@@ -284,7 +285,7 @@ export function VaultSecretPicker({
               labels={{ show: t('mcp:secret.showValue'), hide: t('mcp:secret.hideValue') }}
               onBlur={onSettle}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') onSettle?.();
+                if (e.key === 'Enter' && !isImeComposing(e)) onSettle?.();
               }}
               placeholder={t('mcp:secret.valuePlaceholder')}
               aria-label={label}

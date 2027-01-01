@@ -120,7 +120,7 @@ async def _dalton_oauth_status(
     else:
         owner = owner_user_id or user_id
         row = await get_oauth_connection(user_id, provider, owner_user_id=owner)
-    return OAuthStatus.from_row(row).model_dump()
+    return OAuthStatus.from_row(row, provider).model_dump()
 
 
 class AntigravityCallbackRequest(BaseModel):
@@ -317,7 +317,7 @@ async def _muse_status_impl(
             "source": CREDENTIAL_SCOPE_TEAM,
             **({"personal_needs_reauth": True} if personal_needs_reauth else {}),
         }
-    st = OAuthStatus.from_row(redacted_row).model_dump()
+    st = OAuthStatus.from_row(redacted_row, MUSE_PROVIDER).model_dump()
     if st.get("state") == "connected":
         if row and (is_invalidated_muse_token(row) or not is_minted_muse_token(row)):
             return {

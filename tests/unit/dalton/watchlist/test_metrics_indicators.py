@@ -202,16 +202,20 @@ async def test_metrics_service_skips_private_and_enriches_earnings(
         snap_calls.append(list(symbols))
         return [{"symbol": "NVDA", "price": 140.0, "previous_close": 135.0, "currency": "USD"}]
 
-    async def _get_daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> list[dict[str, Any]]:
+    async def _get_daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (symbol, from_date, to_date, is_index, user_id)
-        return [
-            {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000}
-            for i in range(40)
-        ]
+        return (
+            [
+                {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000}
+                for i in range(40)
+            ],
+            "yfinance",
+            False,
+        )
 
     fake_prov = create_autospec(MarketDataProvider, instance=True)
     fake_prov.get_snapshots.side_effect = _get_snapshots
-    fake_prov.get_daily.side_effect = _get_daily
+    fake_prov.get_daily_with_source.side_effect = _get_daily
 
     fin_source = create_autospec(FMPFinancialSource, instance=True)
     fin_source.get_company_profile.return_value = [{"marketCap": 3.4e12, "currency": "USD"}]
@@ -264,25 +268,28 @@ async def test_r4_metrics_no_empty_bar_cache_progressive_warmup_and_watchlist_co
 
     daily_calls = {"n": 0}
 
-    class _FlakyThenWarmProvider:
-        name = "yfinance"
-        split_adjusted = True
+    prov = create_autospec(MarketDataProvider, instance=True)
 
-        async def get_snapshots(self, symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
-            _ = (symbols, asset_type, user_id)
-            return [{"symbol": "TSM", "price": 180.0, "previous_close": 175.0, "currency": "USD"}]
+    async def _flaky_snaps(symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
+        _ = (symbols, asset_type, user_id)
+        return [{"symbol": "TSM", "price": 180.0, "previous_close": 175.0, "currency": "USD"}]
 
-        async def get_daily(self, symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> list[dict[str, Any]]:
-            _ = (symbol, from_date, to_date, is_index, user_id)
-            daily_calls["n"] += 1
-            if daily_calls["n"] == 1:
-                return []  # transient empty response MUST NOT be cached!
-            return [
+    async def _flaky_daily(symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> tuple[list[dict[str, Any]], str, bool]:
+        _ = (symbol, from_date, to_date, is_index, user_id)
+        daily_calls["n"] += 1
+        if daily_calls["n"] == 1:
+            return [], "yfinance", False  # transient empty response MUST NOT be cached!
+        return (
+            [
                 {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 140.0 + i, "high": 141.0 + i, "low": 139.0 + i, "volume": 1000}
                 for i in range(40)
-            ]
+            ],
+            "yfinance",
+            False,
+        )
 
-    prov = _FlakyThenWarmProvider()
+    prov.get_snapshots.side_effect = _flaky_snaps
+    prov.get_daily_with_source.side_effect = _flaky_daily
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -402,10 +409,14 @@ async def test_market_cap_from_financial_provider_currency_and_error_handling(
     )
     mkt_prov = create_autospec(MarketDataProvider, instance=True)
     mkt_prov.get_snapshots.return_value = [{"symbol": "0700.HK", "price": 410.0, "previous_close": 405.0}]
-    mkt_prov.get_daily.return_value = [
-        {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 380.0 + i, "high": 385.0 + i, "low": 375.0 + i, "volume": 1000}
-        for i in range(40)
-    ]
+    mkt_prov.get_daily_with_source.return_value = (
+        [
+            {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 380.0 + i, "high": 385.0 + i, "low": 375.0 + i, "volume": 1000}
+            for i in range(40)
+        ],
+        "yfinance",
+        False,
+    )
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -462,17 +473,21 @@ async def test_pending_subset_poll_warmup_dedup_and_bounded_mcap_concurrency(
         snap_batches.append(list(symbols))
         return [{"symbol": s, "price": 100.0, "previous_close": 99.0} for s in symbols]
 
-    async def _daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> list[dict[str, Any]]:
+    async def _daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (from_date, to_date, is_index, user_id)
         daily_started[symbol] = daily_started.get(symbol, 0) + 1
         await release_warmups.wait()
-        return [
-            {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000}
-            for i in range(40)
-        ]
+        return (
+            [
+                {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000}
+                for i in range(40)
+            ],
+            "yfinance",
+            False,
+        )
 
     mkt_prov.get_snapshots.side_effect = _snaps
-    mkt_prov.get_daily.side_effect = _daily
+    mkt_prov.get_daily_with_source.side_effect = _daily
 
     fin_source = create_autospec(FMPFinancialSource, instance=True)
 
@@ -824,7 +839,7 @@ async def test_r5_selected_price_trade_ts_ignores_ginlix_bid_ask_as_of_and_misma
         ]
 
     mkt_prov.get_snapshots.side_effect = _snaps
-    mkt_prov.get_daily.return_value = []
+    mkt_prov.get_daily_with_source.return_value = ([], "yfinance", False)
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
@@ -996,14 +1011,14 @@ async def test_r5_cold_300_watchlist_partial_slow_sources_first_response_warmup_
         for i in range(40)
     ]
 
-    async def _daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> list[dict[str, Any]]:
+    async def _daily(symbol: str, from_date: str | None = None, to_date: str | None = None, is_index: bool = False, user_id: str | None = None) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (symbol, from_date, to_date, is_index, user_id)
         bars_start_times.append(metrics_mod.time.monotonic())
         await asyncio.sleep(0)
-        return warm_bars
+        return warm_bars, "yfinance", False
 
     mkt_prov.get_snapshots.side_effect = _snaps
-    mkt_prov.get_daily.side_effect = _daily
+    mkt_prov.get_daily_with_source.side_effect = _daily
 
     fin_source = create_autospec(FMPFinancialSource, instance=True)
 
@@ -1221,7 +1236,7 @@ async def test_r6_roster_fallback_earnings_filters_expired_dates(
     mkt_prov.get_snapshots.side_effect = lambda symbols, asset_type="stocks", user_id=None: [
         {"symbol": symbols[0], "price": 150.0, "previous_close": 148.0, "currency": "USD"}
     ]
-    mkt_prov.get_daily.return_value = []
+    mkt_prov.get_daily_with_source.return_value = ([], "yfinance", False)
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",

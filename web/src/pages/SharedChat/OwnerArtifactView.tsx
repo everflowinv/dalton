@@ -179,9 +179,9 @@ export default function OwnerArtifactView({ code, metadata }: {
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
+                      size="xs"
                       aria-label={t('common.more', 'More')}
-                      className="h-[30px] px-2 text-xs tap-target"
+                      className="px-2"
                       data-testid="owner-artifact-mobile-more"
                     >
                       <MoreHorizontal className="h-3.5 w-3.5" />

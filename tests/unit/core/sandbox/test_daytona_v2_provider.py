@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from daytona.v2.errors import (
     AuthenticationError,
@@ -26,7 +27,8 @@ from daytona.v2.errors import (
 from harness.config.core import DaytonaV2Config
 from harness.core.sandbox.abandoned import set_abandoned_sink
 from harness.core.sandbox.platform_secrets import placeholder_marker
-from harness.core.sandbox.providers._daytona_v2_client import classify
+from harness.core.sandbox.providers._daytona_v2_client import DaytonaV2Connection, classify
+from harness.core.sandbox.providers._daytona_v2_costs import cost_hours
 from harness.core.sandbox.providers.daytona_v2 import DaytonaV2Provider
 from harness.core.sandbox.providers.daytona_v2_runtime import DaytonaV2Runtime, idle_policy
 from harness.core.sandbox.providers.daytona_v2_secrets import (
@@ -35,9 +37,11 @@ from harness.core.sandbox.providers.daytona_v2_secrets import (
     attachments,
 )
 from harness.core.sandbox.runtime import (
+    DiskCopyTooLarge,
     RuntimeState,
     SandboxFailureKind,
     SandboxGoneError,
+    SandboxRateLimitedError,
     SandboxTransientError,
 )
 
@@ -300,6 +304,25 @@ class TestCreate:
         api.images.build.assert_not_awaited()
 
     @pytest.mark.asyncio
+    async def test_a_size_of_the_owners_own_needs_no_image_of_its_own(self):
+        api = self._api(_sandbox())
+        await _provider(api).create(tier="c6-m16-d30")
+        sent = api.create.await_args.kwargs["resources"]
+        assert (sent.cpu_max, sent.memory_max_mib, sent.disk_max_mib) == (3, 16 * 1024, 30 * 1024)
+        api.images.build.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_programs_are_told_the_memory_a_new_sandbox_does_not_show(self):
+        """It shows about 2 GB at any size: DuckDB would spill to disk past 1.5
+        and Node die at 1.1."""
+        api = self._api(_sandbox())
+        await _provider(api).create(tier="c6-m16-d30")
+        env = api.create.await_args.kwargs["env"]
+        assert env["SLURM_MEM_PER_NODE"] == "16G"
+        assert env["NODE_OPTIONS"] == "--max-old-space-size=8192"
+        assert env["OMP_NUM_THREADS"] == "6"
+
+    @pytest.mark.asyncio
     async def test_a_create_that_may_have_landed_is_handed_to_the_sweep(self):
         reported = AsyncMock()
         set_abandoned_sink(reported)
@@ -327,6 +350,37 @@ class TestCreate:
         api.delete.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_a_copy_starts_from_its_sources_image(self, monkeypatch):
+        """Any other image is right too, but then the whole difference between
+        the two images travels."""
+        copied = AsyncMock()
+        monkeypatch.setattr("harness.core.sandbox.providers.daytona_v2.copy_disk", copied)
+        api = self._api(_sandbox(id="sbx_new"))
+        api.get = AsyncMock(return_value=_sandbox(image=SimpleNamespace(id="img_old")))
+        # Its caller has the id before the long part begins.
+        told = AsyncMock(side_effect=lambda _: copied.assert_not_awaited())
+        made = await _provider(api).create(copy_of=REF, on_created=told)
+        told.assert_awaited_once_with("sbx_new")
+        assert api.create.await_args.args[0] == "img_old"
+        source, target = copied.await_args.args
+        assert (source.id, target.id, made.id) == (REF, "sbx_new", "sbx_new")
+
+    @pytest.mark.asyncio
+    async def test_a_copy_that_failed_deletes_only_the_new_sandbox(self, monkeypatch):
+        monkeypatch.setattr(
+            "harness.core.sandbox.providers.daytona_v2.copy_disk",
+            AsyncMock(side_effect=DiskCopyTooLarge(2, 1)),
+        )
+        new = _sandbox(id="sbx_new")
+        api = self._api(new)
+        api.get = AsyncMock(side_effect=lambda ref, **_: _sandbox(id=ref))
+        api.delete = AsyncMock()
+        with pytest.raises(DiskCopyTooLarge):
+            await _provider(api).create(copy_of=REF)
+        api.delete.assert_awaited_once()
+        assert api.delete.await_args.args[0].id == "sbx_new"
+
+    @pytest.mark.asyncio
     async def test_an_unfinished_build_elsewhere_is_worth_a_retry(self):
         missing = _error(NotFoundError, code="IMAGE_NOT_FOUND", status_code=404)
         api = self._api(missing)
@@ -338,6 +392,13 @@ class TestCreate:
 
 
 class TestSecrets:
+    SECRET = SimpleNamespace(
+        name="ns-fmp", value="v",
+        definition=SimpleNamespace(
+            sandbox_env_var="FMP_API_KEY", hosts=("example.com",), description="d"
+        ),
+    )
+
     def test_a_placeholder_is_known_by_its_shape(self):
         assert re.fullmatch(PLACEHOLDER_PATTERN, "dtns_" + "a1B2" * 8)
         assert not re.fullmatch(PLACEHOLDER_PATTERN, "real-key-value")
@@ -350,15 +411,21 @@ class TestSecrets:
         api = SimpleNamespace(
             secrets=SimpleNamespace(set=AsyncMock(return_value=SimpleNamespace(name="ns-fmp")))
         )
-        secret = SimpleNamespace(
-            name="ns-fmp", value="v",
-            definition=SimpleNamespace(
-                sandbox_env_var="FMP_API_KEY", hosts=("example.com",), description="d"
-            ),
-        )
-        made = await DaytonaV2SecretReconciler(api)._reconcile_one(secret)
+        made = await DaytonaV2SecretReconciler(api)._reconcile_one(self.SECRET)
         assert made.placeholder == placeholder_marker("FMP_API_KEY")
         assert "v" not in (made.name, made.placeholder)
+
+    @pytest.mark.asyncio
+    async def test_a_first_write_another_worker_beat_is_written_again(self, monkeypatch):
+        monkeypatch.setattr(
+            "harness.core.sandbox.platform_secrets.asyncio.sleep", AsyncMock()
+        )
+        beaten = _error(ConflictError, "created concurrently", status_code=409)
+        write = AsyncMock(side_effect=[beaten, SimpleNamespace(name="ns-fmp")])
+        api = SimpleNamespace(secrets=SimpleNamespace(set=write))
+        made = await DaytonaV2SecretReconciler(api).reconcile([self.SECRET])
+        assert [secret.name for secret in made] == ["ns-fmp"]
+        assert write.await_count == 2
 
 
 @pytest.mark.asyncio
@@ -413,3 +480,89 @@ class TestEgressCertificate:
         runtime.exec.side_effect = RuntimeError("unreachable")
         await runtime.trust_egress_ca()
 
+
+def _bill(windows=(), periods=()):
+    return {"windows": list(windows), "storage_periods": list(periods)}
+
+
+def _window(start, *, seconds=300, cores=0.125, gib=0.5, cpu=0.12, mem=0.08, disk=0.0001,
+            extra=0.0, priced=True):
+    return {
+        "window_start": start, "priced": priced,
+        "usage": {
+            "duration_seconds": seconds,
+            "billable_cpu_core_seconds": cores * seconds,
+            "billable_mem_gib_seconds": gib * seconds,
+        },
+        "list_cents": {"cpu": cpu, "mem": mem, "disk": disk, "total": cpu + mem + disk + extra},
+    }
+
+
+class TestCosts:
+    def test_the_bill_adds_up_by_the_hour(self):
+        paused, stopped, other = (
+            {"period_start": "2026-12-29T16:00:00Z", "kind": kind,
+             "storage_gib_seconds": 3600.0 * gib, "list_cents": cents}
+            for kind, gib, cents in (
+                ("sandbox_paused", 3.2, 0.07), ("sandbox_stopped", 0.1, 0.002),
+                ("sandbox_forked", 1, 0.5),
+            )
+        )
+        first, second = cost_hours(_bill(
+            [_window("2026-12-29T15:50:00Z"),
+             _window("2026-12-29T15:55:00Z", extra=5.0, priced=False)],
+            [paused, stopped, other],
+        ))
+        assert (first.hour.hour, first.running_seconds, first.priced) == (15, 600, False)
+        # Billed in cores, kept in vCPU.
+        assert (first.vcpu_seconds, first.memory_gib_seconds) == (150, 300)
+        assert (first.usd_cpu, first.usd_memory, first.usd_other) == pytest.approx(
+            (0.0024, 0.0016, 0.05)
+        )
+        assert (second.hour.hour, second.running_seconds, second.priced) == (16, 0, True)
+        assert (second.paused_gib_seconds, second.stopped_gib_seconds) == (11520, 360)
+        assert (second.usd_paused, second.usd_stopped, second.usd_other) == pytest.approx(
+            (0.0007, 0.00002, 0.005)
+        )
+
+    @pytest.mark.asyncio
+    async def test_the_key_goes_only_where_daytona_says_the_bill_is(self):
+        seen = []
+
+        def answer(request):
+            seen.append(request)
+            if request.url.path == "/config":
+                return httpx.Response(200, json={"analytics_url": "https://bills.example"})
+            return httpx.Response(200, json=_bill([_window("2026-12-29T15:00:00Z")]))
+
+        connection = _bills(answer)
+        since = datetime(2026, 12, 29, 15, tzinfo=UTC)
+        for _ in range(2):
+            await connection.bill(REF, since, since + timedelta(hours=1))
+        assert [r.url.host for r in seen] == ["api.daytona.com", "bills.example", "bills.example"]
+        assert "authorization" not in seen[0].headers
+        assert seen[1].headers["authorization"] == "Bearer dt-key"
+        assert dict(seen[1].url.params) == {
+            "from": "2026-12-29T15:00:00+00:00", "to": "2026-12-29T16:00:00+00:00",
+        }
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "error", "says"),
+        [(429, SandboxRateLimitedError, "rate limit"), (403, PermissionError, "read:spending")],
+    )
+    async def test_a_refused_read_says_why(self, status, error, says):
+        connection = _bills(
+            lambda r: httpx.Response(200, json={"analytics_url": "https://bills.example"})
+            if r.url.path == "/config" else httpx.Response(status)
+        )
+        now = datetime.now(UTC)
+        with pytest.raises(error, match=says):
+            await connection.bill(REF, now, now)
+
+
+def _bills(answer):
+    connection = object.__new__(DaytonaV2Connection)
+    connection._http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    connection._api_key, connection._bills = "dt-key", None
+    return connection

@@ -16,6 +16,7 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 
 from src.server.services.brand_icons import MAX_SOURCE_CHARS
+from src.server.utils.pg_sanitize import utf8_encodable
 
 #: A `sizes` entry the spec allows in place of dimensions, meaning "scalable".
 #: Nothing outranks it, because an SVG is the right answer at every tile size.
@@ -38,7 +39,8 @@ def _largest(sizes: object) -> int:
         if entry.strip().lower() == _ANY:
             return 1 << 16
         head, _, tail = entry.lower().partition("x")
-        if not (head.isdigit() and tail.isdigit()):
+        # Not ``isdigit``, which takes digits ``int`` refuses ("²").
+        if not (head.isdecimal() and tail.isdecimal()):
             continue
         if max(len(head), len(tail)) > _MAX_DIMENSION_DIGITS:
             # Claims nothing rather than claiming everything: an unreadable
@@ -153,7 +155,7 @@ def bounded_identity(server_info: object) -> dict | None:
             continue
         if spent + len(src) > _MAX_TOTAL_SOURCE_CHARS:
             continue
-        if not _encodable(src):
+        if not utf8_encodable(src):
             continue
         spent += len(src)
         kept: dict = {"src": src}
@@ -172,22 +174,7 @@ def bounded_identity(server_info: object) -> dict | None:
 
     for key in ("name", "title", "version", "websiteUrl"):
         value = server_info.get(key)
-        if isinstance(value, str) and value.strip() and _encodable(value):
+        if isinstance(value, str) and value.strip() and utf8_encodable(value):
             out[key] = value[:_MAX_FIELD_CHARS]
 
     return out or None
-
-
-def _encodable(value: str) -> bool:
-    """Whether the string can survive being stored and served.
-
-    JSON carries lone surrogates -- a lone high-surrogate escape parses to one --
-    and Python holds them, but no UTF-8 encoder takes them. Keeping one means
-    a row that fails on write or a listing that raises where the field is
-    decorative, so it is dropped at the same place its length is.
-    """
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True

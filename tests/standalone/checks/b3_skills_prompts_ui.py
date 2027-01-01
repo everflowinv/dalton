@@ -215,9 +215,9 @@ async def check_managed_skill_prune() -> dict[str, Any]:
             env: dict[str, str] | None = None,
             **_kwargs: Any,
         ) -> ExecResult:
-            if cmd != skill_sync._COMMAND or not env or skill_sync._ARGS_ENV not in env:
+            if cmd != skill_sync._COMMAND or not env or skill_sync.ARGS_ENV not in env:
                 return ExecResult("", f"unexpected command: {cmd}", 1)
-            args = json.loads(env[skill_sync._ARGS_ENV])
+            args = json.loads(env[skill_sync.ARGS_ENV])
             base_path = Path(args["base"]).resolve()
             if base_path != self.root and self.root not in base_path.parents:
                 return ExecResult("", f"refused base outside temp root: {base_path}", 1)

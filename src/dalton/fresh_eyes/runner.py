@@ -308,7 +308,23 @@ async def _persist_attempt_usage(
     )
     if not ok:
         raise RuntimeError(f"usage persist failed for fresh_eyes attempt={attempt_id}")
-    return usage.get_usage_summary()
+    from src.server.services.infrastructure_costs import format_infrastructure_usage
+
+    total_credits = usage._token_credits + usage._infrastructure_credits
+    return {
+        "token_usage": usage._token_usage or {},
+        "infrastructure_usage": (
+            format_infrastructure_usage(usage._tool_usage)
+            if usage._tool_usage
+            else {}
+        ),
+        "credits": {
+            "token_credits": float(usage._token_credits),
+            "infrastructure_credits": float(usage._infrastructure_credits),
+            "total_credits": float(total_credits),
+            "conversion_rate": usage.credit_conversion_rate,
+        },
+    }
 
 
 async def run_fresh_eyes_attempt(

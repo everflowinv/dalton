@@ -25,12 +25,6 @@ export function useTreeKeyboard({ listRef, expandedDirs, toggleDir, onOpenFile, 
     [listRef],
   );
 
-  const focusPath = useCallback((path: string) => {
-    const row = rows().find((el) => el.dataset.rowPath === path);
-    row?.focus();
-    return !!row;
-  }, [rows]);
-
   const focusFirst = useCallback(() => {
     rows()[0]?.focus();
   }, [rows]);
@@ -92,5 +86,5 @@ export function useTreeKeyboard({ listRef, expandedDirs, toggleDir, onOpenFile, 
     }
   }, [rows, expandedDirs, toggleDir, onOpenFile, onEscape]);
 
-  return { onKeyDown, focusPath, focusFirst };
+  return { onKeyDown, focusFirst };
 }

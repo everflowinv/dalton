@@ -47,9 +47,25 @@ from src.server.database.workspace_file import (
     get_file as db_get_file,
     get_file_metadata_for_sync,
 )
-from src.server.services.persistence.resolve import resolve_file_text_or_none
+from src.server.services.persistence.resolve import resolve_file_bytes_or_none
 
 logger = logging.getLogger(__name__)
+
+
+async def _resolve_file_text_or_none(
+    file_row: dict[str, Any],
+    *,
+    user_id: str,
+    context: str = "",
+) -> str | None:
+    raw = await resolve_file_bytes_or_none(
+        file_row,
+        user_id=user_id,
+        context=context,
+    )
+    if raw is None:
+        return None
+    return raw.decode("utf-8", errors="replace")
 
 
 def _without_hurdles(doc: Any) -> Any:
@@ -264,7 +280,7 @@ async def detect_direct_edits(
             if baseline_row is not None:
                 file_row = await db_get_file(workspace_id, j_path, include_content=True)
                 raw_text = (
-                    await resolve_file_text_or_none(
+                    await _resolve_file_text_or_none(
                         file_row,
                         user_id=eff_storage_owner,
                         context=f"reconcile:{j_path}",
@@ -297,7 +313,7 @@ async def detect_direct_edits(
             if latest is None or mirror_sha != latest.get("content_sha256"):
                 file_row = await db_get_file(workspace_id, j_path, include_content=True)
                 raw_text = (
-                    await resolve_file_text_or_none(
+                    await _resolve_file_text_or_none(
                         file_row,
                         user_id=eff_storage_owner,
                         context=f"reconcile:{j_path}",
@@ -540,7 +556,7 @@ async def detect_direct_edits(
             )
             file_row = await db_get_file(workspace_id, j_path, include_content=True)
             raw_text = (
-                await resolve_file_text_or_none(
+                await _resolve_file_text_or_none(
                     file_row,
                     user_id=eff_storage_owner,
                     context=f"reconcile:{j_path}",

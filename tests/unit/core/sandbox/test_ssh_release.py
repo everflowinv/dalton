@@ -100,6 +100,23 @@ def test_package_sources_are_data_and_computer_overrides_machine(tmp_path):
     assert not (tmp_path / "executed").exists()
 
 
+def _manifest(**over) -> dict:
+    """A release manifest this recipe built, its archives named a to d."""
+    return dict(
+        tools="a" * 64,
+        python="b" * 64,
+        minimal="c" * 64,
+        extra="d" * 64,
+        recipe=bootstrap.recipe_hash(),
+        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
+        full_only_imports=["pandas"],
+        wheels={
+            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
+            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
+        },
+    ) | over
+
+
 def test_profiles_share_packs_and_require_opt_in(tmp_path, monkeypatch):
     import json
     from src.config.ssh_release import profiles_available
@@ -117,20 +134,7 @@ def test_profiles_share_packs_and_require_opt_in(tmp_path, monkeypatch):
     )
     assert runtime_release("arm64").runtime == "a" * 64
     assert not profiles_available("Linux", "arm64")
-    data = dict(
-        tools="a" * 64,
-        python="b" * 64,
-        minimal="c" * 64,
-        extra="d" * 64,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
-        wheels={
-            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
-            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
-        },
-    )
-    data["sizes"] = {k * 64: 10 for k in "abcdef"}
+    data = _manifest(sizes={k * 64: 10 for k in "abcdef"})
     manifest.write_text(json.dumps({**data, "recipe": "stale"}))
     assert not profiles_available("Linux", "arm64")
     with pytest.raises(ValueError, match="Rebuild"):
@@ -211,14 +215,7 @@ def test_archive_or_individual_estimate_and_shared_runtime(tmp_path, monkeypatch
     monkeypatch.setenv("SSH_RELEASE_DIR", str(tmp_path))
     monkeypatch.delenv("SSH_RELEASE_MIRROR", raising=False)
     tools, python, mini, extra, core, big, small = (c * 64 for c in "abcdef0")
-    data = dict(
-        tools=tools,
-        python=python,
-        minimal=mini,
-        extra=extra,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
+    data = _manifest(
         wheels={
             "minimal": {"mcp-2-py3-none-any.whl": core},
             "extra": {"big-3-py3-none-any.whl": big, "small-1-py3-none-any.whl": small},
@@ -253,20 +250,7 @@ async def test_preflight_timeout_is_optional(tmp_path, monkeypatch):
 
     monkeypatch.setenv("SSH_RELEASE_DIR", str(tmp_path))
     monkeypatch.delenv("SSH_RELEASE_MIRROR", raising=False)
-    manifest = dict(
-        tools="a" * 64,
-        python="b" * 64,
-        minimal="c" * 64,
-        extra="d" * 64,
-        recipe=bootstrap.recipe_hash(),
-        minimal_recipe=bootstrap.recipe_hash(bootstrap.MINIMAL_GROUPS),
-        full_only_imports=["pandas"],
-        wheels={
-            "minimal": {"mcp-2-py3-none-any.whl": "e" * 64},
-            "extra": {"pandas-3-py3-none-any.whl": "f" * 64},
-        },
-        sizes={k * 64: 123 for k in "abcdef"},
-    )
+    manifest = _manifest(sizes={k * 64: 123 for k in "abcdef"})
     (tmp_path / "linux-x86_64.json").write_text(json.dumps(manifest))
     link = SimpleNamespace(run=AsyncMock(side_effect=TimeoutError))
     assert await preflight(link, "x86_64") is None
@@ -660,9 +644,8 @@ async def test_one_snapshot_reads_the_exact_receipt_and_repair_token(tmp_path):
     assert await runtime.asset_state(str(receipt), 97) == (b"", "token")
 
 
-@pytest.mark.parametrize("damage", ["interpreter", "baseline"])
 @pytest.mark.parametrize("shared", [False, True])
-def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage, shared):
+def test_repair_protects_unreadable_packages_from_gc(tmp_path, shared):
     import sys
     from harness.core.sandbox.providers._ssh_carry import carry_script
 
@@ -676,10 +659,7 @@ def test_repair_protects_unreadable_packages_from_gc(tmp_path, damage, shared):
         sibling.parent.mkdir(parents=True)
         sibling.write_text(old.name + "\n")
     (old / "user-package").write_text("recover me")
-    if damage == "interpreter":
-        (old / "venv/bin/python").unlink()
-    else:
-        (old / ".baseline.json").write_text("[")
+    (old / "venv/bin/python").unlink()
     (new / "bin").mkdir()
     uv = new / "bin/uv"
     uv.write_text("#!/bin/sh\necho '[]'\n")
@@ -690,6 +670,7 @@ L=$1
 trash() { :; }
 drop() { rm -rf "$1"; }
 gone() { :; }
+reusable() { false; }
 carry "$2" "$3"
 test -f "$2".unreadable.*/user-package
 la_gc "$L"

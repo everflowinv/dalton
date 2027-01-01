@@ -62,12 +62,14 @@ from data_client.fmp.analyst import (
     surprise_rows,
     target_consensus,
 )
+from data_client.fallbacks import error_label
 from data_client.lifespan import closing_lifespan
 from data_client.market_data_provider import symbol_market
 from data_client.normalize import (
     listing_currency,
     minor_unit_places,
     populated,
+    route_ref,
     scale_price,
     series_labels,
 )
@@ -100,7 +102,6 @@ from mcp_servers._schemas import (
     record_sections,
     output_model,
 )
-from market_protocol import InstrumentRef
 from market_protocol.enums import AssetClass
 from market_protocol.symbology import (
     is_family_index,
@@ -153,15 +154,6 @@ def _canonical(symbol: str) -> str:
         return symbol
 
 
-def _equity_ref(symbol: str) -> InstrumentRef | None:
-    """*symbol* resolved as an equity, so a company ticker that collides with
-    an index alias (COMP) stays the company; None when it does not resolve."""
-    try:
-        return to_canonical(symbol, asset_class=AssetClass.EQUITY)
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _fmp_symbol(symbol: str) -> str:
     """FMP's spelling for an input ticker (``^GSPC``, ``AAPL``, ``600519.SH``).
 
@@ -169,7 +161,9 @@ def _fmp_symbol(symbol: str) -> str:
     a canonical key (``AAPL.XNAS``) not at all. The FMP client respells
     ``.SH`` itself.
     """
-    ref = _equity_ref(symbol)
+    # Read as an equity, so a company ticker that collides with an index alias
+    # (COMP) stays the company.
+    ref = route_ref(symbol, False)
     if ref is None:
         return symbol
     legacy = to_legacy_api(ref)
@@ -187,13 +181,6 @@ def _tushare_for(symbol: str) -> LangAlphaDataCnFinancialSource | None:
     if _tushare_financial is None:
         _tushare_financial = LangAlphaDataCnFinancialSource(get_langalpha_data_mcp_client())
     return _tushare_financial
-
-
-def _http_miss(exc: httpx.HTTPError) -> str:
-    """The error class, and the status when there was one; never the URL."""
-    if isinstance(exc, httpx.HTTPStatusError):
-        return f"{type(exc).__name__} {exc.response.status_code}"
-    return type(exc).__name__
 
 
 # DALTON-HOOK(market-data-fallback): yfinance statements stand in when FMP's
@@ -803,7 +790,7 @@ async def _cn_first(
     except httpx.HTTPError as exc:
         # An upstream miss (a 503, a 429, a dropped connection) is expected; the
         # FMP path answers instead, so one line is enough.
-        failed = _http_miss(exc)
+        failed = error_label(exc)
         logger.warning("LangAlpha Data %s unavailable for %s: %s", data_type, disp, failed)
     except Exception as exc:  # noqa: BLE001 — FMP answers instead
         failed = type(exc).__name__
@@ -1092,7 +1079,7 @@ async def get_analyst_ratings(
         return refused
     api = _fmp_symbol(symbol)
     places = minor_unit_places(symbol)
-    ref = _equity_ref(symbol)
+    ref = route_ref(symbol, False)
 
     def cut(rows):
         return (rows or [])[:limit]
@@ -1284,27 +1271,19 @@ async def get_insider_trades(
     if refused := limit_error(limit, symbol=disp):
         return refused
     api = _fmp_symbol(symbol)
-    try:
-        client = await get_fmp_client()
-    except Exception:  # noqa: BLE001
-        return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
 
-    try:
+    async def _trades(client):
         trades = await client.get_insider_trades(api, limit=limit)
         stats = await client.get_insider_trade_stats(api)
+        return {
+            "trades": chronological(trades or [], "filingDate"),
+            "stats": sorted(stats or [], key=lambda r: (str(r.get("year")), str(r.get("quarter")))),
+        }
 
-        return make_response(
-            {
-                "trades": chronological(trades or [], "filingDate"),
-                "stats": sorted(stats or [], key=lambda r: (str(r.get("year")), str(r.get("quarter")))),
-            },
-            source=_SOURCE,
-            symbol=disp,
-            data_type="insider_trades",
-        )
-
-    except Exception as e:  # noqa: BLE001
-        return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
+    answer, error = await _fmp_read(disp, _trades)
+    if error:
+        return error
+    return make_response(answer, source=_SOURCE, symbol=disp, data_type="insider_trades")
 
 
 register_ownership_tools(mcp)
@@ -1502,7 +1481,7 @@ async def get_technical_indicator(
     except Exception:  # noqa: BLE001
         return make_error("client_unavailable", _CLIENT_UNAVAILABLE, symbol=disp)
 
-    ref = _equity_ref(symbol)
+    ref = route_ref(symbol, False)
     try:
         data = await client.get_technical_indicator(
             api, indicator=indicator, period=lookback, timeframe=canonical
@@ -1547,7 +1526,11 @@ async def get_technical_indicator(
         return error_from_exception(e, _UPSTREAM_FAILED, symbol=disp)
 
 
-if __name__ == "__main__":
-    # DALTON-HOOK(standalone-core): hide hosted-SEC-store-only ownership tools unless hosted access is completely configured
+# DALTON-HOOK(standalone-core): shared listing calls this hook so it exposes the same tools as __main__
+def prepare_for_stdio() -> None:
     prune_hosted_only_tools(mcp)
+
+
+if __name__ == "__main__":
+    prepare_for_stdio()
     mcp.run(transport="stdio")

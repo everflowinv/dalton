@@ -87,7 +87,7 @@ class TestDaytonaConfig:
         assert cfg.base_url == "https://app.daytona.io/api"
         assert cfg.secret_namespace == ""
         assert cfg.python_version == "3.12"
-        assert cfg.auto_stop_interval == 1800
+        assert cfg.auto_stop_interval == 4200
         assert cfg.snapshot_enabled is True
 
 
@@ -143,8 +143,6 @@ class TestMCPConfig:
     def test_defaults(self):
         cfg = MCPConfig()
         assert cfg.servers == []
-        assert cfg.tool_discovery_enabled is True
-        assert cfg.lazy_load is True
 
 
 # ---------------------------------------------------------------------------
@@ -170,7 +168,6 @@ class TestLoggingConfig:
     def test_defaults(self):
         cfg = LoggingConfig()
         assert cfg.level == "INFO"
-        assert cfg.file == "logs/agent.log"
 
 
 # ---------------------------------------------------------------------------
@@ -192,13 +189,8 @@ class TestCoreConfig:
 
     def test_construction(self):
         cfg = self._make_core()
-        assert cfg.daytona.api_key == "test-key"
+        assert cfg.sandbox.daytona.api_key == "test-key"
         assert cfg.config_file_dir is None
-
-    def test_daytona_property_shim(self):
-        """config.daytona returns config.sandbox.daytona."""
-        cfg = self._make_core()
-        assert cfg.daytona is cfg.sandbox.daytona
 
     def test_validate_api_keys_valid(self):
         cfg = self._make_core()

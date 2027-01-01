@@ -1911,7 +1911,7 @@ def _is_error_value(recalc_mod: Any, t: str | None, text: str | None) -> bool:
     if t == "e":
         return True
     if isinstance(text, str) and text:
-        if text in recalc_mod.EXCEL_ERRORS or recalc_mod.ERROR_SHAPE.match(text):
+        if recalc_mod.ERROR_SHAPE.match(text):
             return True
     return False
 

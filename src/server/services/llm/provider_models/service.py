@@ -15,6 +15,7 @@ from typing import Any, Iterable
 
 from src.llms.model_spec import wire_api
 from src.server.services.oauth_providers import SUBSCRIPTIONS
+from src.utils.cache.redis_cache import raw_cache_client as _redis
 
 from .catalog import GatewayCatalog, fetch_section
 from .matching import ModelsResult, build_result, filter_others, match_endpoint_models
@@ -131,13 +132,6 @@ async def _resolve_credential(user_id: str, provider: str, mc) -> Credential:
 def available_models_key(user_id: str) -> str:
     # DALTON-HOOK(personal-credentials): callers resolve owner_user_id before keying; no implicit holder folding
     return f"provider_models:{user_id}"
-
-
-def _redis():
-    from src.utils.cache.redis_cache import get_cache_client
-
-    cache = get_cache_client()
-    return cache.client if cache.enabled and cache.client else None
 
 
 # DALTON-HOOK(catalog-cache): read raw cached entry to allow preserving last successful list on failure

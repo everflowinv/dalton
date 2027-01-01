@@ -23,6 +23,7 @@ import { RestoreMacButton } from '@/pages/ChatAgent/components/MacTroubleNotice'
 import { SettingsGroup } from '../components/SettingsLayout';
 import { useSettingCopy } from '../components/useSettingCopy';
 import { FinderRow } from './FinderRow';
+import { ReadinessSetting } from './ReadinessSetting';
 import { SETTINGS } from '../sections';
 
 /** Settings owns the list and the address of the selected computer. */
@@ -30,7 +31,9 @@ export function ComputersPanel() {
   const { t } = useTranslation();
   const copy = useSettingCopy();
   const queryClient = useQueryClient();
-  const { data, isLoading, isError, refetch } = useComputers();
+  const { data, isLoading, isError, isFetched, refetch } = useComputers();
+  // From the first answer on, a failure included: a retry reads as loading again.
+  const listed = isFetched || !isLoading;
   // DALTON-HOOK(dalton-setup): never probe local Mac in Dalton builds
   const thisMac = useThisMac({ enabled: !isDaltonBuild });
   const { data: providerData } = useComputerProviders({ enabled: true });
@@ -62,45 +65,50 @@ export function ComputersPanel() {
   return (
     // The anchor is the group, as the rows can be none at all: the search
     // then lands on its first control, a machine or New computer.
-    <SettingsGroup id={list.id} title={list.label} description={list.description}>
-      {isLoading ? (
-        <div className="settings-machine is-static" aria-busy="true">
-          <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
-          <span className="settings-machine-desc">{t('computers:computer.loading', 'Loading computers')}</span>
-        </div>
-      ) : isError && !data ? (
-        <div className="settings-machine is-static">
-          <span className="settings-machine-desc flex-1" role="alert">{t('settings:computers.loadFailed')}</span>
-          <Button variant="outline" size="sm" onClick={() => void refetch()}>{t('common.retry')}</Button>
-        </div>
-      ) : (
-        computers.map((computer) => (
-          <MachineRow
-            key={computer.computer_id}
-            computer={computer}
-            thisMac={thisMac.of(computer)}
-          />
-        ))
-      )}
-      {thisMac.status?.supported && thisMac.status.service === 'on' && (
-        <FinderRow computer={computers.find((computer) => thisMac.of(computer))} />
-      )}
-      <button
-        type="button"
-        id={add.id}
-        className="settings-machine"
-        onClick={() => openComputersPanel({ view: 'create', returnTo: 'settings' })}
-        onPointerEnter={prefetch}
-        onFocus={prefetch}
-        data-testid="settings-new-computer"
-      >
-        <span className="settings-machine-icon is-add" aria-hidden="true"><Plus /></span>
-        <span className="settings-machine-text">
-          <span className="settings-machine-label">{add.label}</span>
-          <span className="settings-machine-desc">{newComputerNote(t, providerData?.providers)}</span>
-        </span>
-      </button>
-    </SettingsGroup>
+    <>
+      <SettingsGroup id={list.id} title={list.label} description={list.description}>
+        {isLoading ? (
+          <div className="settings-machine is-static" aria-busy="true">
+            <Loader size={14} style={{ color: 'var(--color-accent-primary)' }} />
+            <span className="settings-machine-desc">{t('computers:computer.loading', 'Loading computers')}</span>
+          </div>
+        ) : isError && !data ? (
+          <div className="settings-machine is-static">
+            <span className="settings-machine-desc flex-1" role="alert">{t('settings:computers.loadFailed')}</span>
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>{t('common.retry')}</Button>
+          </div>
+        ) : (
+          computers.map((computer) => (
+            <MachineRow
+              key={computer.computer_id}
+              computer={computer}
+              thisMac={thisMac.of(computer)}
+            />
+          ))
+        )}
+        {/* With the list, so neither row is pressed out from under the pointer
+            by the machines landing above it. */}
+        {listed && thisMac.status?.supported && thisMac.status.service === 'on' && (
+          <FinderRow computer={computers.find((computer) => thisMac.of(computer))} />
+        )}
+        {listed && <button
+          type="button"
+          id={add.id}
+          className="settings-machine"
+          onClick={() => openComputersPanel({ view: 'create', returnTo: 'settings' })}
+          onPointerEnter={prefetch}
+          onFocus={prefetch}
+          data-testid="settings-new-computer"
+        >
+          <span className="settings-machine-icon is-add" aria-hidden="true"><Plus /></span>
+          <span className="settings-machine-text">
+            <span className="settings-machine-label">{add.label}</span>
+            <span className="settings-machine-desc">{newComputerNote(t, providerData?.providers)}</span>
+          </span>
+        </button>}
+      </SettingsGroup>
+      {listed && providerData?.idle_stop && <ReadinessSetting profiles={providerData.idle_stop} />}
+    </>
   );
 }
 

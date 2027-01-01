@@ -56,12 +56,13 @@ describe('trackVisualViewport mobile overlays and auth pages', () => {
       document.body.appendChild(sheet);
       return sheet;
     }],
-    ['CreateWorkspaceModal (.cwm-modal)', () => {
+    ['a keyboard-aware ModalShell dialog inside .app-layout', () => {
       const shell = document.createElement('div');
       shell.className = 'app-layout';
       const modal = document.createElement('div');
-      modal.className = 'cwm-modal';
       modal.setAttribute('role', 'dialog');
+      modal.dataset.slot = 'dialog';
+      modal.dataset.sheet = '';
       shell.appendChild(modal);
       document.body.appendChild(shell);
       return modal;

@@ -195,45 +195,6 @@ def _stopped_reply(run_task: Any, tool_call_id: str) -> str | ToolMessage:
     )
 
 
-def _run_started_reply(
-    run_task: Any,
-    *,
-    workflow_name: str,
-    description: str,
-    base_rel: str,
-    tool_call_id: str,
-    resumed_from: str | None = None,
-    note: str | None = None,
-) -> str | ToolMessage:
-    """The launch reply, plus the artifact binding the card to the run."""
-    # DALTON-HOOK(workflow-resume): the reply names the resumed run so the
-    # agent knows which journal its replayed dispatches came from.
-    resume_note = (
-        f"\n- Resuming run: {resumed_from} (replayed dispatches are logged "
-        "`[resume]` and journaled under `resumed_from`)"
-        if resumed_from
-        else ""
-    )
-    # DALTON-HOOK(company-routing): an advisory note (target company has no
-    # workspace of its own yet) rides the launch reply.
-    routing_note = f"\n\n{note}" if note else ""
-    result_text = (
-        f"Workflow run started: **{run_task.display_id}**\n"
-        f"- Workflow: {workflow_name}\n"
-        "- Status: Running in background\n"
-        f"- Run files: {base_rel}/{resume_note}\n\n"
-        "You will be notified when it finishes. "
-        f"Per-child records are in {base_rel}/children/.{routing_note}"
-    )
-    return _reply_with_artifact(
-        run_task,
-        result_text,
-        workflow_name=workflow_name,
-        description=description,
-        tool_call_id=tool_call_id,
-    )
-
-
 def create_run_workflow_tool(
     *,
     dispatcher: SubagentDispatcher,
@@ -881,17 +842,27 @@ def create_run_workflow_tool(
             workflow=meta.name,
             thread_id=thread_id,
         )
-        return _run_started_reply(
+        # DALTON-HOOK(workflow-resume): name the resumed run in the reply.
+        resume_note = (
+            f"\n- Resuming run: {resume} (replayed dispatches are logged "
+            "`[resume]` and journaled under `resumed_from`)"
+            if resume
+            else ""
+        )
+        # DALTON-HOOK(company-routing): the advisory note from the routing
+        # check, when the target company has no workspace of its own.
+        routing_note = f"\n\n{company_routing_note}" if company_routing_note else ""
+        return _reply_with_artifact(
             run_task,
+            f"Workflow run started: **{run_task.display_id}**\n"
+            f"- Workflow: {meta.name}\n"
+            "- Status: Running in background\n"
+            f"- Run files: {base_rel}/{resume_note}\n\n"
+            "You will be notified when it finishes. "
+            f"Per-child records are in {base_rel}/children/.{routing_note}",
             workflow_name=meta.name,
             description=launch_description,
-            base_rel=base_rel,
             tool_call_id=tool_call_id,
-            # DALTON-HOOK(workflow-resume): name the resumed run in the reply.
-            resumed_from=resume,
-            # DALTON-HOOK(company-routing): the advisory note from the routing
-            # check, when the target company has no workspace of its own.
-            note=company_routing_note,
         )
 
     # DALTON-HOOK(workflow-resume): the ``resume`` parameter continues an

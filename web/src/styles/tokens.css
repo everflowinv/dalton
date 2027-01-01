@@ -271,26 +271,27 @@ html {
 
   /* Machine drawings (Computers dialog, machineArt/). An illustration carries
      its own shading (DESIGN.md § Illustrations): lit from the upper left, a
-     top and four side shades, hairlines in three weights, a soft contact
+     top and four side shades, hairlines in two weights, a soft contact
      shadow. Glass stays near black in both themes, as a screen does. */
   --color-art-ground: #191919;
-  --color-art-top: #2A2A2A;
-  --color-art-s3: #252525;
-  --color-art-s2: #212121;
-  --color-art-s1: #1D1D1D;
-  --color-art-s0: #191919;
+  --color-art-top: #46464A;
+  --color-art-s3: #353538;
+  --color-art-s2: #2E2E31;
+  --color-art-s1: #262629;
+  --color-art-s0: #1E1E20;
+  --color-art-well: #161618;
+  --color-art-mesh: rgba(230, 230, 230, 0.75);
   --color-art-line-hi: #D4D4D4;
   --color-art-line-mid: #707074;
   --color-art-line-lo: #48484C;
-  --color-art-line-faint: #333336;
-  --color-art-dot: rgba(230, 230, 230, 0.3);
-  --color-art-mesh: rgba(230, 230, 230, 0.75);
   --color-art-port: #0D0D0E;
   --color-art-glass: #121214;
   --color-art-halo: rgba(0, 0, 0, 0.8);
   --color-art-glare: rgba(255, 255, 255, 0.035);
   --color-art-term-ink: #C9C8C4;
   --color-art-term-prompt: #7FBF8E;
+  --color-art-tile: #1B1B1E;
+  --color-art-tile-edge: #333337;
 
   /* Bot characters (components/botCharacter/). An illustration, so one set
      for both themes (the light theme inherits these): a flat body in its hue,
@@ -546,12 +547,11 @@ html {
   --color-art-s2: #ECECEC;
   --color-art-s1: #E4E4E4;
   --color-art-s0: #DBDBDB;
+  --color-art-well: #CFCFD1;
+  --color-art-mesh: rgba(58, 58, 62, 0.75);
   --color-art-line-hi: #26262A;
   --color-art-line-mid: #8A8A8F;
   --color-art-line-lo: #B4B4B8;
-  --color-art-line-faint: #D4D4D6;
-  --color-art-dot: rgba(58, 58, 62, 0.3);
-  --color-art-mesh: rgba(58, 58, 62, 0.75);
   --color-art-port: #2B2B2E;
   --color-art-glass: #121214;
   --color-art-halo: rgba(138, 138, 128, 0.3);
@@ -807,24 +807,25 @@ html {
   font-feature-settings: "tnum";
 }
 
-/* Only the paint changes. Chromium needs the pane's style to change to
-   repaint its thumb on hover. Keep that color local to the pane, inherited
-   by its thumb alone, so a scroll doesn't restyle the entire subtree.
-   Match frame geometry in frameStyles.ts and server/utils/frame_scrollbars.py. */
+/* Read where a browser styles its scrollbars by the standard properties alone. */
 @property --scrollbar-thumb {
   syntax: '<color>';
   inherits: false;
   initial-value: transparent;
 }
 
+/* Only the paint changes. A browser repaints a pane's thumb on hover only when
+   the pane's own style changes, so the pane changes a color only SVG filters
+   draw. Never a custom property, however it is registered: the app's
+   ::highlight() rules read custom properties, and with such a rule in the page
+   Chromium restyles everything under an element whose custom properties
+   change, so the pointer crossing into a chat restyled thousands of them.
+   Never column-rule-color either: Safari lays out every element it changes on.
+   Match frame geometry in frameStyles.ts and server/utils/frame_scrollbars.py. */
 @media (forced-colors: none) {
-  [data-scroll-active], :focus-visible { --scrollbar-thumb: var(--color-border-elevated); }
+  [data-scroll-active], :focus-visible { flood-color: var(--color-border-elevated); }
   @media (hover: hover) {
-    :hover { --scrollbar-thumb: var(--color-border-elevated); }
-  }
-
-  @media (prefers-contrast: more) {
-    :root, :root * { --scrollbar-thumb: var(--color-text-tertiary); }
+    :hover { flood-color: var(--color-border-elevated); }
   }
 
   ::-webkit-scrollbar {
@@ -845,11 +846,20 @@ html {
   }
 
   ::-webkit-scrollbar-thumb {
-    --scrollbar-thumb: inherit;
-    background-color: var(--scrollbar-thumb);
+    background-color: transparent;
     background-clip: padding-box;
     border: 3px solid transparent;
     border-radius: calc(var(--scrollbar-size) / 2);
+  }
+
+  :is([data-scroll-active], :focus-visible)::-webkit-scrollbar-thumb {
+    background-color: var(--color-border-elevated);
+  }
+  @media (hover: hover) {
+    :hover::-webkit-scrollbar-thumb { background-color: var(--color-border-elevated); }
+  }
+  @media (prefers-contrast: more) {
+    :root::-webkit-scrollbar-thumb, :root *::-webkit-scrollbar-thumb { background-color: var(--color-text-tertiary); }
   }
 
   ::-webkit-scrollbar-thumb:hover,
@@ -859,6 +869,13 @@ html {
 
   /* Non-auto standard properties override the inset rules in Chromium. */
   @supports not selector(::-webkit-scrollbar) {
+    [data-scroll-active], :focus-visible { --scrollbar-thumb: var(--color-border-elevated); }
+    @media (hover: hover) {
+      :hover { --scrollbar-thumb: var(--color-border-elevated); }
+    }
+    @media (prefers-contrast: more) {
+      :root, :root * { --scrollbar-thumb: var(--color-text-tertiary); }
+    }
     * {
       scrollbar-width: thin;
       scrollbar-color: var(--scrollbar-thumb) transparent;

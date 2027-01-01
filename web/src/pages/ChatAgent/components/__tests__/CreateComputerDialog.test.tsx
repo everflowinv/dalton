@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Mock } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithProviders } from '@/test/utils';
@@ -226,18 +226,6 @@ describe('CreateComputerDialog, sizes', () => {
   });
 });
 
-describe('CreateComputerDialog, the size rows', () => {
-  it('sets each size on one row with its specs on one line', async () => {
-    open();
-
-    const group = await screen.findByRole('radiogroup', { name: 'Computer spec' });
-    expect(group).not.toHaveClass('@sm:grid-cols-2', '@md:grid-cols-3');
-    await waitFor(() =>
-      expect(radio('Small')).toHaveAccessibleDescription(/^1 vCPU\s*·\s*2 GB RAM\s*·\s*5 GB disk$/),
-    );
-  });
-});
-
 describe('CreateComputerDialog, the providers', () => {
   it('puts three providers in one row, the hosted ones first, each named plainly', async () => {
     mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA, E2B] });
@@ -250,9 +238,9 @@ describe('CreateComputerDialog, the providers', () => {
       'e2b',
       'ssh',
     ]);
-    expect(radio('Daytona')).toHaveAccessibleDescription('Container-based sandbox');
+    expect(radio('Daytona')).toHaveAccessibleDescription('Container');
     expect(radio('E2B')).toHaveAccessibleDescription('MicroVM');
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/^Preview\s*Any Linux server or Mac$/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Linux or Mac');
   });
 
   it('offers the Windows PC it is open on, by its own command alone', async () => {
@@ -264,10 +252,21 @@ describe('CreateComputerDialog, the providers', () => {
     open();
     await user.click(await screen.findByRole('radio', { name: /^This PC/ }));
     await screen.findByText('on-windows');
+    expect(screen.getByRole('link', { name: 'Get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
     for (const name of ['Windows', 'Linux', 'Use SSH instead', 'Set it up by hand']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
-    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription(/Any Windows, Linux or Mac machine/);
+    expect(radio('Your machine \\(SSH\\)')).toHaveAccessibleDescription('Windows, Linux or Mac');
+  });
+
+  it('names the desktop app once a machine over SSH is picked, for the systems the server can add', async () => {
+    const user = userEvent.setup();
+    mockProviders.mockResolvedValue({ providers: [SSH, DAYTONA], tunnels: true, windows: true });
+    (createSshPairing as Mock).mockResolvedValue({ token: 't', command: 'ssh', script_url: 'https://x/t/script', expires_at: '', local_only: false });
+    open();
+    await user.click(await screen.findByRole('radio', { name: /SSH/ }));
+    expect(screen.getByTestId('desktop-app-hint')).toHaveTextContent('To add a Mac or Windows PC with no command, get the desktop app on it');
+    expect(screen.getByRole('link', { name: 'get the desktop app' })).toHaveAttribute('href', 'https://langalpha.ai/download');
   });
 
   it('asks again rather than for an address where the command could not be had', async () => {
@@ -352,7 +351,7 @@ describe('CreateComputerDialog, the providers', () => {
     open();
 
     const group = await screen.findByRole('radiogroup', { name: 'Provider' });
-    expect(group).toHaveClass('@sm:grid-cols-2');
+    expect(group).toHaveClass('grid-cols-2');
     expect(group).not.toHaveClass('@md:grid-cols-3');
   });
 });
@@ -514,5 +513,90 @@ describe('CreateComputerDialog, at the computer cap', () => {
     expect(radio('Daytona')).toBeEnabled();
     expect(radio('Daytona')).toBeChecked();
     expect(screen.getByRole('button', { name: 'Create computer' })).toBeEnabled();
+  });
+});
+
+describe("CreateComputerDialog, a size of the user's own", () => {
+  const SIZED: ComputerProviderOption = {
+    ...E2B, is_default: true, sizes: { cpu: [1, 2, 4], memory_gib: [2, 4, 6, 8], disk_gib: [5, 10, 20] },
+  };
+  beforeEach(() => mockProviders.mockResolvedValue({ providers: [SIZED] }));
+
+  async function slide(name: RegExp, notch: number) {
+    fireEvent.change(await screen.findByRole('slider', { name }), { target: { value: String(notch) } });
+  }
+  const create = () => screen.getByRole('button', { name: 'Create computer' });
+
+  it('sends the numbers where no name is them, and the name where one is', async () => {
+    const user = userEvent.setup();
+    const onSubmit = open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 2);
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ spec: { cpu: 2, memory_gib: 6, disk_gib: 10 } });
+
+    await slide(/Memory/, 3);
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'max' });
+  });
+
+  it('takes a named pick to another provider by its name, whose numbers are that provider\'s own', async () => {
+    mockProviders.mockResolvedValue({ providers: [SIZED, {
+      ...DAYTONA, is_default: false, sizes: SIZED.sizes,
+      tiers: [BASE_SPECS[0], { tier: 'performance', cpu: 2, memory_gib: 6, disk_gib: 10 }],
+    }] });
+    const user = userEvent.setup();
+    const onSubmit = open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await user.click(radio('Daytona'));
+    await user.click(create());
+    expect(onSubmit).toHaveBeenLastCalledWith({ resource_tier: 'performance', kind: 'daytona' });
+  });
+
+  it('holds a named size the plan keeps closed, however it was reached', async () => {
+    mockQuota.mockResolvedValue({ ...OPEN_QUOTA, max: { used: 0, limit: 0 }, xlarge: { used: 0, limit: 0 } });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 3);
+    await waitFor(() => expect(create()).toBeDisabled());
+  });
+
+  it('counts it as the smallest named size with its CPU and memory, and stops where the plan lacks that', async () => {
+    mockQuota.mockResolvedValue({ ...OPEN_QUOTA, xlarge: { used: 0, limit: 0 } });
+    const user = userEvent.setup();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Medium' }));
+    await slide(/Memory/, 2);
+    // Only Extra Large has 20 GB of disk by name, and disk needs no bigger plan.
+    await slide(/Disk/, 2);
+    expect(create()).toBeEnabled();
+    // Only Extra Large has four vCPU.
+    await slide(/CPU/, 2);
+    await waitFor(() => expect(create()).toBeDisabled());
+    expect(screen.getByText('Larger than your plan includes')).toBeInTheDocument();
+  });
+});
+
+describe('CreateComputerDialog, a refusal of the size form', () => {
+  const footer = () => document.querySelector('[data-slot="dialog-footer"]')!;
+  const refused = (props: { error?: string; nameError?: string }) => {
+    mockProviders.mockResolvedValue({ providers: [{ ...E2B, is_default: true, sizes: { cpu: [1, 2], memory_gib: [2, 4], disk_gib: [5, 10] } }] });
+    renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={() => {}} busy={false} error={null} {...props} />);
+  };
+
+  // A line in the body pushes the form out of its panel.
+  it('is said beside the buttons', async () => {
+    refused({ error: 'Out of credits.' });
+    await screen.findByRole('slider', { name: 'CPU' });
+    expect(footer()).toContainElement(screen.getByRole('alert'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Out of credits.');
+  });
+
+  it('of the name still describes the field', async () => {
+    refused({ nameError: 'Name taken.' });
+    await screen.findByRole('slider', { name: 'CPU' });
+    expect(footer()).toContainElement(screen.getByRole('alert'));
+    expect(screen.getByRole('textbox')).toHaveAccessibleDescription('Name taken.');
   });
 });

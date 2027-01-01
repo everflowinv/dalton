@@ -356,10 +356,12 @@ async def test_default_capability_grants_and_direct_mcp_never_expose_live_order_
     from src.packs.finance.brokerage_curation import CURATION
     from src.server.services.brokerage_capabilities import (
         _ORDER_TOOLS,
+        groups_for,
+    )
+    from src.server.services.connector_families import (
         denied_tools,
         effective_capabilities,
         group_keys_for,
-        groups_for,
     )
     from src.server.services.mcp_tool_split import (
         DirectServerTools,

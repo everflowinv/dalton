@@ -84,6 +84,7 @@ from harness.core.sandbox import assets as _assets
 from harness.core.sandbox import skill_delivery as _skill_delivery
 from harness.core.sandbox import execution as _execution
 from harness.core.sandbox import files as _files
+from harness.core.sandbox import text_write as _text_write
 from harness.core.sandbox import path_resolution as _paths
 from harness.core.sandbox import mcp_setup as _mcp_setup
 from harness.core.sandbox import reconnect as _reconnect
@@ -579,7 +580,6 @@ class Sandbox:
         value, and a non-secret left off the list costs one var instead of
         every sandbox create.
         """
-        import os
         # DALTON-HOOK(deployment-credentials): block server-only credential names in sandbox env
         from src.dalton.settings import is_server_only_credential_env_name
 
@@ -669,6 +669,40 @@ class Sandbox:
         env_vars.update({name: value for name, value in settled.items() if value})
         return env_vars
 
+    async def _create_runtime(self, **options: Any) -> None:
+        """Create the sandbox via the provider (which handles snapshot logic).
+        On a machine of the user's own the create installs the runtime."""
+        # Env vars go in at creation, so they're available to all processes
+        # (Python, bash, MCP servers).
+        platform_secret_bindings = build_platform_secret_bindings(self.config)
+        sandbox_env = self._build_sandbox_env_vars(platform_secret_bindings)
+        self.runtime = await self._runtime_call(
+            self.provider.create,
+            env_vars=sandbox_env or None,
+            platform_secret_bindings=platform_secret_bindings or None,
+            mcp_packages=builtin_mcp_packages(self.config),
+            computer_id=self.computer_id,
+            retry_policy=RetryPolicy.SAFE,
+            allow_reconnect=False,
+            # Bounded by the provider: a create can first build an image or
+            # install the runtime on a person's machine, which only it times.
+            cut_attempts=False,
+            **options,
+        )
+        assert self.runtime is not None
+        self.sandbox_id = self.runtime.id
+        logger.info("Sandbox created", sandbox_id=self.sandbox_id)
+
+    async def create_copy_of(
+        self, sandbox_id: str, *, tier: str, on_created: Callable[[str], Awaitable[None]]
+    ) -> SandboxRuntime:
+        """Create a sandbox of *tier*'s size as a copy of *sandbox_id*, and set
+        nothing up on it: it holds what the old one did, so whoever attaches it
+        does what they do for a stopped one. Only where ``copies_disk``."""
+        await self._create_runtime(tier=tier, copy_of=sandbox_id, on_created=on_created)
+        assert self.runtime is not None
+        return self.runtime
+
     async def setup_sandbox_workspace(
         self,
         *,
@@ -689,33 +723,10 @@ class Sandbox:
         """
         logger.info("Setting up sandbox workspace")
 
-        # Build env vars once — injected at sandbox creation time so they're
-        # available to all processes (Python, bash, MCP servers)
-        platform_secret_bindings = build_platform_secret_bindings(self.config)
-        sandbox_env = self._build_sandbox_env_vars(platform_secret_bindings)
-
-        # Create sandbox via provider (handles snapshot logic internally). On
-        # a machine of the user's own the create installs the runtime.
-        mcp_packages = builtin_mcp_packages(self.config)
         with _SetupStep("runtime", self) as step:
-            self.runtime = await step.phase("create", self._runtime_call(
-                self.provider.create,
-                env_vars=sandbox_env or None,
-                platform_secret_bindings=platform_secret_bindings or None,
-                mcp_packages=mcp_packages,
-                tier=tier,
-                auto_stop_minutes=auto_stop_minutes,
-                computer_id=self.computer_id,
-                retry_policy=RetryPolicy.SAFE,
-                allow_reconnect=False,
-                # Bounded by the provider: a create can first build an image or
-                # install the runtime on a person's machine, which only it times.
-                cut_attempts=False,
-            ))
-
-            assert self.runtime is not None
-            self.sandbox_id = self.runtime.id
-            logger.info("Sandbox created", sandbox_id=self.sandbox_id)
+            await step.phase(
+                "create", self._create_runtime(tier=tier, auto_stop_minutes=auto_stop_minutes)
+            )
 
             # Set up workspace structure
             await step.phase("workspace_dirs", self._setup_workspace(dir_name))
@@ -837,33 +848,6 @@ class Sandbox:
         await self._wait_ready(timeout)
 
         assert self.runtime is not None
-        # Only set from config default when _work_dir is unset (fresh sandbox).
-        # reconnect() may have already fetched the real dir from the sandbox
-        # API — don't clobber it with the config default which can differ
-        # (e.g. /home/workspace vs /home/daytona after a config change).
-        if not self._work_dir:
-            self._work_dir = self.runtime.working_dir
-
-    async def refresh_tools(self, **kwargs: Any) -> dict[str, Any]:
-        """Force-rebuild all sandbox tool modules and packages.
-
-        Delegates to :meth:`sync_sandbox_assets` with ``force_refresh=True``.
-        Accepts the same keyword arguments as ``sync_sandbox_assets``.
-        """
-        kwargs.setdefault("force_refresh", True)
-        kwargs.setdefault("reusing_sandbox", True)
-        result = await self.sync_sandbox_assets(**kwargs)
-        return {"success": True, "refreshed_modules": result.refreshed_modules}
-
-    async def setup(self) -> None:
-        """Set up the sandbox environment.
-
-        For async initialization, use setup_sandbox_workspace() and
-        setup_tools_and_mcp() separately via Session.initialize().
-        """
-        await self.setup_sandbox_workspace()
-        await self.setup_tools_and_mcp()
-        logger.info("Sandbox setup complete", sandbox_id=self.sandbox_id)
 
     async def reconnect(
         self,
@@ -1091,15 +1075,6 @@ class Sandbox:
         )
         return replaced
 
-    # ── Unified manifest helpers ────────────────────────────────────────
-
-
-    # ── Unified manifest I/O ─────────────────────────────────────────
-
-
-    # ── Unified sync entry point ─────────────────────────────────────
-
-
     async def _ensure_sandbox_connected(self) -> None:
         await _reconnect.ensure_connected(self)
 
@@ -1249,7 +1224,6 @@ class Sandbox:
 
         return rebind
 
-
     # Bound concurrent discovery so a burst of servers can't exhaust the
     # sandbox; one hung server still can't starve others (each runs isolated).
     _DISCOVERY_CONCURRENCY = 4
@@ -1257,21 +1231,6 @@ class Sandbox:
     # reading and 10s per handshake reply after that; the rest is headroom for
     # tools/list and the JSON write.
     _DISCOVERY_EXEC_TIMEOUT_S = 90
-
-
-    @property
-    def proxy_domain(self) -> str | None:
-        """Hostname of the sandbox proxy, or None if unavailable."""
-        if self.runtime is None:
-            return None
-        return self.runtime.proxy_domain
-
-
-    @staticmethod
-    def _extract_sandbox_id(sandbox: object) -> str:
-        """Extract a stable ID string from a sandbox object."""
-        return sandbox.id if hasattr(sandbox, "id") else str(id(sandbox))
-
 
     def release_for_removal(self) -> None:
         """Let cleanup delete a sandbox it otherwise keeps: one no reconnect
@@ -1350,20 +1309,6 @@ class Sandbox:
         except Exception as e:
             logger.debug("Failed to close provider", error=str(e))
 
-    async def __aenter__(self) -> "Sandbox":
-        """Async context manager entry."""
-        await self.setup()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Async context manager exit."""
-        await self.cleanup()
-
     # ------------------------------------------------------------------
     # Delegators — implementations live in the sibling function modules
     # (assets, mcp_setup, execution, sessions, files); each function takes
@@ -1396,9 +1341,6 @@ class Sandbox:
 
     async def _write_unified_manifest(self, manifest: dict[str, Any]) -> None:
         return await _assets._write_unified_manifest(self, manifest)
-
-    async def _cleanup_legacy_manifests(self) -> None:
-        return await _assets._cleanup_legacy_manifests(self)
 
     async def _upload_mcp_server_files_impl(self) -> set[str]:
         return await _assets._upload_mcp_server_files_impl(self)
@@ -1463,13 +1405,12 @@ class Sandbox:
         self,
         local_skills_dirs: list[str],
         *,
-        manifest: dict[str, Any] | None = None,
+        manifest: dict[str, Any],
         existing_lock: dict[str, Any] | None = None,
         skills: SkillDelivery | None = None,
         baselines: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[dict[str, Any] | None, set[str]]:
         return await _skill_delivery._upload_skills(self, local_skills_dirs, manifest=manifest, existing_lock=existing_lock, skills=skills or SkillDelivery(), baselines=baselines)
-
 
     # -- mcp_setup --
 
@@ -1535,7 +1476,6 @@ class Sandbox:
 
     async def _install_package(self, package: str) -> bool:
         return await _mcp_setup._install_package(self, package)
-
 
     # -- execution --
 
@@ -1642,10 +1582,6 @@ class Sandbox:
     async def get_preview_server_logs(self, port: int) -> dict[str, Any]:
         return await _sessions.get_preview_server_logs(self, port)
 
-    async def stop_preview_server(self, port: int) -> bool:
-        return await _sessions.stop_preview_server(self, port)
-
-
     # -- files --
 
     def _normalize_search_path(self, path: str) -> str:
@@ -1671,12 +1607,12 @@ class Sandbox:
         return await _files.aupload_file_bytes(self, filepath, content, verify=verify)
 
     async def awrite_file_text(self, filepath: str, content: str) -> bool:
-        return await _files.awrite_file_text(self, filepath, content)
+        return await _text_write.awrite_file_text(self, filepath, content)
 
     async def awrite_file_text_guarded(
-        self, filepath: str, content: str, guard: "_files.WriteGuard"
+        self, filepath: str, content: str, guard: _text_write.WriteGuard
     ) -> str | None:
-        return await _files.awrite_file_text_guarded(self, filepath, content, guard)
+        return await _text_write.awrite_file_text_guarded(self, filepath, content, guard)
 
     def path_write_lock(self, normalized_path: str):
         return _files.path_write_lock(self, normalized_path)

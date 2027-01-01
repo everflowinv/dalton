@@ -15,8 +15,11 @@ import { InlineStockScreenerCard } from '../chat/InlineScreenerCard';
 import { InlineSecFilingCard } from '../chat/InlineSecFilingCard';
 import { InlineStockPriceCard } from '../chat/InlineStockPriceCard';
 import { ChartSelectionDeck } from '../chat/ChartSelectionCards';
+import { KEPT_FILE_TAB } from '../orderRationale/keptFileTabName';
 import { PinAppOffer } from '../dashboards/PinAppOffer';
 import { orderWakeups, priceWakeups } from '../chat/wakeupKinds';
+import { TradingPlanCard } from '../tradingPlans/TradingPlanCard';
+import { TradingPlanReceipt } from '../tradingPlans/TradingPlanReceipt';
 
 /**
  * A card whose data is a price reads better as the live chart. An overview is
@@ -49,14 +52,15 @@ const chat: ChatPart = {
     // The approval only records consent; the receipt owns the order's outcome
     // and the link to its ledger entry, so it stays when the turn folds.
     order_receipt: { Inline: OrderReceiptCard, retained: true },
+    trading_plan: { Inline: TradingPlanReceipt, retained: true },
   },
-  tabs: { [CHART_TAB]: chartTabView },
+  tabs: { [CHART_TAB]: chartTabView, [KEPT_FILE_TAB]: { width: 'document' } },
   blocks: { [CHART_LAYERS_BLOCK]: chartLayersBlock },
   // The server's kinds of the finance pack (`src/packs/finance/wakeups/`).
   wakeups: { price: priceWakeups, order: orderWakeups },
   userDecks: [ChartSelectionDeck],
   // A person deciding on a trade, drawn in the shape of the receipt it becomes.
-  approvals: { order: OrderApprovalCard },
+  approvals: { order: OrderApprovalCard, tradingPlan: TradingPlanCard },
   appActions: [{ key: 'dashboard', Offer: PinAppOffer }],
   issueCategories: [{ value: 'Wrong ticker or company', key: 'wrongTicker', place: { after: 'incorrectData' } }],
 };

@@ -49,21 +49,27 @@ async def test_try_claim_computer_for_start_keeps_caller_guard_and_archiving_gua
     cur.__aexit__.return_value = False
     cur.fetchone.return_value = _computer_row()
 
-    conn = create_autospec(psycopg.AsyncConnection, instance=True)
-    conn.cursor.return_value = cur
-
     claim_guard = sql.SQL("c.config->>'runtime_upgrade' = 'switching' AND c.name NOT LIKE '100%'")
 
-    with patch(
-        "src.server.ports.workspace_status_pubsub.publish_status_change",
-        autospec=True,
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _fake_cursor():
+        yield cur
+
+    with (
+        patch.object(C, "_computer_cursor", _fake_cursor),
+        patch(
+            "src.server.ports.workspace_status_pubsub.publish_status_change",
+            autospec=True,
+        ),
+        patch.object(C, "_note_usage", autospec=True),
     ):
         claimed = await C.try_claim_computer_for_start(
             COMPUTER_ID,
             expected_provider_ref="sbx-1",
             require_provider_ref=True,
             guard=claim_guard,
-            conn=conn,
         )
 
     assert claimed is not None

@@ -161,10 +161,19 @@ RUN set -e; \
 # sandbox cannot start; setting 0 avoids the guaranteed cold-start launch failure and retry.
 ENV LANGALPHA_RENDER_BROWSER_SANDBOX=0
 
+# Bytecode for the dependencies and the standard library, as deploy/Dockerfile.backend does: every
+# start would otherwise compile thousands of modules. The sources are bind-mounted over, so they are left out.
+RUN .venv/bin/python -m compileall -q -j 0 -x '/tests?/' --invalidation-mode unchecked-hash \
+        "$(.venv/bin/python -c "import sysconfig; print(sysconfig.get_path('stdlib'))")" .venv/lib \
+    || echo "compileall left some files uncompiled"; \
+    .venv/bin/python -c "import os; from importlib.util import find_spec as f; missing = [m for m in ('asyncio', 'pydantic', 'langchain_core', 'pandas') if not os.path.exists(f(m).cached)]; assert not missing, missing"
+
 # Install git + OC-1 data-task APT packages (poppler-utils, fonts-noto-cjk) + ffmpeg/ffprobe for transcription service
+# + ripgrep, which answers a Grep of past conversations on the server (transcript_rg.py)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     ffmpeg \
+    ripgrep \
     poppler-utils \
     fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \

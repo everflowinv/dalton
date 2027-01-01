@@ -479,6 +479,11 @@ async def test_agent_run_passes_own_data_false_on_colleague_turn_and_true_on_own
             ),
             patch.object(
                 ar,
+                "moving_with_computer",
+                create_autospec(ar.moving_with_computer, return_value=False),
+            ),
+            patch.object(
+                ar,
                 "build_turn_context",
                 create_autospec(ar.build_turn_context, side_effect=_capture_turn_context),
             ),

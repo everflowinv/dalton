@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -36,6 +37,7 @@ from src.server.services.persistence.sync_result import BackupIncomplete
 from src.server.services import account, browser_settings
 from src.server.services.background_starts import schedule_start
 from src.server.services.computer_usage.causes import computer_cause
+from src.server.services.computer_usage.transitions import resolve_spec
 from src.server.app.status_stream import (
     SSE_HEADERS,
     sse_status_event,
@@ -56,6 +58,7 @@ from src.server.database.computer import (
     returns_stopped,
 )
 from src.server.database.computer_kind_move import KIND_MOVE_KEY, MOVED_FROM_KEY
+from src.server.database.computer_move import latest_computer_moves
 from src.server.database.computer_names import ComputerNameTaken, name_taken
 from src.server.database.home_stand_in import read_stand_in, stand_in_needed
 from src.server.database.workspace import (
@@ -63,12 +66,9 @@ from src.server.database.workspace import (
     get_live_workspace_folders_for_computer,
 )
 from src.server.database.workspace_move import MoveRefused
+from src.server.services.idle_policy import stays_offered
 from src.server.services.platform_client import platform_gating_active
 from src.server.dependencies.usage_limits import (
-    assert_provider_allowed,
-    assert_spec_allowed,
-    enforce_computer_count,
-    enforce_computer_limit,
     get_provider_allowances,
     tier_rank,
 )
@@ -91,15 +91,20 @@ from src.server.models.computer import (
     ComputerReinstallRequest,
     ComputerTierSpec,
     ComputerRemoveRequest,
+    IdleStayMinutes,
+    IdleStopProfiles,
     ComputerRemoveResponse,
     ComputerRenameRequest,
     ComputerRuntimeChoice,
     ComputerResponse,
     ComputerSessionResponse,
+    ComputerSize,
+    ComputerSizeRange,
     ComputerSpecRequest,
     ComputerStorageResponse,
     HomePlanSizeResponse,
 )
+from src.server.models.computer_move_state import KeptComputer
 from src.server.models.workspace_move import (
     MakePrimaryRequest,
     MakePrimaryResponse,
@@ -110,8 +115,12 @@ from src.server.services.computer_disk import (
     disk_from_row,
     storage_breakdown,
 )
-from src.server.services import computer_start
+from src.server.services import computer_allowance, computer_start
 from src.server.services.computer_start_failure import start_failure_from_row
+from src.server.services.computer_choices import custom_tier, open_kinds
+from src.server.services.computer_create import admit_new, choose_size, held_to_totals
+from src.server.services.computer_move import computer_move_from_row
+from src.server.services.features import OWN_SIZES, user_feature_enabled_or
 from src.server.contracts.computer_errors import (
     ArchiveProviderError,  # DALTON-HOOK(cos-settings-tools)
     ComputerArchivingError,  # DALTON-HOOK(cos-settings-tools)
@@ -146,6 +155,7 @@ from src.server.services.ssh_runtime_settings import RuntimeSettingsConflict, sa
 from src.server.services.ssh_tunnel_reach import tunnel_of
 from src.server.services.system_dependencies import system_dependencies
 from src.server.services.windows_start import is_windows
+from src.server.services.own_machine_status import may_try_again
 from src.server.services.ssh_computer_info import ssh_info, tunnels_for
 from src.server.services.ssh_dial_budget import SSHDialBudgetExceeded
 from src.server.services.ssh_tunnel_sweep import release_tunnel
@@ -442,6 +452,7 @@ def computer_to_response(
     workspace_count: int = 0,
     tunnels: Optional[Dict[str, Dict[str, Any]]] = None,
     stand_in_host: Optional[str] = None,
+    move: Optional[Dict[str, Any]] = None,
 ) -> ComputerResponse:
     """Withhold provider_ref and config from non-owners (a shared workspace's
     members): the ref addresses a real billed machine, and config is the
@@ -453,6 +464,7 @@ def computer_to_response(
         name=computer.get("name") or "",
         status=computer["status"],
         resource_tier=computer.get("resource_tier") or "standard",
+        spec=_spec_of(computer),
         is_always_on=bool(computer.get("is_always_on")),
         files_backup=computer.get("files_backup", True) is not False,
         is_primary=bool(computer.get("is_primary")),
@@ -472,9 +484,21 @@ def computer_to_response(
         ssh=ssh_info(computer, tunnels),
         make_primary=_intent(computer, MAKE_PRIMARY_INTENT, ComputerMakePrimaryIntent),
         removal=_intent(computer, REMOVAL_INTENT, ComputerRemovalIntent),
+        move=computer_move_from_row(move) if owner else None,
+        kept=KeptComputer.of(computer.get("config"), MOVED_FROM_KEY) if owner else None,
         start_failure=start_failure_from_row(computer),
         browser=browser_settings.shown(computer),
     )
+
+
+def _spec_of(computer: Dict[str, Any]) -> Optional[ComputerSize]:
+    """The size of a computer the deployment builds, in numbers."""
+    if not provider_class(computer["kind"]).recreatable:
+        return None
+    cpu, memory, disk = resolve_spec(computer)
+    if cpu is None or memory is None or disk is None:
+        return None
+    return ComputerSize(cpu=int(cpu), memory_gib=int(memory), disk_gib=int(disk))
 
 
 def _intent(computer: Dict[str, Any], key: str, model: type[BaseModel]) -> Any:
@@ -562,17 +586,9 @@ async def create_computer(
     async with _computer_action_errors("create", "new"):
         sandbox = _sandbox_config()
         kind = request.kind or sandbox.provider
-        if kind not in sandbox.creatable_providers():
-            # The manager refuses it too, but an ssh create dials the machine
-            # it names first, which only a kind on offer may cause.
-            raise ProviderNotOffered("Provider not offered")
-        if request.resource_tier not in sandbox.settings_for(kind).resource_tiers:
-            # Ahead of the plan gate, which would offer an upgrade for a size
-            # this provider never builds (xlarge on Daytona).
-            raise UnknownResourceTier(
-                f"This provider does not offer the {request.resource_tier!r} spec"
-            )
-        await assert_provider_allowed(x_user_id, kind, default_kind=sandbox.provider)
+        tier = await choose_size(
+            x_user_id, sandbox, kind, tier=request.resource_tier, spec=request.spec
+        )
         plan: Optional[SSHCreatePlan] = None
         if request.ssh is not None:
             if request.name and (taken := await name_taken(x_user_id, request.name)):
@@ -596,9 +612,10 @@ async def create_computer(
         # plan's size at its first build if it becomes Home.
         sized_here = (
             {"config": {SIZED_BY_OWNER: True}}
-            if "resource_tier" in request.model_fields_set
+            if request.spec is not None or "resource_tier" in request.model_fields_set
             else {}
         )
+        by_totals = await held_to_totals(x_user_id, kind)
         # Every create and rename holds this lock, so a name still free under
         # it is free at the insert, after a take-over that cannot be undone.
         async with _computer_quota_decision(x_user_id, always=True):
@@ -607,12 +624,10 @@ async def create_computer(
                     raise taken
                 with _ssh_create_refusals():
                     await plan.recheck(x_user_id)
-            if provider_class(kind).metered:
-                # The cap first: a user at it who asked for a size their plan
-                # refuses would step down only to be refused again.
-                await enforce_computer_count(x_user_id)
-                await assert_spec_allowed(x_user_id, request.resource_tier)
-                await enforce_computer_limit(x_user_id)
+            await admit_new(
+                x_user_id, _computer_manager(), sandbox.settings_for(kind), kind, tier,
+                held_to_totals=by_totals,
+            )
             create_kwargs = plan.create_kwargs() if plan is not None else sized_here
             if request.make_primary:
                 # Kept on the row until its first start completes, which
@@ -625,7 +640,7 @@ async def create_computer(
                 x_user_id,
                 kind=kind,
                 name=request.name,
-                resource_tier=request.resource_tier,
+                resource_tier=tier,
                 # The insert squashes this to FALSE when a live primary already
                 # exists, so it reads as "primary if they have none". Without it a
                 # user's first, named machine is not primary and their first project
@@ -688,6 +703,7 @@ async def list_computers(principal: ReadPrincipal):
     )
     tunnels = await tunnels_for(x_user_id, rows)
     stand_in_host = await _stand_in_host(x_user_id)
+    moves = await latest_computer_moves([str(row["computer_id"]) for row in rows])
     return ComputerListResponse(
         computers=[
             computer_to_response(
@@ -695,6 +711,7 @@ async def list_computers(principal: ReadPrincipal):
                 workspace_count=counts.get(str(row["computer_id"]), 0),
                 tunnels=tunnels,
                 stand_in_host=stand_in_host,
+                move=moves.get(str(row["computer_id"])),
             )
             for row in rows
         ],
@@ -713,23 +730,33 @@ async def list_computer_providers(x_user_id: ReadUserId):
         raise HTTPException(
             status_code=503, detail="Computer runtime is not available"
         ) from None
-    kinds = sandbox.creatable_providers()
-    allowed = await get_provider_allowances(
-        x_user_id, kinds, default_kind=sandbox.provider
-    )
+    own_sizes = await user_feature_enabled_or(x_user_id, OWN_SIZES, on_error=False)
+    kinds = open_kinds(sandbox, granted=own_sizes)
+    by_plan = tuple(kind for kind in kinds if not sandbox.needs_grant(kind))
+    allowed = await get_provider_allowances(x_user_id, by_plan, default_kind=sandbox.provider)
+    stays = stays_offered(sandbox)
     return ComputerProvidersResponse(
         providers=[
             ComputerProviderOption(
                 kind=kind,
                 is_default=kind == sandbox.provider,
-                allowed=allowed[kind],
+                # What a grant opens, no plan closes.
+                allowed=allowed.get(kind, True),
                 tiers=_tier_specs(sandbox, kind),
+                sizes=_size_range(sandbox, kind) if own_sizes else None,
                 default_name=provider_class(kind).default_computer_name,
+                keeps_disk_on_resize=provider_class(kind).copies_disk,
             )
             for kind in kinds
         ],
         tunnels=tunnels_enabled(),
         windows=windows_helper.available(),
+        idle_stop=stays and IdleStopProfiles(
+            **{
+                name: IdleStayMinutes(**{use: s // 60 for use, s in profile})
+                for name, profile in stays.items()
+            }
+        ),
     )
 
 
@@ -772,10 +799,22 @@ async def get_home_plan_size(x_user_id: ReadUserId):
     return HomePlanSizeResponse(
         computer_id=str(computer["computer_id"]) if computer else None,
         resource_tier=held,
-        plan_tier=planned or held or "standard",
+        plan_tier=planned or manager.named_tier(computer) or "standard",
         largest_tier=largest_tier,
         follows_plan=follows_plan,
         can_resize=can_resize,
+    )
+
+
+def _size_range(sandbox: Any, kind: str) -> Optional[ComputerSizeRange]:
+    """The values ``kind`` lets a user size a computer with; None for presets only."""
+    if not provider_class(kind).recreatable:
+        return None
+    custom = sandbox.settings_for(kind).custom_sizes
+    if custom is None:
+        return None
+    return ComputerSizeRange(
+        cpu=custom.cpu, memory_gib=custom.memory, disk_gib=custom.disk
     )
 
 
@@ -818,12 +857,14 @@ async def _counted_response(
     """
     computer_id = str(computer["computer_id"])
     counts = await count_live_workspaces_by_computer([computer_id])
+    moves = await latest_computer_moves([computer_id])
     return computer_to_response(
         computer,
         owner=owner,
         workspace_count=counts.get(computer_id, 0),
         tunnels=await tunnels_for(computer["user_id"], [computer]),
         stand_in_host=await _stand_in_host(str(computer["user_id"])),
+        move=moves.get(computer_id),
     )
 
 
@@ -853,6 +894,13 @@ async def _owned_machine(computer_id: str, principal: ComputerWritePrincipal) ->
         raise HTTPException(status_code=403, detail="Manage the runtime in the app.")
     computer = await owned_computer(computer_id, principal.user_id)
     await account.refuse_machine_use(computer["kind"], principal.user_id)
+    return computer
+
+
+async def _owned_ssh(computer_id: str, principal: ComputerWritePrincipal) -> dict:
+    computer = await _owned_machine(computer_id, principal)
+    if computer["kind"] != SSH_KIND:
+        raise HTTPException(status_code=409, detail="An SSH computer is required.")
     return computer
 
 
@@ -905,7 +953,7 @@ async def preview_ssh_runtime(computer_id: str, principal: ComputerWritePrincipa
 @router.post("/{computer_id}/ssh/runtime/check")
 async def check_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal) -> ComputerSSHInstallation:
     """Check the installation without starting the computer or changing files."""
-    computer = await _owned_runtime(computer_id, principal)
+    computer = await _owned_ssh(computer_id, principal)
     async with _computer_action_errors("check runtime", computer_id):
         with _repair_refusals():
             return await _computer_manager().check_ssh_runtime(computer)
@@ -927,7 +975,8 @@ async def turn_on_automatic_start(computer_id: str, principal: ComputerWritePrin
 
 @router.post("/{computer_id}/ssh/runtime/repair", response_model=ComputerActionResponse, status_code=202)
 async def repair_ssh_runtime(computer_id: str, principal: ComputerWritePrincipal):
-    computer = await _owned_runtime(computer_id, principal)
+    """Install Python and its packages anew, whatever the check says, then start."""
+    computer = await _owned_ssh(computer_id, principal)
     async with _computer_action_errors("repair runtime", computer_id):
         start = _RepairStart(computer_id)
         with _repair_refusals(), computer_cause("repair"):
@@ -1241,24 +1290,6 @@ async def get_computer_session(computer_id: str, x_user_id: ReadUserId):
 async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
     computer = await _reached_computer(computer_id, x_user_id)
 
-    def _frame(
-        status: str,
-        sandbox_state: str | None = None,
-        error: str | None = None,
-        stage: str | None = None,
-        start_failure: dict | None = None,
-        runtime_progress: dict | None = None,
-    ) -> str:
-        return sse_status_event(
-            {"computer_id": computer_id},
-            status,
-            sandbox_state,
-            error,
-            stage,
-            start_failure,
-            runtime_progress,
-        )
-
     async def _read_status() -> str | None:
         row = await get_computer(computer_id)
         return row["status"] if row else None
@@ -1268,7 +1299,7 @@ async def computer_status_events(computer_id: str, x_user_id: ReadUserId):
             initial_status=computer["status"],
             read_status=_read_status,
             subscribe=lambda: subscribe_to_computer_status(computer_id),
-            frame=_frame,
+            frame=partial(sse_status_event, {"computer_id": computer_id}),
         ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
@@ -1291,7 +1322,8 @@ async def start_computer(
     async with _computer_action_errors("start", computer_id):
         manager = _computer_manager()
         computer = await _reached_computer(computer_id, x_user_id)
-        _refuse_own_machine(computer, "started")
+        if not may_try_again(computer):
+            _refuse_own_machine(computer, "started")
         if computer["status"] == "stopping":
             await manager.reconcile_stopping_computer(computer_id)
             computer = await _reached_computer(computer_id, x_user_id)
@@ -1413,17 +1445,23 @@ async def set_computer_spec(
             # target tier early, so a repeat would otherwise read as done.
             raise _spec_in_progress()
         manager = _computer_manager()
-        if await manager.precheck_computer_spec(computer, request.tier):
+        settings = manager.settings_of(computer)
+        tier = (
+            await custom_tier(
+                x_user_id, settings, request.spec, held=computer.get("resource_tier")
+            )
+            if request.spec
+            else request.tier
+        )
+        if await manager.precheck_computer_spec(computer, tier):
             response.status_code = 200
             return await _counted_response(computer)
         if platform_gating_active():
-            await assert_spec_allowed(
-                x_user_id,
-                request.tier,
-                current_tier=computer.get("resource_tier") or "standard",
+            await computer_allowance.assert_size_allowed(
+                x_user_id, manager.settings_of, tier, computer=computer,
                 plan_changed=plan_changed,
             )
-        claimed = await manager.claim_computer_spec(computer_id, request.tier)
+        claimed = await manager.claim_computer_spec(computer_id, tier)
         if claimed is None:
             if await get_computer(computer_id) is None:
                 raise HTTPException(status_code=404, detail="Computer not found")
@@ -1436,13 +1474,13 @@ async def set_computer_spec(
             schedule_start(
                 f"computer-spec:{computer_id}:{claim_id}",
                 lambda: manager.run_accepted_spec_change(
-                    computer_id, request.tier, user_id=x_user_id, claim_id=claim_id
+                    computer_id, tier, user_id=x_user_id, claim_id=claim_id
                 ),
             )
         logger.info(
             "Accepted spec change of computer %s to %r for user %s",
             computer_id,
-            request.tier,
+            tier,
             x_user_id,
         )
         return await _counted_response(claimed)

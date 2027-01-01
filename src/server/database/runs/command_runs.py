@@ -272,7 +272,9 @@ async def record_handoff(
     return dict(row)
 
 
-async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[str, Any]]:
+async def claim_due(
+    *, limit: int = 200, interval_s: float = 15, handed_off_within_s: Optional[float] = None
+) -> List[Dict[str, Any]]:
     """Lease up to ``limit`` running commands whose check is due, soonest
     first, by moving each one's ``next_check_at`` ``interval_s`` ahead.
 
@@ -280,7 +282,8 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
     that finishes its look sets the next check (``schedule_next_check``),
     and one that dies has already set it. Rows another claimer holds locked
     are skipped, and one it committed is no longer due when re-read, so
-    concurrent claimers get disjoint rows."""
+    concurrent claimers get disjoint rows. ``handed_off_within_s`` leaves out
+    the commands handed off longer ago."""
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
@@ -288,6 +291,8 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
                 WITH due AS (
                     SELECT command_id FROM command_runs
                     WHERE status = 'running' AND next_check_at <= NOW()
+                      AND (%s::float8 IS NULL
+                           OR handed_off_at > NOW() - make_interval(secs => %s::float8))
                     ORDER BY next_check_at
                     LIMIT %s
                     FOR UPDATE SKIP LOCKED
@@ -299,7 +304,7 @@ async def claim_due(*, limit: int = 200, interval_s: float = 15) -> List[Dict[st
                 WHERE c.command_id = due.command_id
                 RETURNING c.*
                 """,
-                (limit, float(interval_s)),
+                (handed_off_within_s, handed_off_within_s, limit, float(interval_s)),
             )
             return [dict(r) for r in await cur.fetchall()]
 
@@ -755,19 +760,6 @@ async def stamp_delivered(command_ids: Sequence[str]) -> List[str]:
             return [str(r["command_id"]) for r in await cur.fetchall()]
 
 
-async def get_command(command_id: str) -> Optional[Dict[str, Any]]:
-    """One command's whole row, its MCP trace included, and ``reported``."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                f"SELECT c.*, {_REPORTED_SQL} AS reported FROM command_runs c"
-                " WHERE c.command_id = %s",
-                (command_id,),
-            )
-            row = await cur.fetchone()
-            return dict(row) if row else None
-
-
 async def get_thread_command(
     thread_id: str, command_id: str, *, with_trace: bool = False
 ) -> Optional[Dict[str, Any]]:
@@ -867,6 +859,24 @@ async def computer_has_running_command(computer_id: str) -> bool:
             )
             row = await cur.fetchone()
             return bool(row and row[0])
+
+
+async def running_on(computer_id: str) -> List[Dict[str, Any]]:
+    """What the after-turn hour is judged on (``settle.is_covered``) for each
+    command still running on this computer."""
+    computer_id = normalize_uuid(computer_id)
+    if computer_id is None:
+        return []
+    async with pool.get_db_connection() as conn:
+        async with conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                SELECT conversation_thread_id, handed_off_at FROM command_runs
+                WHERE computer_id = %s AND status = 'running'
+                """,
+                (computer_id,),
+            )
+            return [dict(r) for r in await cur.fetchall()]
 
 
 async def list_for_thread(

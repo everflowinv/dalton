@@ -24,6 +24,8 @@ dependencies = [
     "langchain-openai>=1.8.11",
     # Declared directly because src/llms/vendor/langchain_zai imports it; the 3.x floor is the HTTPX2 client migration.
     "openai>=3.74.1",
+    # Large requests on a ChatGPT sign-in (src/llms/extension/codex.py).
+    "zstandard>=0.25.0",
     "langchain-anthropic>=1.9.3",
     # Ceiling: src/llms/patches.py keeps the API key in ``X-Api-Key`` through a
     # private property of the SDK's client.
@@ -86,12 +88,6 @@ dependencies = [
     "yfinance>=1.9.0",
     "matplotlib",
     "mplfinance==0.12.10b0",
-    "tabulate",
-    "scikit-learn",
-    "scipy",
-    "statsmodels",
-    "seaborn",
-    "plotly",
     "alibabacloud_oss_v2",
     "aiofiles==24.1.0",
     "setuptools",
@@ -99,7 +95,6 @@ dependencies = [
     "redis>=5.0.0",
     "langchain-qwq>=0.3.0",
     "edgartools>=5.62.1",
-    "langsmith-fetch>=0.3.1",
     "structlog",
     # Floor at 0.6.11: that release made the messages delta reducer non-minting
     # (our vendored copy in harness.agent.state matches it — see the parity test)
@@ -148,6 +143,13 @@ dependencies = [
     "opencc-python-reimplemented",
     "curl_cffi>=0.14",
     "openpyxl>=3.1.5",
+    # Scripts run as container data tasks may import these; upstream dropped them from the app.
+    "scipy",
+    "scikit-learn",
+    "statsmodels",
+    "plotly",
+    "seaborn",
+    "tabulate",
     # DALTON-HOOK(native-clients): Web Push (RFC 8030/8291/8292) delivery for browser/iPhone Home Screen apps
     "pywebpush>=2.0.0",
     # Error tracking, off unless SENTRY_DSN is set. A base dependency rather
@@ -177,6 +179,8 @@ test = [
     # outage into a skip, which leans on how it reports reruns.
     "pytest-rerunfailures>=16.7,<17",
     # DALTON-HOOK(data-jobs): openpyxl moved into main dependencies for OC-1 container data tasks
+    # The document skills' tests build decks; python-pptx is a sandbox package, not an app one.
+    "python-pptx>=1.0.2",
 ]
 # OpenTelemetry SDK + OTLP exporter + auto-instrumentations. Install when
 # OTEL_EXPORTER_OTLP_ENDPOINT will be set, otherwise the API ships its own

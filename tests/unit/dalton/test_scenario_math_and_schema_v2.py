@@ -1371,7 +1371,6 @@ async def test_reconcile_direct_edit_passes_cross_doc_context(monkeypatch: pytes
     from src.dalton.knowledge.service import canonical_json
     from src.server.database import workspace as ws_db
     from src.server.database import workspace_file as wf_db
-    from src.server.services.persistence import resolve as resolve_mod
 
     thesis_doc = _sample_v2_thesis()
     thesis_doc["house_view"]["actionability"] = "wait_evidence"
@@ -1511,8 +1510,8 @@ async def test_reconcile_direct_edit_passes_cross_doc_context(monkeypatch: pytes
         t = files_map.get(file_path)
         return None if t is None else {"file_path": file_path, "content_text": t}
 
-    async def resolve_impl(file_record: dict, *, user_id: str, context: str):
-        return file_record["content_text"]
+    async def resolve_impl(file_row: dict, *, user_id: str, context: str = ""):
+        return file_row["content_text"]
 
     monkeypatch.setattr(
         db_knowledge,
@@ -1549,8 +1548,8 @@ async def test_reconcile_direct_edit_passes_cross_doc_context(monkeypatch: pytes
     )
     monkeypatch.setattr(
         reconcile,
-        "resolve_file_text_or_none",
-        create_autospec(resolve_mod.resolve_file_text_or_none, side_effect=resolve_impl),
+        "_resolve_file_text_or_none",
+        create_autospec(reconcile._resolve_file_text_or_none, side_effect=resolve_impl),
     )
 
     res = await reconcile.detect_direct_edits(user_id="u-1", workspace_id="ws-r4")

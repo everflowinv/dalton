@@ -27,7 +27,6 @@ have.
 
 import logging
 import uuid
-from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -40,6 +39,7 @@ from src.server.database.home_workspace import STAND_IN_COMPUTER
 
 from harness.config.agent import RunModel
 from src.server.database import pool
+from src.server.database.conversation.errors import _unique_violation_constraint as _violated_constraint
 from harness.agent.wire import (
     REPORT_BACK_STATUSES,
     RESTART_STOP_ERROR_TYPE,
@@ -116,21 +116,6 @@ class TaskRunNotFoundError(SubagentRunError):
 
 class _AlreadyTerminal(Exception):
     """Internal control flow: guarded UPDATE matched zero rows."""
-
-
-@asynccontextmanager
-async def _ledger_connection(conn=None):
-    """Yield the caller-pinned session as-is, or a pool connection."""
-    if conn is not None:
-        yield conn
-        return
-    async with pool.get_db_connection() as pool_conn:
-        yield pool_conn
-
-
-def _violated_constraint(exc: Exception) -> Optional[str]:
-    diag = getattr(exc, "diag", None)
-    return getattr(diag, "constraint_name", None) if diag else None
 
 
 async def start_task_run(
@@ -254,7 +239,7 @@ async def start_task_run(
                     excluded_custom_keys = []
                 else:
                     sub_user_id: Optional[str] = None
-                    async with _ledger_connection(conn) as lookup_conn:
+                    async with pool.get_db_connection(conn) as lookup_conn:
                         async with lookup_conn.cursor(row_factory=dict_row) as cur:
                             await cur.execute(
                                 """
@@ -304,7 +289,7 @@ async def start_task_run(
                 )
 
     try:
-        async with _ledger_connection(conn) as conn:
+        async with pool.get_db_connection(conn) as conn:
             async with conn.transaction():
                 from src.server.database.workspace import lock_run_workspace
 
@@ -682,7 +667,7 @@ async def finalize_task_run(
         params.append(SafeJson(model_facts_patch))
     params.append(task_run_id)
 
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.transaction():
             async with conn.cursor(row_factory=dict_row) as cur:
                 await cur.execute(
@@ -915,7 +900,7 @@ async def find_run_by_launch_call(
         WHERE parent_run_id = %s AND launch_tool_call_id = %s
     """
     params = (parent_run_id, launch_tool_call_id)
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(sql, params)
             row = await cur.fetchone()
@@ -1057,35 +1042,15 @@ async def list_settled_runs_of_unseen_turns(
             return [dict(r) for r in rows]
 
 
-async def count_open_runs_for_workspace(workspace_id: str) -> int:
-    """Live task runs across every thread of the workspace — the durable
-    signal that a background subagent still needs the sandbox, regardless of
-    which worker owns it or whether any root run is active."""
-    async with pool.get_db_connection() as conn:
-        async with conn.cursor() as cur:
-            await cur.execute(
-                """
-                SELECT COUNT(*)
-                FROM subagent_runs r
-                JOIN conversation_threads t
-                  ON t.conversation_thread_id = r.thread_id
-                WHERE t.workspace_id = %s AND r.status = 'in_progress'
-                """,
-                (workspace_id,),
-            )
-            return (await cur.fetchone())[0]
-
-
 async def count_open_runs_for_computer(computer_id: str) -> int:
     """Live task runs across every workspace bound to the computer, and
     those whose Claude Code CLI runs on it for a workspace on another
     (``CLI_COMPUTER``), or that run in Home's stand-in on it
     (``STAND_IN_COMPUTER``).
 
-    The machine-scoped twin of ``count_open_runs_for_workspace``. A join, never
-    a denormalised counter: this gates tearing a computer down, so the count has
-    to be derived from the run rows a crashed worker cannot have skewed. At one
-    workspace per computer the two functions return the same thing.
+    A join, never a denormalised counter: this gates tearing a computer down,
+    so the count has to be derived from the run rows a crashed worker cannot
+    have skewed.
     """
     async with pool.get_db_connection() as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
@@ -1294,7 +1259,7 @@ async def find_open_run_from_turn(
     separately would race the truncation it performs in the same transaction.
     Returns the offending row so the refusal can name it.
     """
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 """
@@ -1319,7 +1284,7 @@ async def find_open_run_from_turn(
 async def count_open_runs_for_thread(thread_id: str, conn=None) -> int:
     """Every live run on the thread — the full-delete case, where the cascade
     reaches all of them regardless of which response dispatched them."""
-    async with _ledger_connection(conn) as conn:
+    async with pool.get_db_connection(conn) as conn:
         async with conn.cursor(row_factory=tuple_row) as cur:
             await cur.execute(
                 """

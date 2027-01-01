@@ -11,10 +11,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
-from typing import Any, Mapping
+from dataclasses import replace
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Mapping
 
 from langchain_core.messages import ToolMessage
+from psycopg.rows import dict_row
 
+from src.packs.finance import order_rationale
 from src.packs.finance.order_governance import (
     ExecutionGrant,
     Proposed,
@@ -28,6 +32,7 @@ from harness.agent.provenance.types import (
 )
 from src.config.env import EGRESS_RELAY_SECRET
 from src.packs.finance.database.order_attempts import (
+    TRADING_DISABLED,
     complete_attempt,
     consume_attempt,
     decide_attempt,
@@ -37,16 +42,30 @@ from src.packs.finance.database.order_attempts import (
     latest_attempt_for_confirm_token,
     latest_attempt_for_vendor_order,
     refuse_attempt,
+    trading_disabled,
 )
+from src.packs.finance.database.trading_permission import current_levels
+from src.packs.finance.database.trading_plans import (
+    Answer,
+    Held,
+    ask_plans,
+    lock_order_approval,
+    plan_left,
+    plan_row,
+)
+from src.packs.finance.trading_plans import WITHDRAWING, left_words, miss_words
 from src.packs.finance.database.order_reconciliation import refuse_cut_off_proposal
 from src.server.models.orders import (
     attempt_row_to_response,
     order_summary,
     receipt_from_attempt,
 )
+from src.server.database.mcp_servers import get_catalog_server
+from src.server.database.pool import get_db_connection
 from src.server.services.brokerage_capabilities import OrderAction, OrderMode
 from src.server.services.brokerage_orders import (
     REFUSAL_PREFIX,
+    TERMINAL_STATUSES,
     AttemptStatus,
     BrokerOrder,
     Failure,
@@ -60,6 +79,11 @@ from src.server.services.egress.execution_token import (
     ExecutionTokenError,
     mint_execution_token,
 )
+
+if TYPE_CHECKING:
+    from src.server.services.orders.status_read import StatusReader
+from src.server.services.tool_binding import inputs_from_row
+from src.server.services.trading_permission import RationaleRule, level_of
 from src.server.services.wakeups.placed import placed_note
 from src.utils import refusals
 
@@ -69,6 +93,9 @@ __all__ = ["ORDER_WAKEUP_KEY", "OrderAttemptLedger"]
 
 # The artifact key naming the order wakeup a placement set; read by the client.
 ORDER_WAKEUP_KEY = "order_wakeup"
+
+# How long an order waits on what the account holds before it asks the user.
+_HOLDINGS_WAIT_S = 10
 
 
 def _sha256_of(args: Mapping[str, Any] | None) -> str | None:
@@ -109,12 +136,25 @@ class OrderAttemptLedger:
         thread_id: str | None = None,
         run_id: str | None = None,
         turn_index: int | None = None,
+        runs_in: str | None = None,
     ) -> None:
         self._user_id = user_id
         self._workspace_id = workspace_id
         self._thread_id = thread_id
         self._run_id = run_id
         self._turn_index = turn_index
+        self._runs_in = runs_in
+
+    @property
+    def ids(self) -> dict[str, str | None]:
+        """Who and where this turn's orders are written for."""
+        return {
+            "user_id": self._user_id,
+            "workspace_id": self._workspace_id,
+            "thread_id": self._thread_id,
+            "run_id": self._run_id,
+            "runs_in": self._runs_in,
+        }
 
     # -- proposal ------------------------------------------------------------
 
@@ -125,6 +165,7 @@ class OrderAttemptLedger:
         tool_name: str,
         stamp: Mapping[str, Any],
         args: Mapping[str, Any],
+        rationale: Any = None,
     ) -> Proposed:
         vendor = str(stamp.get("vendor") or "")
         tool = str(stamp.get("tool") or tool_name)
@@ -134,7 +175,8 @@ class OrderAttemptLedger:
         problem = _argument_problem(vendor, stamp, args)
         problem_code = "unclear_order"
         action, mode = order.get("action"), order.get("mode")
-        if approval_mode := order.get("approval_mode"):
+        approval_mode = order.get("approval_mode")
+        if approval_mode:
             if parsed is None or not parsed.action or not parsed.account_ref:
                 problem = "Invalid order. Include the explicit account and action"
             else:
@@ -152,51 +194,119 @@ class OrderAttemptLedger:
                 parsed = parsed.model_copy(
                     update={"mode": mode, "approval_mode": OrderMode(approval_mode)}
                 )
-        row = await insert_attempt(
-            user_id=self._user_id,
-            message_id=message_id,
-            tool_call_id=tool_call_id,
-            vendor=vendor,
-            workspace_id=self._workspace_id,
-            thread_id=self._thread_id,
-            conversation_response_id=self._run_id,
-            turn_index=self._turn_index,
-            server=stamp.get("server"),
-            tool=tool,
-            action=action,
-            mode=mode,
-            account_ref=parsed.account_ref if parsed else None,
-            args=redact_args(dict(args or {})),
-            args_sha256=_sha256_of(args),
-            order=parsed.to_json() if parsed else None,
-            approval_required=approval_required,
-            status=(
-                AttemptStatus.PROPOSED if approval_required or problem else AttemptStatus.APPROVED
-            ),
-            parent_attempt_id=await self._parent_of(vendor, parsed, action),
+        judged_as = approval_mode or mode
+        parent = await self._parent_of(vendor, parsed, action)
+        may_ask_plans = (
+            problem is None and approval_required and bool(stamp.get("preapproval"))
         )
-        attempt = attempt_row_to_response(row)
-        # Written first and refused after, so the call still has the attempt
-        # it is settled by: an order the card could show one way and the
-        # vendor run another is never put to the user, and its execution finds
-        # it refused. A row a resume finds already decided is left alone.
-        if problem is not None and attempt.status in (
-            AttemptStatus.PROPOSED,
-            AttemptStatus.APPROVED,
-        ):
+        asking = {
+            "user_id": self._user_id,
+            "workspace_id": self._workspace_id,
+            "server": stamp.get("server"),
+            "action": action,
+            "order": parsed,
+            "parent_id": parent,
+        }
+        kept, unkept = order_rationale.Kept(), None
+        # Nothing holds back a withdrawal, so nothing is read for one.
+        if problem is None and action not in WITHDRAWING:
+            try:
+                kept = await self._rationale(message_id, tool_call_id, rationale, judged_as)
+            except order_rationale.Refused as e:
+                unkept = str(e)
+        # Read outside the transaction, as the files are: a brokerage's answer
+        # can take seconds.
+        held = await self._held(asking) if may_ask_plans and problem is None else None
+        # One transaction from what the user has set to the attempt it lets
+        # out: a level, a switch or a plan changed in between, or another
+        # order taking the same room in a plan, waits for this one.
+        async with get_db_connection() as conn, conn.transaction():
+            async with conn.cursor(row_factory=dict_row) as cur:
+                await lock_order_approval(cur, self._user_id)
+                connection = await get_catalog_server(
+                    self._user_id, stamp.get("server") or "", conn=conn
+                )
+                levels = level_of(connection)
+                if problem is None and levels.of(judged_as).blocks:
+                    if problem := trading_disabled(action):
+                        problem_code = TRADING_DISABLED
+                rule = levels.rationale_of(judged_as)
+                # A call already recorded keeps the rationale of its first pass, and
+                # was held to the rule then: the user may have approved it since.
+                if rule is RationaleRule.OFF or await find_attempt_id(
+                    self._user_id, message_id, tool_call_id, conn=conn
+                ):
+                    kept = order_rationale.Kept()
+                elif problem is None and unkept:
+                    problem = unkept
+                    problem_code = "rationale_refused"
+                elif (
+                    problem is None
+                    and rule is RationaleRule.REQUIRED
+                    and not kept.reason
+                    and action in order_rationale.NEW_ORDERS
+                ):
+                    problem = order_rationale.REASON_REQUIRED
+                    problem_code = "reason_required"
+                said: Answer | None = None
+                if (
+                    problem is None
+                    and may_ask_plans
+                    and judged_as in inputs_from_row(connection).preapproval
+                ):
+                    said = await ask_plans(cur, **asking, held=held)
+                if said is not None and said.miss is None:
+                    approval_required = False
+                    if rule is not RationaleRule.OFF and action not in WITHDRAWING:
+                        kept = await self._under(cur, said.plan_id, kept)
+            row = await insert_attempt(
+                user_id=self._user_id,
+                message_id=message_id,
+                tool_call_id=tool_call_id,
+                vendor=vendor,
+                workspace_id=self._workspace_id,
+                thread_id=self._thread_id,
+                conversation_response_id=self._run_id,
+                turn_index=self._turn_index,
+                server=stamp.get("server"),
+                tool=tool,
+                action=action,
+                mode=mode,
+                account_ref=parsed.account_ref if parsed else None,
+                args=redact_args(dict(args or {})),
+                args_sha256=_sha256_of(args),
+                order=parsed.to_json() if parsed else None,
+                approval_required=approval_required,
+                status=(
+                    AttemptStatus.PROPOSED
+                    if approval_required or problem
+                    else AttemptStatus.APPROVED
+                ),
+                parent_attempt_id=parent,
+                plan_id=said.plan_id if said and said.miss is None else None,
+                plan=said.to_json() if said else None,
+                rationale=kept.to_json(),
+                conn=conn,
+            )
+            # Written first and refused after, so the call still has the attempt
+            # it is settled by: an order the card could show one way and the
+            # vendor run another is never put to the user, and its execution
+            # finds it refused. In the one transaction, so no replay meets it
+            # waiting. A row a resume finds already decided is left alone.
+            refused = problem and await refuse_attempt(
+                str(row["attempt_id"]),
+                f"{REFUSAL_PREFIX} {problem}. The order was not sent.",
+                code=problem_code,
+                conn=conn,
+            )
+        if refused:
             refusals.refused(
                 logger, "orders.arguments",
                 "[ORDERS] brokerage %s tool %r: attempt %s refused before approval: %s",
-                vendor, tool, attempt.attempt_id, problem,
+                vendor, tool, refused["attempt_id"], problem,
                 key=(self._user_id, vendor, tool),
             )
-            refused = await refuse_attempt(
-                attempt.attempt_id,
-                f"{REFUSAL_PREFIX} {problem}. The order was not sent.",
-                code=problem_code,
-            )
-            if refused is not None:
-                attempt = attempt_row_to_response(refused)
+        attempt = attempt_row_to_response(refused or row)
         return Proposed(
             attempt_id=attempt.attempt_id,
             # Off the row the insert returned, never a second read: the
@@ -207,6 +317,96 @@ class OrderAttemptLedger:
                 and attempt.status == AttemptStatus.PROPOSED
             ),
             summary=order_summary(attempt),
+        )
+
+    async def _rationale(
+        self, message_id: str, tool_call_id: str, rationale: Any, mode: Any
+    ) -> order_rationale.Kept:
+        """What the order rests on, its files copied. Nothing is copied for a
+        call already recorded, nor where the user turned rationales off."""
+        sent = order_rationale.parse(rationale)
+        if not (sent.files or sent.plan_id):
+            return order_rationale.Kept(sent.reason)
+        if (await current_levels(self._user_id)).rationale_of(mode) is RationaleRule.OFF:
+            return order_rationale.Kept()
+        if await self.find(message_id, tool_call_id):
+            return order_rationale.Kept()
+        return await order_rationale.keep(
+            sent,
+            user_id=self._user_id,
+            workspace_id=self._workspace_id,
+            runs_in=self._runs_in,
+        )
+
+    @staticmethod
+    async def _under(cur, plan_id: str, kept: order_rationale.Kept) -> order_rationale.Kept:
+        """``kept`` with the plan that let the order out, unless the agent
+        named another: that one is why, and ``plan_id`` still says which let it."""
+        if kept.plan and kept.plan["plan_id"] != plan_id:
+            return kept
+        row = await plan_row(cur, plan_id)
+        return replace(kept, plan=order_rationale.of_plan(row)) if row else kept
+
+    async def _held(self, asking: Mapping[str, Any]) -> Held | None:
+        """What the account holds of what this order sells, read from the
+        brokerage only where a plan covers the order in every other way. None
+        where it cannot be told, which leaves the order to the user."""
+        from src.server.services.orders.status_read import Unreachable, status_reader
+
+        order, server = asking["order"], asking["server"]
+        # A change does not name its side; what it changes does.
+        if order is None or not server or (
+            order.side != "sell" and asking["action"] != OrderAction.REPLACE
+        ):
+            return None
+        async with get_db_connection() as conn:
+            async with conn.cursor(row_factory=dict_row) as cur:
+                said = await ask_plans(cur, **asking)
+                if said is None or said.sells is None:
+                    return None
+                await cur.execute("SELECT clock_timestamp() AS now")
+                asked_at = (await cur.fetchone())["now"]
+        try:
+            reader = await status_reader(self._user_id, server, reader="holdings")
+            if isinstance(reader, Unreachable) or reader.vendor != order.vendor:
+                return None
+            query = reader.adapter.holdings_query(said.sells)
+            if query is None:
+                return None
+            # One that fails ends the other, which nobody is left to wait for.
+            async with asyncio.timeout(_HOLDINGS_WAIT_S), asyncio.TaskGroup() as reads:
+                body = reads.create_task(reader.read_body(query))
+                resting = reads.create_task(self._resting(reader, order, said.sells))
+            free = reader.adapter.free_to_sell(said.sells, body.result())
+        except Exception:
+            logger.warning(
+                "[ORDERS] %s: could not read what the account holds", order.vendor,
+                exc_info=True,
+            )
+            return None
+        return None if free is None else Held(free, asked_at, resting.result())
+
+    @staticmethod
+    async def _resting(
+        reader: StatusReader, order: BrokerOrder, stands: BrokerOrder
+    ) -> Decimal | None:
+        """The size of the order ``order`` changes, as the brokerage lists it
+        open; None for one that changes nothing."""
+        if not order.target_ref:
+            return None
+        query = reader.adapter.status_query(stands, vendor_order_id=order.target_ref)
+        if query is None:
+            return None
+        async with reader.client() as client:
+            listed = (await reader.read(client, query)).orders
+        return next(
+            (
+                o.qty
+                for o in listed
+                if o.vendor_order_id == order.target_ref
+                and o.outcome.status not in TERMINAL_STATUSES
+            ),
+            None,
         )
 
     async def _verified_account(
@@ -413,11 +613,33 @@ class OrderAttemptLedger:
             )
             return Settled()
         note, wakeup = await self._placed(settled)
+        note = "\n".join(line for line in (note, await self._plan_line(settled)) if line)
         if wakeup is not None:
             # Beside the receipt, so the client refreshes the conversation's
             # wakeups the way a schedule_wakeup result makes it.
             receipt[ORDER_WAKEUP_KEY] = {"short_id": wakeup.get("short_id")}
-        return Settled(receipt, note)
+        return Settled(receipt, note or None)
+
+    async def _plan_line(self, settled: Mapping[str, Any]) -> str | None:
+        """What the user's plans had to do with an order that went out: the
+        agent is not shown the card, so without this it cannot tell the user
+        whether they were asked, or see what its plan has left."""
+        plan = settled.get("plan")
+        if not isinstance(plan, Mapping):
+            return None
+        name = plan.get("name")
+        if miss := plan.get("miss"):
+            return (
+                f'Outside the trading plan "{name}" ({miss_words(miss)}), '
+                "so the user approved it on its own."
+            )
+        left = None
+        try:
+            if found := await plan_left(str(settled["plan_id"])):
+                left = left_words(*found)
+        except Exception:
+            logger.warning("[PLANS] could not total %s", settled["plan_id"], exc_info=True)
+        return f'Sent under the trading plan "{name}"' + (f"; {left}." if left else ".")
 
     async def _immediate_fill(self, row: Mapping[str, Any], outcome: OrderOutcome) -> OrderOutcome:
         """Terminal replies will never enter the reconciliation sweep."""

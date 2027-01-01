@@ -20,6 +20,7 @@ from src.dalton.database import coverage as coverage_db
 from src.dalton.watchlist import consensus as consensus_mod
 from src.dalton.watchlist import metrics as metrics_mod
 from src.data_client.fmp.fmp_client import FMPClient, FMPRequestError, FmpQuotaExhausted
+from src.data_client.market_data_provider import MarketDataProvider
 from src.utils.cache.redis_cache import RedisCacheClient
 
 
@@ -86,6 +87,12 @@ def _make_ttl_redis_mock() -> tuple[Any, dict[str, tuple[float | None, str]], di
     redis_mock.release_lock.side_effect = _release_lock
     redis_mock.extend_lock.side_effect = _extend_lock
     return redis_mock, kv, locks
+
+
+@pytest.fixture(autouse=True)
+def _pin_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The estimates below are for the fiscal year ending 2026-12-31, which has to be the current one."""
+    monkeypatch.setattr(consensus_mod, "_utc_today", lambda: date(2026, 12, 1))
 
 
 @pytest.fixture(autouse=True)
@@ -611,23 +618,24 @@ async def test_nonblocking_metrics_cold_and_stale_fx_warmup_and_unverified_adr(
         create_autospec(coverage_db.get_earnings_calendar_mirror, return_value=None),
     )
 
-    class _Provider:
-        name = "yfinance"
-        split_adjusted = True
+    _prov = create_autospec(MarketDataProvider, instance=True)
 
-        async def get_snapshots(self, symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
-            _ = (asset_type, user_id)
-            px = {"0700.HK": (432.0, "HKD"), "XYZADR": (25.0, "USD")}
-            return [{"symbol": s, "price": px[s][0], "previous_close": px[s][0], "currency": px[s][1]} for s in symbols if s in px]
+    async def _prov_snaps(symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
+        _ = (asset_type, user_id)
+        px = {"0700.HK": (432.0, "HKD"), "XYZADR": (25.0, "USD")}
+        return [{"symbol": s, "price": px[s][0], "previous_close": px[s][0], "currency": px[s][1]} for s in symbols if s in px]
 
-        async def get_daily(self, symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> list[dict[str, Any]]:
-            _ = (symbol, from_date, to_date, is_index, user_id)
-            return [{"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000} for i in range(40)]
+    async def _prov_daily(symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> tuple[list[dict[str, Any]], str, bool]:
+        _ = (symbol, from_date, to_date, is_index, user_id)
+        return [{"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000} for i in range(40)], "yfinance", False
+
+    _prov.get_snapshots.side_effect = _prov_snaps
+    _prov.get_daily_with_source.side_effect = _prov_daily
 
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
-        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_Provider(), "yfinance", True)),
+        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_prov, "yfinance", True)),
     )
 
     fx_calls: list[tuple[str, str]] = []
@@ -903,35 +911,40 @@ async def test_standalone_core_metrics_service_end_to_end_us_hk_adr_missing_unli
         create_autospec(coverage_db.get_earnings_calendar_mirror, return_value=None),
     )
 
-    class _CoreMarketProvider:
-        name = "yfinance"
-        split_adjusted = True
+    _core_prov = create_autospec(MarketDataProvider, instance=True)
 
-        async def get_snapshots(self, symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
-            _ = (asset_type, user_id)
-            px_map = {
-                "NVDA": (135.0, "USD"),
-                "0700.HK": (432.0, "HKD"),
-                "TSM": (155.0, "USD"),
-                "NOEST.HK": (12.0, "HKD"),
-            }
-            return [
-                {"symbol": s, "price": px_map[s][0], "previous_close": px_map[s][0], "currency": px_map[s][1]}
-                for s in symbols
-                if s in px_map
-            ]
+    async def _core_snaps(symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
+        _ = (asset_type, user_id)
+        px_map = {
+            "NVDA": (135.0, "USD"),
+            "0700.HK": (432.0, "HKD"),
+            "TSM": (155.0, "USD"),
+            "NOEST.HK": (12.0, "HKD"),
+        }
+        return [
+            {"symbol": s, "price": px_map[s][0], "previous_close": px_map[s][0], "currency": px_map[s][1]}
+            for s in symbols
+            if s in px_map
+        ]
 
-        async def get_daily(self, symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> list[dict[str, Any]]:
-            _ = (symbol, from_date, to_date, is_index, user_id)
-            return [
+    async def _core_daily(symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> tuple[list[dict[str, Any]], str, bool]:
+        _ = (symbol, from_date, to_date, is_index, user_id)
+        return (
+            [
                 {"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000}
                 for i in range(40)
-            ]
+            ],
+            "yfinance",
+            False,
+        )
+
+    _core_prov.get_snapshots.side_effect = _core_snaps
+    _core_prov.get_daily_with_source.side_effect = _core_daily
 
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
-        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_CoreMarketProvider(), "yfinance", True)),
+        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_core_prov, "yfinance", True)),
     )
 
     async def _core_yf(symbol: str) -> consensus_mod.RawConsensusRecord:
@@ -1346,23 +1359,24 @@ async def test_empty_and_non_429_errors_enter_cooldown_and_exit_pending_valuatio
         create_autospec(coverage_db.get_earnings_calendar_mirror, return_value=None),
     )
 
-    class _SimpleProvider:
-        name = "yfinance"
-        split_adjusted = True
+    _simple_prov = create_autospec(MarketDataProvider, instance=True)
 
-        async def get_snapshots(self, symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
-            _ = (asset_type, user_id)
-            px = {"0700.HK": (400.0, "HKD"), "ERRCO": (50.0, "USD")}
-            return [{"symbol": s, "price": px[s][0], "previous_close": px[s][0], "currency": px[s][1]} for s in symbols if s in px]
+    async def _simple_snaps(symbols: Any, *, asset_type: str = "stocks", user_id: str = "") -> list[dict[str, Any]]:
+        _ = (asset_type, user_id)
+        px = {"0700.HK": (400.0, "HKD"), "ERRCO": (50.0, "USD")}
+        return [{"symbol": s, "price": px[s][0], "previous_close": px[s][0], "currency": px[s][1]} for s in symbols if s in px]
 
-        async def get_daily(self, symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> list[dict[str, Any]]:
-            _ = (symbol, from_date, to_date, is_index, user_id)
-            return [{"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000} for i in range(40)]
+    async def _simple_daily(symbol: str, *, from_date: str, to_date: str, is_index: bool = False, user_id: str = "") -> tuple[list[dict[str, Any]], str, bool]:
+        _ = (symbol, from_date, to_date, is_index, user_id)
+        return [{"date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(), "close": 100.0 + i, "high": 101.0 + i, "low": 99.0 + i, "volume": 1000} for i in range(40)], "yfinance", False
+
+    _simple_prov.get_snapshots.side_effect = _simple_snaps
+    _simple_prov.get_daily_with_source.side_effect = _simple_daily
 
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",
-        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_SimpleProvider(), "yfinance", True)),
+        create_autospec(metrics_mod._resolve_provider_and_key, return_value=(_simple_prov, "yfinance", True)),
     )
 
     fx_mode = {"mode": "empty"}
@@ -2042,21 +2056,25 @@ async def test_slot_queue_timeout_keeps_pending_without_cooldown_while_issued_fa
         to_date: str,
         is_index: bool = False,
         user_id: str = "",
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], str, bool]:
         _ = (symbol, from_date, to_date, is_index, user_id)
-        return [
-            {
-                "date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(),
-                "close": 100.0 + i,
-                "high": 101.0 + i,
-                "low": 99.0 + i,
-                "volume": 1000,
-            }
-            for i in range(40)
-        ]
+        return (
+            [
+                {
+                    "date": (date(2026, 1, 2) + timedelta(days=i)).isoformat(),
+                    "close": 100.0 + i,
+                    "high": 101.0 + i,
+                    "low": 99.0 + i,
+                    "volume": 1000,
+                }
+                for i in range(40)
+            ],
+            "yfinance",
+            False,
+        )
 
     fake_provider.get_snapshots.side_effect = _get_snapshots
-    fake_provider.get_daily.side_effect = _get_daily
+    fake_provider.get_daily_with_source.side_effect = _get_daily
     monkeypatch.setattr(
         metrics_mod,
         "_resolve_provider_and_key",

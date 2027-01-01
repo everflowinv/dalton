@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
-import { shortMonthDay, shortWeekday } from '@/lib/format';
+import { localDayStart, shortMonthDay, shortWeekday } from '@/lib/format';
 import { localDateStr } from '@/lib/utils';
 import { CalendarDays } from 'lucide-react';
 import { SwapCell } from '@/components/ui/crossfade';
@@ -27,7 +27,7 @@ import { RowAttachButton } from '../../components/RowAttachButton';
 import { WidgetCardMeta } from '../framework/widgetCardSlots';
 import type { WidgetRenderProps } from '../types';
 
-type EarningsConfig = { window?: '1w' | '2w' | '1m'; tickers?: 'all' | 'portfolio' };
+type EarningsConfig = { window?: '1w' | '2w' | '1m' };
 
 interface EarningsEntry {
   symbol: string;
@@ -66,22 +66,19 @@ function toDate(dateStr: string): Date {
 }
 
 function bucketFor(dateStr: string, now: number): BucketKey {
-  const today = new Date(now);
-  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   const d = toDate(dateStr).getTime();
-  const dayMs = 86_400_000;
-  if (d >= startOfToday && d < startOfToday + dayMs) return 'today';
-  if (d >= startOfToday + dayMs && d < startOfToday + 2 * dayMs) return 'tomorrow';
-  if (d >= startOfToday + 2 * dayMs && d < startOfToday + 7 * dayMs) return 'week';
-  if (d >= startOfToday + 7 * dayMs && d < startOfToday + 14 * dayMs) return 'next';
+  const from = (days: number) => localDayStart(now, days);
+  if (d >= from(0) && d < from(1)) return 'today';
+  if (d >= from(1) && d < from(2)) return 'tomorrow';
+  if (d >= from(2) && d < from(7)) return 'week';
+  if (d >= from(7) && d < from(14)) return 'next';
   return 'later';
 }
 
 
-function formatDateRight(dateStr: string, bucket: BucketKey, locale: string): string {
+/** A row's date as the list says it; today and tomorrow go by their group's name. */
+function formatDateRight(dateStr: string, bucket: 'week' | 'next' | 'later', locale: string): string {
   const d = toDate(dateStr);
-  if (bucket === 'today') return 'Today';
-  if (bucket === 'tomorrow') return 'Tomorrow';
   if (Number.isNaN(d.getTime())) return '';
   if (bucket === 'week') return shortWeekday(d, locale);
   return shortMonthDay(d, locale);
@@ -100,7 +97,6 @@ function epsOf(item: EarningsEntry): number | null {
 
 // What the card shows, so an attached calendar or row tells the agent the same.
 function serializeEarningsToMarkdown(items: EarningsEntry[]): string {
-  if (!items.length) return '_no upcoming earnings in window_';
   return serializeRowsToMarkdown(
     items.map((item) => ({ ...item, session: sessionOf(item) ?? '', eps: epsOf(item) })),
     [
@@ -128,18 +124,12 @@ function EarningsRow({
 }) {
   const { t } = useTranslation();
   const locale = useLocale();
-  // formatDateRight returns 'Today'/'Tomorrow' fallthrough or the locale's
-  // weekday/short-month string. Translate the today/tomorrow shortcuts so
-  // they swap with locale; the others come from native Intl.DateTimeFormat.
-  const raw = formatDateRight(item.date, bucket, locale);
   // DALTON-HOOK(user-coverage): the 90-day view swaps the bucket label for the date.
   const label = showDate
     ? shortMonthDay(toDate(item.date), locale)
-    : raw === 'Today'
-      ? t('dashboard:widgets.earningsCalendar.bucket_today')
-      : raw === 'Tomorrow'
-        ? t('dashboard:widgets.earningsCalendar.bucket_tomorrow')
-        : raw;
+    : bucket === 'today' || bucket === 'tomorrow'
+      ? t(BUCKET_KEY[bucket])
+      : formatDateRight(item.date, bucket, locale);
   const session = sessionOf(item);
   const eps = epsOf(item);
   return (
@@ -179,7 +169,7 @@ function EarningsCalendarWidget({ instance }: WidgetRenderProps<EarningsConfig>)
   // date string does.
   const now = useNow();
   const todayStr = localDateStr(now);
-  const toStr = localDateStr(now + windowDays * 86_400_000);
+  const toStr = localDateStr(localDayStart(now, windowDays));
 
   // Market scope keeps the window-based calendar query; "mine" reads the
   // user's coverage calendar through its own user-isolated cache key
@@ -438,7 +428,7 @@ registerWidget<EarningsConfig>({
   category: 'intel',
   icon: CalendarDays,
   component: EarningsCalendarWidget,
-  defaultConfig: { window: '2w', tickers: 'all' },
+  defaultConfig: { window: '2w' },
   configSchema: EarningsConfigSchema,
   defaultSize: { w: 4, h: 16 },
   minSize: { w: 3, h: 6 },

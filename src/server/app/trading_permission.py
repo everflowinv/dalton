@@ -10,14 +10,13 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 # DALTON-HOOK(hide-trading): database trading_permission helpers unused since endpoint is locked to NO_TRADING
 from src.server.services.trading_permission import (
-    DEFAULT_TRADING_PERMISSION,
     TRADING_AGREEMENT_VERSION,
+    RationaleRule,
     TradingPermission,
-    effective_permission,
 )
 from src.server.utils.api import CurrentUserId, handle_api_exceptions
 
@@ -27,7 +26,13 @@ router = APIRouter(prefix="/api/v1", tags=["Users"])
 
 
 class TradingPermissionResponse(BaseModel):
+    #: The level for real money, instructions staged at a brokerage included.
     level: TradingPermission
+    #: The level for orders in a brokerage's simulated account.
+    paper_level: TradingPermission
+    #: Whether a real-money order says what it rests on, and a paper one.
+    rationale_rule: RationaleRule
+    paper_rationale_rule: RationaleRule
     #: The agreement a client must send back to choose a level that needs one.
     agreement_version: int = TRADING_AGREEMENT_VERSION
     agreed_at: Optional[datetime] = None
@@ -35,22 +40,20 @@ class TradingPermissionResponse(BaseModel):
 
 
 class TradingPermissionUpdate(BaseModel):
-    level: TradingPermission
-    #: Required, and must be the current version, for a level that skips
-    #: approval; ignored for one that asks.
+    #: Any of the four; one left out stays as it is.
+    level: Optional[TradingPermission] = None
+    paper_level: Optional[TradingPermission] = None
+    rationale_rule: Optional[RationaleRule] = None
+    paper_rationale_rule: Optional[RationaleRule] = None
+    #: Required, and must be the current version, for a live level that lets
+    #: an order out with no approval of its own; ignored for one that asks.
     agreement_version: Optional[int] = None
 
-
-def _response(row: dict | None) -> TradingPermissionResponse:
-    if row is None:
-        return TradingPermissionResponse(level=DEFAULT_TRADING_PERMISSION)
-    level = effective_permission(row["level"], row["agreement_version"])
-    return TradingPermissionResponse(
-        level=level,
-        # A stale acceptance granted nothing, so it is not shown as agreed.
-        agreed_at=row["agreed_at"] if level.needs_agreement else None,
-        updated_at=row["updated_at"],
-    )
+    @model_validator(mode="after")
+    def _names_a_change(self) -> "TradingPermissionUpdate":
+        if not (self.level or self.paper_level or self.rationale_rule or self.paper_rationale_rule):
+            raise ValueError("name a level, a paper_level, a rationale_rule or a paper_rationale_rule")
+        return self
 
 
 @router.get(
@@ -59,7 +62,12 @@ def _response(row: dict | None) -> TradingPermissionResponse:
 @handle_api_exceptions("get trading permission", logger)
 async def get_trading_permission(user_id: CurrentUserId):
     # DALTON-HOOK(hide-trading): always return strictest permission level (no_trading)
-    return TradingPermissionResponse(level=TradingPermission.NO_TRADING)
+    return TradingPermissionResponse(
+        level=TradingPermission.NO_TRADING,
+        paper_level=TradingPermission.NO_TRADING,
+        rationale_rule=RationaleRule.OFF,
+        paper_rationale_rule=RationaleRule.OFF,
+    )
 
 
 @router.put(

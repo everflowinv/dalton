@@ -57,6 +57,14 @@ sandbox:
     # effective docker idle threshold from 50 min (3600 - 600) to 60 min.
     # Pin auto_stop_interval to 3000s so WorkspaceManager keeps the 50 min limit.
     auto_stop_interval: 3000
+  # Pin the default (balanced) idle_stop profile so production Docker computers
+  # keep their 50-minute (3000s) idle stop threshold across unattended, warm, and
+  # inactive stays instead of dropping to upstream's 300/300/1200s defaults.
+  idle_stop:
+    balanced:
+      unattended: 3000
+      warm: 3000
+      inactive: 3000
   daytona:
     # Used by WorkspaceManager to derive idle auto-stop threshold (2400 - 600 = 1800s = 30 min)
     auto_stop_interval: 2400

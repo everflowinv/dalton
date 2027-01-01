@@ -6,7 +6,6 @@ personal one, as far as the workspace's managers allow
 holder's organization, as its visitors are (members of it only, never
 anyone)."""
 
-import json
 from datetime import datetime, timezone
 from typing import Annotated  # DALTON-HOOK(share-redaction)
 
@@ -32,6 +31,7 @@ from src.server.database.conversation import (
     get_thread_by_id,
     update_thread_sharing,  # noqa: F401
 )
+from src.server.database.conversation.thread_reach import share_permissions
 from src.server.database.shared_workspaces import is_holder
 from src.server.models.bot import conversation_bot_id
 from src.server.services import activity
@@ -90,15 +90,9 @@ async def _require_internal_for_share_files(user_id: str | None) -> None:
 # =============================================================================
 
 
-def _perms(perms) -> dict:
-    if isinstance(perms, str):
-        perms = json.loads(perms)
-    return perms if isinstance(perms, dict) else {}
-
-
 def _share_flags(perms) -> dict[str, bool]:
     """What a link lets a visitor do, its yes-or-no permissions only."""
-    return {k: v for k, v in _perms(perms).items() if isinstance(v, bool)}
+    return {k: v for k, v in share_permissions(perms).items() if isinstance(v, bool)}
 
 
 def _record_share_change(
@@ -116,8 +110,8 @@ def _record_share_change(
     elif was_on and not is_on:
         action, detail = Action.THREAD_LINK_OFF, after
     elif is_on:
-        before_perms = _perms(thread.get("share_permissions"))
-        after_perms = _perms(updated.get("share_permissions"))
+        before_perms = share_permissions(thread.get("share_permissions"))
+        after_perms = share_permissions(updated.get("share_permissions"))
         before = _share_flags(before_perms)
         detail = {k: v for k, v in after.items() if before.get(k, False) != v}
         # The folder a link opens is a path, so only that it moved is kept.
@@ -189,7 +183,6 @@ async def update_thread_share(
                 "message": "A workspace bot's conversation can't be shared by link.",
             },
         )
-
     # DALTON-HOOK(colleague-dispatch): public thread sharing requires owning both thread and workspace
     if _is_multiuser_auth_active():
         ws_owner = thread.get("workspace_owner_id")
@@ -207,9 +200,7 @@ async def update_thread_share(
         kwargs["shared_at"] = datetime.now(timezone.utc)
 
     # Merge permissions: start from existing, overlay provided fields
-    existing_perms = thread.get("share_permissions") or {}
-    if isinstance(existing_perms, str):
-        existing_perms = json.loads(existing_perms)
+    existing_perms = share_permissions(thread.get("share_permissions"))
 
     # DALTON-HOOK(share-redaction): merge permissions, enforce internal/public file rules, atomically update & warm/summarize
     from src.dalton.share_redaction import apply_share_update_request
@@ -230,8 +221,8 @@ async def update_thread_share(
         is_shared=updated["is_shared"],
         share_token=share_token if updated["is_shared"] else None,
         share_url=f"/s/{share_token}" if updated["is_shared"] and share_token else None,
-        permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
-        audiences=await offered(owner_id, thread_audience(_perms(perms))),
+        permissions=SharePermissions(**perms),
+        audiences=await offered(owner_id, thread_audience(perms)),
         redaction_summary=ShareRedactionSummary(**summary_dict) if summary_dict is not None else None,
         has_personal_integration_data=has_personal,
     )
@@ -259,9 +250,7 @@ async def get_thread_share(
 
     share_token = thread.get("share_token")
     is_shared = thread.get("is_shared", False)
-    perms = thread.get("share_permissions") or {}
-    if isinstance(perms, str):
-        perms = json.loads(perms)
+    perms = share_permissions(thread.get("share_permissions"))
 
     # DALTON-HOOK(share-redaction): normalize stored permissions & load DB-only summary only when requested
     from src.dalton.share_redaction import maybe_summarize_thread_share_redaction, normalize_merged_share_permissions
@@ -279,8 +268,8 @@ async def get_thread_share(
         is_shared=is_shared,
         share_token=share_token if is_shared else None,
         share_url=f"/s/{share_token}" if is_shared and share_token else None,
-        permissions=SharePermissions(**(perms if isinstance(perms, dict) else {})),
-        audiences=await offered(owner_id, thread_audience(_perms(perms))),
+        permissions=SharePermissions(**perms),
+        audiences=await offered(owner_id, thread_audience(perms)),
         redaction_summary=summary_obj,
         has_personal_integration_data=has_personal,
     )

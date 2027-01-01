@@ -1178,12 +1178,12 @@ async def test_resilience_middleware_sync_path_schedules_background_task_without
         jitter=False,
     )
 
-    def _sync_fail(_req: Any) -> ModelResponse:
+    async def _sync_fail(_req: Any) -> ModelResponse:
         raise ban_exc
 
     run_spy = create_autospec(
         asyncio.run,
-        side_effect=AssertionError("sync path must never call asyncio.run"),
+        side_effect=AssertionError("middleware path must never call asyncio.run"),
     )
     monkeypatch.setattr(asyncio, "run", run_spy)
 
@@ -1193,7 +1193,7 @@ async def test_resilience_middleware_sync_path_schedules_background_task_without
         patch.object(ch, "send_model_unavailable_alert", autospec=True, return_value=True) as alert_mock,
     ):
         with pytest.raises(AntigravityApiError) as exc_info:
-            mw.wrap_model_call(_make_model_request(ag_client), _sync_fail)
+            await mw.awrap_model_call(_make_model_request(ag_client), _sync_fail)
         if ch._BACKGROUND_HEALTH_TASKS:
             await asyncio.gather(*list(ch._BACKGROUND_HEALTH_TASKS))
 

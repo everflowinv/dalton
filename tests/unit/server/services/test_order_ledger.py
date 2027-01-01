@@ -11,9 +11,11 @@ Account ids are invented; a fixture never carries a real one.
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -67,6 +69,38 @@ STAGE_ARGS = {
 STAGED = '{"id":"4417","url":"https://www.example.com/sso/resolver#/orders"}'
 
 PARENT_ATTEMPT = "22222222-2222-2222-2222-222222222222"
+
+
+@pytest.fixture(autouse=True)
+def standing(monkeypatch) -> dict[str, Any]:
+    """The connection's row as the proposal reads it, in a transaction of its
+    own with nothing behind it; a test changes what it holds."""
+    row: dict[str, Any] = {}
+
+    class _Conn:
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+        @asynccontextmanager
+        async def cursor(self, **_kwargs: Any):
+            yield self
+
+    @asynccontextmanager
+    async def _connection(conn: Any = None):
+        yield _Conn()
+
+    async def _lock(cur: Any, user_id: str) -> None:
+        return None
+
+    async def _catalog(user_id: str, name: str, *, conn: Any = None) -> dict[str, Any]:
+        return row
+
+    monkeypatch.setattr(module, "get_db_connection", _connection)
+    monkeypatch.setattr(module, "lock_order_approval", _lock)
+    monkeypatch.setattr(module, "find_attempt_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(module, "get_catalog_server", _catalog)
+    return row
 
 
 def _row(
@@ -576,6 +610,8 @@ async def test_an_amend_is_written_against_the_attempt_that_placed_the_order(
         module, "latest_attempt_for_vendor_order", latest_attempt_for_vendor_order
     )
     monkeypatch.setattr(module, "insert_attempt", insert_attempt)
+    # The stamp carries no schema to check the arguments against.
+    monkeypatch.setattr(module, "refuse_attempt", AsyncMock(return_value=None))
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
     stamp = {
         "server": "moomoo",
@@ -606,6 +642,8 @@ async def test_a_placement_names_no_order_and_so_has_no_parent(monkeypatch):
 
     monkeypatch.setattr(module, "latest_attempt_for_vendor_order", unreachable)
     monkeypatch.setattr(module, "insert_attempt", insert_attempt)
+    # The stamp carries no schema to check the arguments against.
+    monkeypatch.setattr(module, "refuse_attempt", AsyncMock(return_value=None))
     ledger = OrderAttemptLedger(user_id="u1", thread_id="t1")
     stamp = {
         "server": "moomoo",
@@ -644,8 +682,12 @@ class _ChainDb:
             "complete_attempt",
             "latest_attempt_for_vendor_order",
             "latest_attempt_for_confirm_token",
+            "find_attempt_id",
         ):
             monkeypatch.setattr(module, name, getattr(self, name))
+
+    async def find_attempt_id(self, *_key: Any, conn=None) -> str | None:
+        return None
 
     async def insert_attempt(self, **kwargs: Any) -> dict[str, Any]:
         attempt_id = f"00000000-0000-4000-8000-{len(self.rows) + 1:012d}"
@@ -958,7 +1000,7 @@ def test_unresolved_mode_survives_storage_without_changing_legacy_records():
 @pytest.mark.parametrize("detail", ["match", "wrong_id", "timeout"])
 async def test_immediate_fill_details_cannot_replace_the_placement(monkeypatch, detail):
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import Mock
 
     from src.server.services.orders import status_read
 

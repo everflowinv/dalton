@@ -31,17 +31,6 @@ def task_stream_key(thread_id: str, task_id: str) -> str:
     return f"subagent:stream:{thread_id}:{task_id}"
 
 
-def task_meta_key(thread_id: str, task_id: str) -> str:
-    """Write-only counter hash, no longer written by this release.
-
-    LEGACY_META_COMPAT — retained so the terminal stamp and the resume cleanup
-    still reach hashes a previous-release worker created during a rolling
-    deploy. Grep that tag for every site that goes with it; the removal
-    checklist lives in ``stream_retention_sweep``.
-    """
-    return f"subagent:events:meta:{thread_id}:{task_id}"
-
-
 def run_stream_key(thread_id: str, task_run_id: str) -> str:
     return f"subagent:stream:{thread_id}:{task_run_id}"
 
@@ -114,7 +103,6 @@ async def stamp_task_retention(
     ttl = get_redis_ttl_workflow_events()
     async with cache.client.pipeline(transaction=False) as pipe:
         pipe.expire(task_stream_key(thread_id, task_id), ttl, nx=True)
-        pipe.expire(task_meta_key(thread_id, task_id), ttl, nx=True)
         if task_run_id:
             pipe.expire(run_stream_key(thread_id, task_run_id), ttl, nx=True)
         if timeout is not None:
@@ -290,10 +278,7 @@ async def spill_task_records(
             get_max_stream_bytes_per_run,
             is_subagent_event_redis_spill_enabled,
         )
-    except Exception:
-        return
 
-    try:
         if not is_subagent_event_redis_spill_enabled():
             return
     except Exception:
@@ -705,7 +690,7 @@ async def append_task_sentinel(thread_id: str, task: "BackgroundTask") -> None:
     # released and a queued content spill will write its XADD *after* the
     # sentinel — at which point the consumer has already exited on the
     # sentinel and that late event is lost. Best-effort by design; the
-    # sub-500-ms window makes it astronomically unlikely under normal
+    # millisecond acks of a healthy Redis make it very unlikely under normal
     # load, and the fallback (``terminal_check`` closes the stream once
     # the asyncio task finishes) still fires on the next BLOCK timeout.
     try:

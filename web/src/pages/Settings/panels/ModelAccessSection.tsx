@@ -26,6 +26,7 @@ import { useConfiguredProviders, type ConfiguredProvider } from '@/hooks/useConf
 import { useClaudeCodeSetup, useClaudeCodeStatus } from '@/hooks/useClaudeCode';
 import { useLocale } from '@/hooks/useLocale';
 import { useNow } from '@/hooks/useNow';
+import { useSubscriptionUsage } from '@/hooks/useSubscriptionUsage';
 import { useClaudeCodeCustody } from '@/hooks/useClaudeCodeCustody';
 import { useWorkspaceClaudeCode } from '@/hooks/useWorkspaceClaudeCode';
 import {
@@ -39,13 +40,12 @@ import { RemoveAccessDialog } from '@/components/modelAccess/RemoveAccessDialog'
 import { ClaudeCodeTokenSheet, ClaudeCodeTokenTitle, RemoveClaudeCodeTokenDialog } from '@/components/modelAccess/ClaudeCodeToken';
 import { linkedSheetAction, useClaudeCodeTokenRows } from '@/components/modelAccess/tokenLine';
 import type { SheetAction, TokenTarget } from '@/components/modelAccess/tokenTarget';
-import { planLabel } from '@/components/modelAccess/planLabel';
 import { regionTag } from '@/components/modelAccess/optionLabels';
-import { Group, StatusLabel, type AccessStatus } from '@/components/modelAccess/parts';
+import { Group, StatusLabel, type RowStatus } from '@/components/modelAccess/parts';
 import { UsageHeaderRow } from '@/components/modelAccess/PlanUsage';
 import { SUMMARY_WIDTHS, UsageTableContext, useUsageSteps } from '@/components/modelAccess/usageSteps';
 import { usePlanClock } from '@/hooks/useClaudeCodePlan';
-import { fullerWindow, limitDetail, rowLimit } from '@/lib/claudeCodePlan';
+import { fullerWindow, limitDetail, planWindows, rowLimit } from '@/lib/claudeCodePlan';
 import { cn } from '@/lib/utils';
 import { ProviderChoices } from '@/components/modelAccess/ProviderChoices';
 import { SubscriptionChoices } from '@/components/modelAccess/SubscriptionChoices';
@@ -63,8 +63,8 @@ import { useAccount } from '@/hooks/useAccount';
 import { allows, RULE } from '@/lib/accountRules';
 import { claudeCodeHeadline } from './modelAccess/claudeCodeHeadline';
 
-/** The Subscriptions card as a usage table, once Claude Code's row has a
- *  plan's use to show: its rows on one grid under a header row, stepping
+/** The Subscriptions card as a usage table, once Claude Code's row or
+ *  ChatGPT's has a plan's use to show: its rows on one grid under a header row, stepping
  *  down as the card narrows (`SUMMARY_WIDTHS`). */
 function SummaryTable({ on, children }: { on: boolean; children: React.ReactNode }) {
   const [table, setTable] = useState<HTMLDivElement | null>(null);
@@ -149,7 +149,7 @@ export function ModelAccessSection({
   const navigate = useNavigate();
   const sheetTitleId = useId();
   const { keyGroups, planGroups, localEntries, placeOf, optionFor } = useProviderCatalog();
-  const { providers, withdrawn, configuredSet, statusLoading, statusError } = useConfiguredProviders(scope === 'all' ? undefined : { scope }); // DALTON-HOOK(personal-credentials)
+  const { providers, withdrawn, configuredSet, isLoading: accessLoading, statusLoading, statusError } = useConfiguredProviders(scope === 'all' ? undefined : { scope }); // DALTON-HOOK(personal-credentials)
   // DALTON-HOOK(team-credentials): team-shared credentials hint; only PM
   // users may write them (connect, keys, base URLs) — the server refuses
   // everyone else, the UI just does not offer the buttons.
@@ -278,12 +278,21 @@ export function ModelAccessSection({
     }
   })();
 
-  const subscriptionDetail = (p: ConfiguredProvider) =>
-    [p.email || p.account_id, planLabel(p.provider, p.plan_type)].filter(Boolean).join(' · ') || null;
+  // How much of the ChatGPT plan is used, which its row shows as Claude Code's
+  // does, naming the limit in place of the account once one holds it.
+  const clock = usePlanClock();
+  const chatgpt = useSubscriptionUsage('codex-oauth', { enabled: nativeOAuthEnabled, scope: scope === 'all' ? undefined : scope }).data; // DALTON-HOOK(standalone-core) // DALTON-HOOK(personal-credentials)
+  const chatgptUse = chatgpt && planWindows(chatgpt, clock.now).length > 0
+    ? { maker: 'chatgpt' as const, plan: chatgpt, limit: rowLimit(chatgpt, clock.now) } : null;
+  const planUseOf = (p: ConfiguredProvider) => (p.provider === 'codex-oauth' && p.state === 'connected' ? chatgptUse : null);
+
+  const subscriptionDetail = (p: ConfiguredProvider) => {
+    const limit = planUseOf(p)?.limit;
+    return limit ? limitDetail(t, limit, clock) : p.email || p.account_id;
+  };
 
   // The token whose plan Claude Code's row shows: of those that work and
   // reported use, the one nearest a limit, a limit held first.
-  const clock = usePlanClock();
   const summary = claudeCodeConnected(setup) ? [
     ...setup.computers.filter((c) => computerTokenWorks(c, now)).map((c) => ({ name: c.name, email: c.email, plan: c.plan })),
     ...(claudeCode.runsHere && claudeCode.state !== 'rejected'
@@ -291,7 +300,7 @@ export function ModelAccessSection({
   ].flatMap(({ plan, ...who }) => {
     const limit = rowLimit(plan, clock.now);
     const fuller = fullerWindow(plan, clock.now);
-    return plan && (limit || fuller) ? [{ ...who, plan, limit, used: fuller?.used ?? 0 }] : [];
+    return plan && (limit || fuller) ? [{ ...who, maker: 'claude' as const, plan, limit, used: fuller?.used ?? 0 }] : [];
   }).sort((a, b) => Number(!!b.limit) - Number(!!a.limit) || b.used - a.used)[0] ?? null : null;
 
   /** What Claude Code's row says: the account, or the limit it is held at,
@@ -316,8 +325,8 @@ export function ModelAccessSection({
 
   const claudeCodeOffered = !!setup || setupUnread;
 
-  const rowStatus = (p: ConfiguredProvider): AccessStatus =>
-    p.state === 'needs_reauth' ? 'needs_reauth' : 'connected';
+  const rowStatus = (p: ConfiguredProvider): RowStatus =>
+    p.state === 'needs_reauth' ? 'needs_reauth' : planUseOf(p)?.limit ? 'limit_reached' : 'connected';
 
   if (teamCredsPending) {
     return (
@@ -332,6 +341,7 @@ export function ModelAccessSection({
   const rowBadge = createPersonalRowBadge(accessView.isPersonalMode, t);
   const showClaudeCodeRow = showPersonalClaudeCode && (setup?.on || tokenRows.length > 0 || (setupUnread && claudeCode.enabled && ownSubscriptions));
   const personalState = resolvePersonalSectionState({ isPersonalMode: accessView.isPersonalMode, showSubscriptionsGroup: accessView.showSubscriptionsGroup, subscriptionRowCount: subscriptionRows.length, showClaudeCodeRow, keyRowCount: keyRows.length, withdrawnCount: withdrawn.length });
+  const showUsageTable = (!!summary && showPersonalClaudeCode) || (accessView.showSubscriptionRows && subscriptionRows.some((p) => p.provider === 'codex-oauth' && p.state === 'connected') && !!chatgptUse); // DALTON-HOOK(personal-credentials)
 
   return (
     <PersonalAccessScopeWrapper enabled={accessView.isPersonalMode}>
@@ -374,10 +384,10 @@ export function ModelAccessSection({
 
       {/* DALTON-HOOK(standalone-core): hide Subscriptions group when native_oauth_sync is off */}
       {personalState.showSubs && (
-      <SummaryTable on={!!summary && showPersonalClaudeCode}>
-      <Group subgrid={!!summary && showPersonalClaudeCode} title={t('models:modelAccess.subscriptions')} empty={statusLoading ? '' : statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
+      <SummaryTable on={showUsageTable}>
+      <Group subgrid={showUsageTable} title={t('models:modelAccess.subscriptions')} loading={accessLoading} empty={statusError ? t('models:modelAccess.status.unknownLong') : t('models:modelAccess.noneSubscriptions')}>
         {[
-          ...(showPersonalClaudeCode && summary ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
+          ...(showUsageTable ? [<UsageHeaderRow key="header" first={t('models:claudeCodePlan.table.account')} />] : []),
           ...(accessView.showSubscriptionRows ? subscriptionRows.map((p) => p.access_type === 'coding_plan' ? (
             <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
           ) : (
@@ -385,8 +395,10 @@ export function ModelAccessSection({
               key={p.provider}
               provider={p.provider}
               name={nameOf(p)}
+              tag={p.plan_name}
               badge={rowBadge}
               detail={subscriptionDetail(p)}
+              use={planUseOf(p)}
               notice={composePersonalSubscriptionNotice(t, accessView.isPersonalMode, p, null)} // DALTON-HOOK(personal-credentials)
               /* DALTON-HOOK(team-credentials): a member cannot reconnect a team-managed provider */
               status={ownSubscriptions ? rowStatus(p) : 'not_allowed'}
@@ -406,8 +418,7 @@ export function ModelAccessSection({
               badge={rowBadge}
               detail={claudeCodeDetail()}
               wrapDetail={!summary}
-              plan={summary?.plan}
-              limited={!!summary?.limit}
+              use={summary}
               status={!ownSubscriptions ? 'not_allowed' : summary?.limit ? 'limit_reached' : setup?.on ? CLAUDE_CODE_SETUP_STATUS[setup.state] : setupUnread ? 'unknown' : 'off'}
               action={(
                 <Button type="button" variant="ghost" size="sm" className="tap-target" onClick={() => setSheet({ kind: 'claude-code' })}>
@@ -432,7 +443,7 @@ export function ModelAccessSection({
 
       {/* DALTON-HOOK(personal-credentials): scope-gated API keys & personal badge */}
       {accessView.showApiKeysGroup && personalState.showKeys && (
-        <Group title={t('models:modelAccess.apiKeys')} empty={t('models:modelAccess.noneKeys')}>
+        <Group title={t('models:modelAccess.apiKeys')} loading={accessLoading} empty={t('models:modelAccess.noneKeys')}>
           {[
             ...keyRows.map((p) => (
               <KeyRow key={p.provider} p={p} place={placeOf(p.provider)} onManage={() => manage(p.provider)} notAllowed={!ownKeys} badge={rowBadge} />
@@ -462,7 +473,7 @@ export function ModelAccessSection({
 
       {/* DALTON-HOOK(personal-credentials): scope-gated local servers group */}
       {accessView.showLocalServersGroup && (
-        <Group title={t('models:modelAccess.localServers')} empty={t('models:modelAccess.noneLocal')}>
+        <Group title={t('models:modelAccess.localServers')} loading={accessLoading} empty={t('models:modelAccess.noneLocal')}>
           {localRows.map((p) => (
             <KeyRow key={p.provider} p={p} onManage={() => manage(p.provider)} notAllowed={!ownKeys} />
           ))}

@@ -373,7 +373,7 @@ async def test_staged_layers_registers_and_schedules_dm_chart_snapshots(monkeypa
     monkeypatch.setattr(cr_db, "finalize", _fake_finalize)
     monkeypatch.setattr(s, "end_job", end_job_mock)
     monkeypatch.setattr(s.jobs, "discard_jobs", _fake_discard)
-    monkeypatch.setattr(s, "_nudge_hook_drainer", lambda: None)
+    monkeypatch.setattr(s, "nudge", lambda: None)
     monkeypatch.setattr(s, "mirror_after_end", _fake_mirror)
     monkeypatch.setattr(ccs, "schedule_chart_snapshots_render", _fake_schedule_render)
     monkeypatch.setattr("langgraph.config.get_stream_writer", lambda: (lambda _evt: None))
@@ -465,7 +465,7 @@ async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized
     with (
         patch.object(s.cr_db, "finalize", new=AsyncMock(return_value=ended)),
         patch.object(s, "end_job", new=AsyncMock()) as end_job,
-        patch.object(s, "_nudge_hook_drainer"),
+        patch.object(s, "nudge"),
     ):
         out = await s.settle(row, Outcome("failed", "lost", up=False), s.GONE, None, None)
     assert out == ended
@@ -474,3 +474,25 @@ async def test_only_the_settle_that_ends_the_command_ends_its_progress(finalized
     else:
         # Another writer ended it, and ended its progress with it.
         end_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("over", "coverage", "holds"),
+    [
+        (timedelta(minutes=5), {}, True),
+        # Past its hour, the watcher gets a while to stop it, and no longer:
+        # one whose job no read reaches would hold the computer up for good.
+        (s.AFTER_TURN + s.STOP_OVERDUE - timedelta(minutes=1), {}, True),
+        (s.AFTER_TURN + s.STOP_OVERDUE + timedelta(minutes=1), {}, False),
+        (timedelta(hours=5), {"live": True}, True),
+    ],
+)
+async def test_a_command_holds_its_computer_only_while_something_will_end_it(over, coverage, holds):
+    thread = "33333333-3333-3333-3333-333333333333"
+    row = {"conversation_thread_id": thread, "handed_off_at": datetime.now(timezone.utc) - over}
+    with (
+        patch.object(s.cr_db, "running_on", AsyncMock(return_value=[row])),
+        patch.object(s.cr_db, "thread_coverage", AsyncMock(return_value={thread: coverage})),
+    ):
+        assert await s.command_holds("computer-1") is holds

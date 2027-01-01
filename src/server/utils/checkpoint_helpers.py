@@ -7,15 +7,15 @@ patterns used across workflow endpoints.
 import asyncio
 import logging
 from collections import defaultdict
-from contextlib import AsyncExitStack, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
-from functools import wraps
-from typing import TYPE_CHECKING, Any, Callable, TypeVar
+from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from fastapi import HTTPException
 from langgraph.checkpoint.base import CheckpointTuple, writes_sort_key
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 from src.server import runtime
@@ -24,9 +24,6 @@ if TYPE_CHECKING:
     from src.server.database.runs.lifecycle import NewestCheckpoint
 
 _logger = logging.getLogger(__name__)
-
-# Type variable for decorated functions
-F = TypeVar("F", bound=Callable[..., Any])
 
 
 class CheckpointBranchTipNotFound(LookupError):
@@ -62,30 +59,6 @@ def build_checkpoint_config(
     if checkpoint_id:
         config["configurable"]["checkpoint_id"] = checkpoint_id
     return config
-
-
-def require_checkpointer(func: F) -> F:
-    """Decorator that ensures checkpointer is initialized before endpoint execution.
-
-    Raises HTTPException with status 500 if checkpointer is not available.
-
-    Usage:
-        @router.get("/endpoint")
-        @require_checkpointer
-        async def my_endpoint(...):
-            # checkpointer is guaranteed to exist here
-            ...
-    """
-    @wraps(func)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        if not runtime.checkpointer:
-            raise HTTPException(
-                status_code=500,
-                detail="Checkpointer not initialized"
-            )
-        return await func(*args, **kwargs)
-
-    return wrapper  # type: ignore[return-value]
 
 
 def get_checkpointer():
@@ -300,6 +273,25 @@ _BRANCH_TIP_SQL = """
 # ``move_no`` numbers them from the tip, so the first such checkpoint after a
 # row is the one whose ``move_no`` equals that row's ``moves_after``. ``child_*`` is the row after
 # it, for _answered_checkpoint_id.
+#
+# A settled message turn is stepped over: ``spans`` maps a turn's last
+# checkpoint to its first, as ``_settled_spans`` read them, and is only a hint
+# of where to look. The probe goes from one to the other when the rows between
+# prove the walk would: the first is a message, and every later row up to the
+# last is no message and has its parent between the first and itself. Parent
+# links from the last then only descend, never past the first, so they end at
+# it. No question or answer may lie between either, where one asked or
+# answered since would make a boundary. Anything else goes to the parent as
+# ever. A new kind of boundary needs its own test there. The rules above still
+# hold over a skipped span: the row its first checkpoint follows finds that
+# checkpoint, an ``input``, as its child and its next move. The rows are read
+# as one range, a few pages a turn, and the OFFSET keeps them a subquery of
+# the probe: as a join the planner overestimates them and compiles the query
+# for longer than it runs.
+#
+# ``idx < 0`` keeps ``marks`` inside the primary key: LangGraph stores both
+# channels at fixed negative places (``WRITES_IDX_MAP``), and without it the
+# read visits every write the thread made, tool results included.
 _BRANCH_BOUNDARIES_SQL = """
     WITH RECURSIVE branch AS (
         SELECT checkpoint_id, parent_checkpoint_id,
@@ -315,16 +307,39 @@ _BRANCH_BOUNDARIES_SQL = """
                    c.metadata->>'run_id' AS run_id
             FROM checkpoints c
             WHERE c.thread_id = %(thread_id)s AND c.checkpoint_ns = %(ns)s
-              AND c.checkpoint_id = b.parent_checkpoint_id
+              AND c.checkpoint_id = coalesce((
+                  SELECT i.checkpoint_id
+                  FROM checkpoints i
+                  WHERE i.thread_id = %(thread_id)s AND i.checkpoint_ns = %(ns)s
+                    AND i.checkpoint_id = %(spans)s::jsonb ->> b.checkpoint_id
+                    AND i.checkpoint_id < b.checkpoint_id
+                    AND i.metadata->>'source' = 'input'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM checkpoints x
+                        WHERE x.thread_id = %(thread_id)s AND x.checkpoint_ns = %(ns)s
+                          AND x.checkpoint_id > i.checkpoint_id
+                          AND x.checkpoint_id <= b.checkpoint_id
+                          AND (x.metadata->>'source' = 'input'
+                               OR x.parent_checkpoint_id IS NULL
+                               OR x.parent_checkpoint_id < i.checkpoint_id
+                               OR x.parent_checkpoint_id >= x.checkpoint_id)
+                        OFFSET 0
+                    )
+                    AND NOT EXISTS (
+                        SELECT 1 FROM marks k
+                        WHERE k.checkpoint_id > i.checkpoint_id
+                          AND k.checkpoint_id < b.checkpoint_id
+                    )
+              ), b.parent_checkpoint_id)
             LIMIT 1
         ) p
-    ), marks AS (
+    ), marks AS MATERIALIZED (
         SELECT checkpoint_id,
                bool_or(channel = '__resume__') AS resumed,
                bool_or(channel = '__interrupt__') AS interrupted
         FROM checkpoint_writes
         WHERE thread_id = %(thread_id)s AND checkpoint_ns = %(ns)s
-          AND channel IN ('__resume__', '__interrupt__')
+          AND channel IN ('__resume__', '__interrupt__') AND idx < 0
         GROUP BY checkpoint_id
     ), steps AS (
         SELECT b.checkpoint_id, b.parent_checkpoint_id, b.source, b.run_id,
@@ -345,7 +360,7 @@ _BRANCH_BOUNDARIES_SQL = """
                ) AS move_no
         FROM branch b LEFT JOIN marks m USING (checkpoint_id)
     ), bounds AS (
-        SELECT s.checkpoint_id, s.parent_checkpoint_id,
+        SELECT s.checkpoint_id, s.parent_checkpoint_id, s.interrupted,
                CASE WHEN s.resumed AND s.source IS DISTINCT FROM 'input'
                          AND s.child_source = 'loop'
                     THEN s.child_id END AS answered_checkpoint_id
@@ -361,7 +376,7 @@ _BRANCH_BOUNDARIES_SQL = """
                AND nxt.run_id IS DISTINCT FROM s.run_id)
     )
     SELECT b.checkpoint_id, b.parent_checkpoint_id, b.answered_checkpoint_id,
-           m.metadata
+           b.interrupted, m.metadata
     FROM bounds b CROSS JOIN LATERAL (
         SELECT c.metadata
         FROM checkpoints c
@@ -396,6 +411,31 @@ def _pick_tip(
     return requested if requested_exists else newest
 
 
+# How long the walk waits for its hints. A chat of 32,000 checkpoints is walked
+# in under a second without them, so waiting longer would cost more than it saves.
+_SPANS_WAIT_S = 2.0
+
+
+async def _settled_spans(thread_id: str) -> dict[str, str]:
+    """Each settled turn's last checkpoint to its first, from the turn slices.
+
+    Read apart from the walk, since the checkpoints may be in another database
+    (``MEMORY_DB_*``). They only shorten it, so a failed read costs time and
+    never the history.
+    """
+    from src.server.database.conversation import turn_slices as slices_db
+
+    try:
+        async with asyncio.timeout(_SPANS_WAIT_S):
+            return await slices_db.get_turn_spans(thread_id)
+    except Exception as e:
+        _logger.warning(
+            f"[CHECKPOINT] walking every checkpoint of thread {thread_id}, "
+            f"its turn slices could not be read: {e!r}"
+        )
+        return {}
+
+
 async def _walk_via_tables(
     checkpointer: AsyncPostgresSaver,
     thread_id: str,
@@ -416,6 +456,9 @@ async def _walk_via_tables(
     else:
         conn_ctx = nullcontext(conn_or_pool)  # caller-owned single connection
 
+    # Read before a checkpointer connection is held. Only the thread's own
+    # namespace has turns.
+    spans = {} if checkpoint_ns else await _settled_spans(thread_id)
     params = {"thread_id": thread_id, "ns": checkpoint_ns, "requested": requested}
     write_rows: list[dict[str, Any]] = []
     async with conn_ctx as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -430,13 +473,13 @@ async def _walk_via_tables(
         )
         if tip_id is None:
             return [], None
-        await cur.execute(_BRANCH_BOUNDARIES_SQL, {**params, "tip": tip_id})
+        await cur.execute(
+            _BRANCH_BOUNDARIES_SQL,
+            {**params, "tip": tip_id, "spans": Jsonb(spans)},
+        )
         rows = await cur.fetchall()
-        if rows:
-            await cur.execute(
-                _BOUNDARY_INTERRUPTS_SQL,
-                {**params, "ids": [r["checkpoint_id"] for r in rows]},
-            )
+        if asked := [r["checkpoint_id"] for r in rows if r["interrupted"]]:
+            await cur.execute(_BOUNDARY_INTERRUPTS_SQL, {**params, "ids": asked})
             write_rows = await cur.fetchall()
 
     writes_by_cp: dict[str, list[tuple[str, str, Any]]] = defaultdict(list)
@@ -690,6 +733,45 @@ _NEWEST_STEP_SQL = """
 """
 
 
+@asynccontextmanager
+async def _saver_cursor(checkpointer: AsyncPostgresSaver) -> AsyncIterator[Any]:
+    """A dict-row cursor on the saver's pool or its one connection."""
+    async with AsyncExitStack() as stack:
+        if isinstance(checkpointer.conn, AsyncConnectionPool):
+            conn = await stack.enter_async_context(checkpointer.conn.connection())
+        else:
+            # A run's fenced session installs its I/O mutex as the saver's
+            # lock, which every statement on that connection must hold.
+            await stack.enter_async_context(checkpointer.lock)
+            conn = checkpointer.conn
+        yield await stack.enter_async_context(conn.cursor(row_factory=dict_row))
+
+
+# ``alist`` asks the same with ``metadata @> ...``, whose estimate has Postgres
+# read and sort the thread's whole history. Newest first off the primary key,
+# a run that just ended is found in its first rows.
+_RUN_TAIL_SQL = """
+    SELECT checkpoint_id FROM checkpoints
+    WHERE thread_id = %(thread_id)s AND checkpoint_ns = ''
+      AND metadata->>'run_id' = %(run_id)s
+    ORDER BY checkpoint_id DESC
+    LIMIT 1
+"""
+
+
+async def run_tail_id(checkpointer: Any, thread_id: str, run_id: str) -> str | None:
+    """The newest checkpoint ``run_id`` saved in the thread, or None."""
+    if isinstance(checkpointer, AsyncPostgresSaver):
+        async with _saver_cursor(checkpointer) as cur:
+            await cur.execute(_RUN_TAIL_SQL, {"thread_id": thread_id, "run_id": run_id})
+            row = await cur.fetchone()
+        return row["checkpoint_id"] if row else None
+    config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+    async for step in checkpointer.alist(config, filter={"run_id": run_id}, limit=1):
+        return step.config["configurable"]["checkpoint_id"]
+    return None
+
+
 async def _newest_step(
     checkpointer: Any, thread_id: str, pointer: str
 ) -> tuple[bool, str | None, bool]:
@@ -697,15 +779,7 @@ async def _newest_step(
     run that wrote the step beneath its updates; and whether ``pointer`` is a
     checkpoint of the thread."""
     if isinstance(checkpointer, AsyncPostgresSaver):
-        async with AsyncExitStack() as stack:
-            if isinstance(checkpointer.conn, AsyncConnectionPool):
-                conn = await stack.enter_async_context(checkpointer.conn.connection())
-            else:
-                # A run's fenced session installs its I/O mutex as the saver's
-                # lock, which every statement on that connection must hold.
-                await stack.enter_async_context(checkpointer.lock)
-                conn = checkpointer.conn
-            cur = await stack.enter_async_context(conn.cursor(row_factory=dict_row))
+        async with _saver_cursor(checkpointer) as cur:
             await cur.execute(
                 _NEWEST_STEP_SQL, {"thread_id": thread_id, "pointer": pointer}
             )

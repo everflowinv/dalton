@@ -35,7 +35,15 @@ from src.config.features import is_feature_enabled_system  # DALTON-HOOK(drive-k
 from src.server import runtime
 from src.dalton.download_ticket import with_drive_download_ticket  # DALTON-HOOK(drive-download-ticket)
 from src.dalton.drive_support import reachable_signed_url, sends_parts_to_store  # DALTON-HOOK(drive-store-reach)
-from src.server.app.drive_http import Errors, actor, asked_part, etag_of, http_error, receive
+from src.server.app.drive_http import (
+    Errors,
+    actor,
+    asked_part,
+    etag_of,
+    http_error,
+    receive,
+    sliced_part,
+)
 from src.server.database import artifacts as artifacts_db
 from src.server.dependencies import cli_approval
 from src.server.dependencies.principal import Principal, require_scopes
@@ -79,6 +87,7 @@ from src.server.services.drive_page_grants import mint_page_grant
 from src.server.services.file_grants import seconds_left
 from src.server.services.shared_workspaces import access as shared_access
 from src.server.utils.api import CurrentUserId
+from src.server.utils.file_slices import SLICES_DESCRIPTION, requested_slices
 from src.server.utils.uploads import read_body
 from src.server.utils.http_headers import content_disposition
 
@@ -267,6 +276,7 @@ async def get_content(
     id: str | None = None,
     seq: int | None = Query(None, ge=1),
     download: bool = False,
+    slices: Annotated[str | None, Query(description=SLICES_DESCRIPTION)] = None,
 ) -> Response:
     """A file's bytes."""
     _one_of(path, id)
@@ -288,6 +298,9 @@ async def get_content(
     status, start, end = asked_part(request, headers, tag=found.sha256, size=found.size)
     if status == 304:
         return Response(status_code=status, headers=headers)
+    spans = requested_slices(slices, (start, end - 1)) if status == 206 else None
+    if spans is not None:
+        return await sliced_part(found, spans, media, headers)
     return StreamingResponse(
         drive.stream(found, start, end), status_code=status, media_type=media, headers=headers
     )

@@ -112,8 +112,8 @@ export function AccountPanel() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 aria-disabled:opacity-50"
+              size="compact"
+              className="aria-disabled:opacity-50"
               onClick={pickPhoto}
               aria-disabled={isUploadingAvatar}
             >
@@ -169,8 +169,7 @@ export function AccountPanel() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 gap-1.5"
+            size="compact"
             tone="danger"
             style={{ color: 'var(--color-loss)' }}
             onClick={() => setShowLogoutConfirm(true)}

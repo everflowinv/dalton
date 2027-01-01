@@ -350,6 +350,11 @@
     "errorUpstreamHeadline": "模型提供商返回错误",
     "errorUpstreamHeadlineStatus": "模型提供商返回错误 ({{status}})",
     "errorInternalHeadline": "服务内部出错",
+    "computerNotReady": {
+      "titleMac": "你的 Mac 无法启动",
+      "titleNamed": "{{name}} 无法启动",
+      "title": "这个工作区的电脑无法启动"
+    },
     "computerUnreachable": {
       "titleMac": "连不上你的 Mac",
       "titleNamed": "连不上 {{name}}",
@@ -846,7 +851,8 @@
       "handoff": "正在等待上一个模型写出摘要...",
       "brief": "正在把上下文交接给 {{model}}...",
       "briefNoModel": "正在把上下文交接给新模型...",
-      "other": "正在等待此对话上的当前操作完成..."
+      "other": "正在等待此对话上的当前操作完成...",
+      "move": "正在等待这台计算机完成迁移..."
     },
     "cliQueue": {
       "waiting_other": "正在等待 {{name}} 上的 Claude Code：那里已有 {{count}} 个 Agent 在运行。",

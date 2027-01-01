@@ -14,8 +14,13 @@ import React, { memo, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUser } from '@/hooks/useUser';
 import {
-  ChevronRight, Folder, FolderOpen, Pin,
-  ChevronsDown, MoreHorizontal, SquarePen, Users,
+  Folder,
+  FolderOpen,
+  Pin,
+  ChevronsDown,
+  MoreHorizontal,
+  SquarePen,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../../../components/ui/dropdown-menu';
@@ -24,6 +29,7 @@ import { isImeComposing } from '@/lib/ime';
 // DALTON-HOOK(colleague-dispatch): workspace & thread permission resolvers live in lib/dalton/navPermissions
 import { resolveNavWorkspacePermissions, useNavAccessContext } from '@/lib/dalton/navPermissions';
 import { Loader } from '@/components/ui/loader';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useWorkspaceLabel } from '@/hooks/useWorkspaceLabel';
 import { draftKeys, useWaitingDraft } from '@/lib/composerDrafts';
 import { DraftPencilIcon } from '@/components/ui/draft-mark';
@@ -46,7 +52,7 @@ import { threadStanding } from '@/lib/sharedThreads';
 import { SharedWorkspaceMenuItems, type SharedNavRow } from './sharedNavRows';
 import { useLoadMoreFocus } from './loadMoreFocus';
 import { ThreadTreeRow, type ThreadEntry } from './navThreadRow';
-import { CHEVRON_CLASS, UnseenMark } from './navRowMarks';
+import { UnseenMark } from './navRowMarks';
 import { THREAD_LIST_MAX } from '../utils/api/threads';
 
 export interface ThreadsData {
@@ -317,10 +323,7 @@ function WorkspaceTreeRowImpl({
                       instead of truncating around controls that are not showing. */}
                   <div className={isMobile ? `nav-panel-row-actions-mobile flex items-center gap-0.5 ${trailingMark ? '' : 'ml-auto '}shrink-0` : 'nav-panel-row-actions'}>
                     <span className="shrink-0 flex items-center">
-                      <ChevronRight
-                        className={`${CHEVRON_CLASS}${isExpanded ? ' rotate-90' : ''}`}
-                        style={{ color: 'var(--color-text-tertiary)' }}
-                      />
+                      <FoldArrow open={isExpanded} className="size-4 text-(--color-text-tertiary)" />
                     </span>
                     {/* Right-aligned row actions: new thread + options (pin / rename).
                         Hover-revealed on desktop, always shown on touch.

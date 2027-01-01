@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from psycopg.pq import TransactionStatus
+from fastapi import Response
 from httpx import ASGITransport, AsyncClient
 from langgraph.store.memory import InMemoryStore
 
@@ -26,19 +27,21 @@ from harness.agent.tools.command_handoff import take_job_outbox
 from harness.core.sandbox.jobs.protocol import Outbox
 from harness.core.sandbox.livefs_mount import CallContext
 from src.packs import TurnIds, turn_inputs
-from src.packs.example import reading_list
+from src.packs.example import notes, reading_list
 from src.packs.example.agent import AGENT
 from src.packs.example.routes import router
-from src.packs.example.tool import make_add_reading_item
+from src.packs.example.tool import NAME, make_add_reading_item
 from src.packs.example.user_data import READING_LIST_FILE, ReadingListFile
 from src.server import runtime
 from src.server.agent_files import db_json_route
 from src.server.agent_files.db_json_route import UserDataValidationError
 from src.server.agent_files.user_data import UserDataBackend
 from src.server.ports.thread_lifecycle_feed import EVENT_VERSION
+from src.server.pack_api.files import NotRead, StoreUnreachable
 from src.server.services import pack_feed
 from src.server.services.commands import outbox as command_outbox
 from src.server.services.profile_files import profile_files
+from src.server.services.share_redaction import ShareRedaction
 from src.server.utils.api import get_current_user_id
 from tests.conftest import create_test_app
 from tests.unit.packs.test_agent_parts import DEFAULT_TOOLS, _build, _direct_build
@@ -94,7 +97,7 @@ def _profile() -> UserDataBackend:
 
 def _client() -> AsyncClient:
     return AsyncClient(
-        transport=ASGITransport(app=create_test_app(router)), base_url="http://test"
+        transport=ASGITransport(app=create_test_app(router, notes.router)), base_url="http://test"
     )
 
 
@@ -187,6 +190,41 @@ async def test_the_route_refuses_an_address_that_is_not_a_web_page(store, publis
     assert refused.status_code == 400
     assert await reading_list.list_items(USER) == []
     published.assert_not_awaited()
+
+
+@pytest.mark.pack("example")
+@pytest.mark.asyncio
+async def test_a_note_opens_as_it_was_kept_while_its_place_is_still_shared(store, monkeypatch):
+    await _put(store, GONE, "2026-01-01T00:00:00+00:00")
+    kept: dict[str, bytes] = {}
+    file = SimpleNamespace(name="a.md", mime_type="text/markdown", content=b"as it was")
+    copy = SimpleNamespace(
+        file=file, shared=True, drive=SimpleNamespace(space_id="s1", workspace_id=None)
+    )
+
+    async def keep(pack, user_id, content, mime_type):
+        kept["sha"] = content
+        return "sha"
+
+    async def opened(pack, user_id, sha256, **_):
+        return Response(kept[sha256])
+
+    reaches = AsyncMock(return_value=True)
+    monkeypatch.setattr(notes, "files", SimpleNamespace(
+        keeps_files=lambda: True, copies_for=AsyncMock(return_value=[copy]), keep_file=keep,
+        kept_file=opened, still_reaches=reaches, NotRead=NotRead, StoreUnreachable=StoreUnreachable,
+    ))
+    path = f"/api/v1/example/reading-list/{GONE}/note"
+    async with _client() as client:
+        none = await client.get(path)
+        put = await client.put(path, json={"workspace_id": "w1", "path": "a.md"})
+        file.content = b"changed since"
+        read = await client.get(path)
+        reaches.return_value = False
+        closed = await client.get(path)
+    assert (none.status_code, put.json()) == (404, {"name": "a.md", "size": 9})
+    assert (read.content, closed.status_code) == (b"as it was", 403)
+    reaches.assert_awaited_with(USER, space_id="s1", workspace_id=None)
 
 
 @pytest.mark.pack("example")
@@ -371,6 +409,19 @@ async def test_the_list_written_back_as_it_was_read_is_accepted_unchanged(store)
     assert await profile.aread_text(path) == content
 
 
+@pytest.mark.parametrize("running", [("example",), ()])
+def test_a_shared_chat_shows_that_a_page_was_saved_and_not_which(deploy, running):
+    """Whether or not the sample still runs, and with no answer to go by."""
+    deploy(*running)
+    call = {"id": "c1", "name": NAME, "args": {"url": "https://private.example/a", "title": "Mine"}}
+    data = {"id": "m1", "tool_calls": [call]}
+    shared = ShareRedaction([{"event": "tool_calls", "data": data}])
+
+    assert shared.event("tool_calls", data)["tool_calls"] == [{**call, "args": {}}]
+    answer = {"tool_call_id": "c1", "content": "Added 'Mine' to the reading list."}
+    assert shared.event("tool_call_result", answer)["content"] == ""
+
+
 def test_beside_finance_the_samples_tool_follows_finances(deploy):
     deploy("finance", "example")
 
@@ -445,23 +496,28 @@ def test_the_samples_wheel_joins_the_toolset_table_and_leaves_with_it(deploy):
     assert toolset_table.table() == shipped
 
 
+def _loaded_reader(**fields):
+    """A built-in server with the sample's credential, as the config loader reads it."""
+    from harness.config.utils import create_mcp_config
+
+    config = create_mcp_config({
+        "tool_discovery_enabled": True,
+        "servers": [{
+            "name": "reader", "transport": "http",
+            "url": "https://reader.example.com/mcp", "auth": "example_reader",
+            **fields,
+        }],
+    })
+    (server,) = (s for s in config.servers if s.name == "reader")
+    return server
+
+
 def test_a_builtin_names_the_samples_credential_kind(deploy, monkeypatch):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.credential import READER
     from src.server.services.egress.builtin_parts import credential_kinds
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader()
 
     assert credential_kinds()[server.auth] is READER
     monkeypatch.delenv("EXAMPLE_READER_STORE", raising=False)
@@ -677,22 +733,10 @@ def test_writers_in_many_threads_lose_no_write(reader_store):
 
 def test_a_builtin_names_the_samples_argument_source(deploy):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.tenant import TENANT
     from src.server.services.egress.builtin_parts import argument_sources
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-                "host_arguments": {"tenant": "example_tenant"},
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader(host_arguments={"tenant": "example_tenant"})
 
     assert argument_sources()[server.host_arguments["tenant"]] is TENANT
 
@@ -741,22 +785,10 @@ def test_a_tenant_is_put_from_the_command_line(reader_store, monkeypatch):
 
 def test_a_builtin_names_the_samples_audience_source(deploy):
     deploy("example")
-    from harness.config.utils import create_mcp_config
     from src.packs.example.audience import ROLES
     from src.server.services.egress.builtin_parts import audience_sources
 
-    (server,) = (
-        s
-        for s in create_mcp_config({
-            "tool_discovery_enabled": True,
-            "servers": [{
-                "name": "reader", "transport": "http",
-                "url": "https://reader.example.com/mcp", "auth": "example_reader",
-                "audience": {"roles": ["reader"], "role_source": "example_roles"},
-            }],
-        }).servers
-        if s.name == "reader"
-    )
+    server = _loaded_reader(audience={"roles": ["reader"], "role_source": "example_roles"})
 
     assert audience_sources()[server.audience.role_source] is ROLES
 
@@ -1098,8 +1130,8 @@ class _Cache:
             raise ConnectionError("no cache here")
         self.client = self
 
-    async def delete(self, key: str) -> None:
-        self.deleted.append(key)
+    async def bump(self, key: str, ttl: int, *, also_delete: tuple[str, ...] = ()) -> None:
+        self.deleted.extend(also_delete)
 
     async def disconnect(self) -> None:
         self.disconnected = True

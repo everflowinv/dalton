@@ -43,7 +43,7 @@ const READY: SshReady = {
 async function openConnectPage() {
   renderWithProviders(<CreateComputerDialog onClose={() => {}} onSubmit={vi.fn()} busy={false} error={null} />);
   await userEvent.click(await screen.findByRole('radio', { name: flags.dalton ? /^Your own computer/ : /^Your machine \(SSH\)/ }));
-  await screen.findByTestId('ssh-preview-notice');
+  await screen.findByTestId('ssh-access-notice');
 }
 
 describe("a member's own computer in a Dalton build", () => {

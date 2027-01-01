@@ -84,6 +84,7 @@ class GuidepointTokenManager:
             "last_refresh_at": None,
             "post_refresh_search_ok_count": 0,
             "pending_post_refresh_search": False,
+            "login_rejected_at": None,
         }
         if not self.metrics_file.is_file():
             return default
@@ -99,6 +100,7 @@ class GuidepointTokenManager:
             "last_refresh_at": raw.get("last_refresh_at") if isinstance(raw.get("last_refresh_at"), str) else None,
             "post_refresh_search_ok_count": max(0, int(raw.get("post_refresh_search_ok_count", 0) or 0)),
             "pending_post_refresh_search": bool(raw.get("pending_post_refresh_search", False)),
+            "login_rejected_at": raw.get("login_rejected_at") if isinstance(raw.get("login_rejected_at"), str) else None,
         }
 
     def _save_refresh_metrics_atomic(self) -> None:
@@ -115,6 +117,8 @@ class GuidepointTokenManager:
             "last_refresh_at": self._refresh_metrics.get("last_refresh_at"),
             "post_refresh_search_ok_count": int(self._refresh_metrics.get("post_refresh_search_ok_count", 0)),
             "pending_post_refresh_search": bool(self._pending_post_refresh_search),
+            # When Guidepoint last refused the saved login; the host's ops check tells the administrators.
+            "login_rejected_at": self._refresh_metrics.get("login_rejected_at"),
         }
         try:
             os.fchmod(fd, 0o600)
@@ -302,10 +306,14 @@ class GuidepointTokenManager:
                 refreshed["obtained_at"] = now_ts
                 self._tokens.update(refreshed)
                 self._save_tokens_atomic_unlocked(self._tokens)
-            except Exception:
+            except Exception as exc:
                 self._refresh_metrics["refresh_error_count"] = (
                     int(self._refresh_metrics.get("refresh_error_count", 0)) + 1
                 )
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (400, 401, 403):
+                    self._refresh_metrics["login_rejected_at"] = datetime.fromtimestamp(
+                        now_ts, timezone.utc
+                    ).isoformat()
                 try:
                     self._save_refresh_metrics_atomic()
                 except OSError:
@@ -316,6 +324,7 @@ class GuidepointTokenManager:
                 int(self._refresh_metrics.get("refresh_success_count", 0)) + 1
             )
             self._refresh_metrics["last_refresh_at"] = refreshed_iso
+            self._refresh_metrics["login_rejected_at"] = None
             self._pending_post_refresh_search = True
             try:
                 self._save_refresh_metrics_atomic()

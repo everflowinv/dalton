@@ -10,7 +10,10 @@ const E2E_PORT = Number(process.env.E2E_PORT) || 5176;
 // flag some spec could flip.
 const E2E_AUTH_PORT = Number(process.env.E2E_AUTH_PORT) || 5177;
 // DALTON-HOOK(team-model-catalog): dedicated Dalton UI dev/preview server so isDaltonBuild is enabled for team-model-catalog E2E specs
-const E2E_DALTON_PORT = Number(process.env.E2E_DALTON_PORT) || 5178;
+const E2E_DALTON_PORT = Number(process.env.E2E_DALTON_PORT) || 5179;
+// The dialog gallery (dialogs-preview.html). A dev server has it beside the app;
+// a build of the app leaves it out, so on builds it has its own.
+const E2E_DIALOGS_PORT = Number(process.env.E2E_DIALOGS_PORT) || 5178;
 // The API origin both apps bake in. Nothing listens on it: each worker starts
 // its own mock server on the next ports up (E2E_MOCK_PORT + 1 + its parallel
 // index) and e2e/fixtures.js routes the page's API traffic there, so a checkout
@@ -40,6 +43,8 @@ if (process.env.E2E_PACKS !== undefined && process.env.E2E_PACKS !== 'none') {
 }
 const NO_PACKS = process.env.E2E_PACKS === 'none';
 const NO_PACKS_SPEC = /no-packs\.spec\.js/;
+const DIALOGS_SPEC = /dialog-gallery\.spec\.js/;
+const DIALOGS_BUILD = E2E_BUILD && !NO_PACKS;
 
 /**
  * Serves the app on `port`: the dev server, or a production build into
@@ -166,6 +171,12 @@ export default defineConfig({
         VITE_API_BASE_URL: `http://127.0.0.1:${E2E_MOCK_PORT}`,
       },
     }]),
+    ...(DIALOGS_BUILD ? [{
+      ...serve(E2E_DIALOGS_PORT, 'dist-e2e/dialogs', ' --config vite.dialogs.config.js'),
+      port: E2E_DIALOGS_PORT,
+      reuseExistingServer: false,
+      env: { VITE_HOST_MODE: 'oss' },
+    }] : []),
   ],
   projects: NO_PACKS
     ? [{ name: 'no-packs', testMatch: NO_PACKS_SPEC, use: { browserName: 'chromium' } }]
@@ -173,8 +184,13 @@ export default defineConfig({
       {
         name: 'chromium',
         // DALTON-HOOK(team-model-catalog): run team-model-catalog.spec.js under the dalton-catalog project where isDaltonBuild is enabled
-        testIgnore: [/auth-surface\..*\.spec\.js/, /team-model-catalog\.spec\.js/, NO_PACKS_SPEC],
+        testIgnore: [/auth-surface\..*\.spec\.js/, /team-model-catalog\.spec\.js/, NO_PACKS_SPEC, DIALOGS_SPEC],
         use: { browserName: 'chromium' },
+      },
+      {
+        name: 'dialogs',
+        testMatch: DIALOGS_SPEC,
+        use: { browserName: 'chromium', baseURL: `http://127.0.0.1:${DIALOGS_BUILD ? E2E_DIALOGS_PORT : E2E_PORT}` },
       },
       {
         name: 'auth-surface',

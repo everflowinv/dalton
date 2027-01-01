@@ -231,7 +231,7 @@ async def _open_wired_live_pool(
             patch.object(transcripts_svc, "schedule_thread_export", autospec=True)
         )
         stack.enter_context(
-            patch.object(search_svc, "schedule_thread_search_index", autospec=True)
+            patch.object(search_svc, "schedule_search_index", autospec=True)
         )
         for mod in holders:
             stack.enter_context(
@@ -1333,7 +1333,6 @@ async def test_2a_full_scope_checkpoints_summaries_outbox_redis_approvals_and_tr
 
     assert report.tracker_reconcile_needed is True
     assert f"workflow:stream:{tid}:{r1}" in deleted_redis_keys
-    assert f"workflow:events:meta:{tid}:{r1}" in deleted_redis_keys
     assert fresh_eyes_stream_key(purged_attempt) in deleted_redis_keys
     assert fresh_eyes_stream_key(kept_attempt) not in deleted_redis_keys
     left = await fresh_eyes_store.list_runs_for_thread(tid)

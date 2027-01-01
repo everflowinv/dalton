@@ -56,7 +56,10 @@ from src.server.services.computer_manager._providers import host_outage_of
 from src.server.services.computer_manager._sync_turn import wait_for_sync
 from src.server.services.account import refuse_machine_use
 from src.server.services.computer_manager._types import ComputerBinding
+from src.server.services.commands.settle import command_holds
+from src.server.services.computer_usage.causes import current_cause
 from src.server.services.computer_usage.events import note_stop_phases
+from src.server.services.idle_policy import use_now
 from src.server.services.own_machine_status import away_failure, mark_away, same_machine
 from src.server.services.ssh_computers import SSH_KIND
 from src.server.services.ssh_tunnel_reach import tunnel_of
@@ -146,7 +149,9 @@ class _JoinedStartStopping(RuntimeError):
 
 class _JoinedStartStarting(RuntimeError):
     """The same-worker start a Phase 2 joiner waited on opened the gate while
-    the row still read 'starting': its release gave up on a row lock."""
+    the row still read 'starting', its release having given up on a row lock,
+    or 'running' on a sandbox this worker does not hold: another worker took
+    the start over. Either way the row is waited on and acquired again."""
 
 
 def _stop_claim_recent(observed: datetime) -> bool:
@@ -170,6 +175,35 @@ class SessionLifecycleMixin:
         return await executor.has_active_tasks_for_computer(
             computer_id, workspace_id=workspace_id
         )
+
+    async def _record_use(self, computer_id: str) -> bool:
+        """Record what the running work's cause makes of a computer found up;
+        a start or a cold attach stamps itself. False when a stop took it."""
+        if current_cause() is None or attaching_only():
+            return True
+        if self._pending_lazy_start(computer_id):
+            # Up, but this worker's own start has yet to promote the row, so it
+            # reads starting: no stop took it, and only the start ends that.
+            await update_computer_activity(computer_id, use=use_now())
+            return True
+        return await stamp_running_computer(computer_id, use=use_now(), cooldown=True)
+
+    async def _idle_stop_spares(self, computer_id: str) -> bool:
+        """Whether work there holds off an idle stop, but not its owner's: a
+        run, or a command one handed off, for its after-turn hour
+        (``command_holds``). A probe that fails counts as work, as
+        ``_machine_has_active_tasks`` does.
+        """
+        if await self._machine_has_active_tasks(computer_id):
+            return True
+        try:
+            return await command_holds(computer_id)
+        except Exception:
+            logger.warning(
+                f"Command probe failed for computer {computer_id}; treating as active",
+                exc_info=True,
+            )
+            return True
 
     async def _bind_machine_identity(
         self,
@@ -224,7 +258,7 @@ class SessionLifecycleMixin:
         claim wrote; None when the claim was lost, or stands with no project
         to start it for, which it hands back."""
         workspace_id = binding.workspace_id
-        computer = await self._claim_start_with_capacity(
+        computer = await self._claim_start(
             binding.computer_id, from_status=from_status
         )
         if computer is None:
@@ -273,8 +307,8 @@ class SessionLifecycleMixin:
         Observe reconnect state for archived-restore SSE without an extra SDK probe.
         A changed skills_signature bypasses cooldown so warm sandboxes converge;
         None skips only that comparison, while transitions still sync.
-        ``user_id`` is the caller, which nothing here reads for the machine:
-        it only rides into a retry. ``_wait_by`` (loop clock) bounds every wait
+        ``user_id`` is the caller, which nothing here reads: everything the
+        machine is given is its owner's. ``_wait_by`` (loop clock) bounds every wait
         on another's start in this acquire, its re-entries included: a row can
         go from running back to starting between reads, and a fresh deadline
         per wait would let them add up past one start's."""
@@ -330,6 +364,8 @@ class SessionLifecycleMixin:
                 await refuse_if_tunnel_down(
                     binding.computer_id, binding.kind, binding.provider_config
                 )
+                # Read before the awaits below, which that start may end in.
+                starting = machine.pending_lazy_sync
                 if not session.sandbox.is_ready():
                     if session.sandbox.has_failed():
                         init_err = session.sandbox.init_error
@@ -352,15 +388,29 @@ class SessionLifecycleMixin:
                             return recovered
                         session = None
                     else:
-                        # No recreation on this warm path, so no entitlement recheck is needed.
+                        # This workspace's own servers are resolved only once
+                        # the sandbox is ready: a turn built before that runs
+                        # with the built-in ones alone. So a start under way
+                        # here is waited on as another worker's is, by the row
+                        # read below, never on this handle, which that start
+                        # may yet replace.
                         logger.info(
                             f"Sandbox still initializing for {workspace_id}, "
-                            f"skipping sync"
+                            f"waiting for it"
                         )
-                        safe_add(session_path_counter, 1, {"path": "warm_initializing"})
-                        return session
+                        if await self._record_use(computer_id) and not starting:
+                            needs_sync = True
+                        else:
+                            session = None
+                elif not await self._record_use(computer_id):
+                    # A stop on another worker won the row since the session
+                    # was checked; the read below waits for it.
+                    await self._retire_session(
+                        computer_id, session, reason="a stop took its computer"
+                    )
+                    session = None
                 else:
-                    needs_deferred_sync = machine.pending_lazy_sync
+                    needs_deferred_sync = starting
                     # Changed skills are non-redundant work and must bypass cooldown.
                     skills_stale = (
                         skills_signature is not None
@@ -418,6 +468,12 @@ class SessionLifecycleMixin:
                     f"Workspace {workspace_id} is in error state. "
                     "Please delete and recreate."
                 )
+
+            if needs_deferred_sync and not machine.pending_lazy_sync:
+                # The start this would have joined has ended since, so the
+                # row says what to do, not the handle it left.
+                session = None
+                needs_sync = needs_deferred_sync = False
 
             if session is None:
                 # --- DALTON-HOOK(cos-settings-tools): begin ---
@@ -530,8 +586,6 @@ class SessionLifecycleMixin:
         if pending_stop_wait:
             return await self._await_stop_and_retry(  # DALTON-HOOK(acquire-retry-bound)
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 stop_waits=_stop_waits,
@@ -550,8 +604,6 @@ class SessionLifecycleMixin:
             # Attach/retry applies sizing and always-on at create/restart; no extra check.
             attached = await self._await_in_flight_start(  # DALTON-HOOK(acquire-retry-bound)
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 stop_waits=_stop_waits,
@@ -611,7 +663,6 @@ class SessionLifecycleMixin:
             )
             return await self._acquire_session(
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=_attempt + 1,
@@ -620,12 +671,10 @@ class SessionLifecycleMixin:
                 _wait_by=join_by,
             )
         except _JoinedStartStarting:
-            # The release lands later or the reaper reverts it, so wait on the
-            # row as a cross-worker waiter does.
+            # The release lands later, the reaper reverts it or another worker
+            # runs it, so wait on the row as a cross-worker waiter does.
             return await self._await_in_flight_start(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 stop_waits=_stop_waits,  # DALTON-HOOK(acquire-retry-bound)
@@ -637,8 +686,6 @@ class SessionLifecycleMixin:
             # As a cross-worker waiter reading 'stopping' does.
             return await self._await_stop_and_retry(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=_attempt,
                 stop_waits=_stop_waits,  # DALTON-HOOK(acquire-retry-bound)
@@ -690,8 +737,6 @@ class SessionLifecycleMixin:
         self,
         binding: ComputerBinding,
         *,
-        user_id: str | None,
-        workspace_user_id: str | None,
         on_state_observed: Callable[[str], None] | None,
         attempt: int,
         stop_waits: int = 0,
@@ -750,7 +795,6 @@ class SessionLifecycleMixin:
 
         return await self._acquire_session(  # DALTON-HOOK(acquire-retry-bound)
             workspace_id,
-            user_id=user_id or workspace_user_id,
             on_state_observed=on_state_observed,
             skills_signature=skills_signature,
             _attempt=attempt + 1,
@@ -1010,8 +1054,6 @@ class SessionLifecycleMixin:
         self,
         binding: ComputerBinding,
         *,
-        user_id: str | None,
-        workspace_user_id: str | None,
         on_state_observed: Callable[[str], None] | None,
         attempt: int,
         stop_waits: int = 0,  # DALTON-HOOK(acquire-retry-bound): rides from acquisition
@@ -1049,7 +1091,6 @@ class SessionLifecycleMixin:
             # waited out there.
             return await self._acquire_session(  # DALTON-HOOK(acquire-retry-bound)
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=attempt,
@@ -1065,7 +1106,6 @@ class SessionLifecycleMixin:
             )
             return await self._acquire_session(  # DALTON-HOOK(acquire-retry-bound)
                 workspace_id,
-                user_id=user_id,
                 on_state_observed=on_state_observed,
                 skills_signature=skills_signature,
                 _attempt=attempt + 1,
@@ -1077,8 +1117,6 @@ class SessionLifecycleMixin:
             # The owner promoted and then a stop won before this read.
             return await self._await_stop_and_retry(
                 binding,
-                user_id=user_id,
-                workspace_user_id=workspace_user_id,
                 on_state_observed=on_state_observed,
                 attempt=attempt,
                 stop_waits=stop_waits,  # DALTON-HOOK(acquire-retry-bound)
@@ -1145,14 +1183,18 @@ class SessionLifecycleMixin:
                 # Trust the owner's DB status; its cache may remain stale or half-initialized
                 # after failure.
                 ws_after = await db_get_workspace(workspace_id)
-                if ws_after is not None and ws_after["status"] == "running":
+                active = self._cached_session(computer_id)
+                if (
+                    ws_after is not None
+                    and ws_after["status"] == "running"
+                    and active is not None
+                    and self._session_sandbox_id(active) == ws_after.get("sandbox_id")
+                ):
                     # The start it joined is done, so what follows is this
                     # acquire's own sync, which the wait's bound must not fail,
                     # as the owner lifts it at its promotion.
                     if start_deadline is not None:
                         start_deadline.reschedule(None)
-                    cached = self._cached_session(computer_id)
-                    active = cached if cached is not None else session
                     version = int(ws_after.get("mcp_config_version") or 0)
                     resolved_mcp = await self._apply_session_mcp(
                         binding,
@@ -1194,14 +1236,17 @@ class SessionLifecycleMixin:
                     self._record_sync(computer_id, workspace_id)
                     return active
                 message = (
-                    f"Workspace {workspace_id} did not reach 'running' after "
+                    f"Workspace {workspace_id} did not reach 'running' here after "
                     f"Phase 2 (status={ws_after['status'] if ws_after else 'deleted'})"
                 )
                 if ws_after is not None and ws_after["status"] == "stopped":
                     raise _JoinedStartReverted(message)
                 if ws_after is not None and ws_after["status"] == "stopping":
                     raise _JoinedStartStopping(message)
-                if ws_after is not None and ws_after["status"] == "starting":
+                if ws_after is not None and ws_after["status"] in (
+                    "starting",
+                    "running",
+                ):
                     raise _JoinedStartStarting(message)
                 raise RuntimeError(message)
 
@@ -1233,7 +1278,18 @@ class SessionLifecycleMixin:
                     )
                     if reclaimed is not None:
                         mark("tier_reclaim")
-                        return reclaimed
+                        if not binding.provider.copies_disk:
+                            return reclaimed
+                        # Reconnected and promoted, not provisioned: what is
+                        # left is what follows a start forced to a full init.
+                        session, synced_sandbox = reclaimed, reclaimed.sandbox
+                        needs_deferred_sync = False
+                        binding = replace(
+                            self._rebound(binding, await get_computer(computer_id)),
+                            start_claim=None,
+                        )
+                        if start_deadline is not None:
+                            start_deadline.reschedule(None)
 
                 # A deferred start's reconnect may outlast the usual readiness
                 # wait (an archived restore alone has 300 s), and reverting
@@ -1327,7 +1383,7 @@ class SessionLifecycleMixin:
                         binding = replace(binding, start_claim=None)
                         if start_deadline is not None:
                             start_deadline.reschedule(None)
-                        await update_workspace_activity(workspace_id)
+                        await update_workspace_activity(workspace_id, use=use_now())
                         # After the promotion, so the start is usable first.
                         self._queue_reconnect_syncs_soon(
                             computer_id, session.sandbox, opened=workspace_id
@@ -1491,11 +1547,17 @@ class SessionLifecycleMixin:
                 # flag, which a replacement start may have set.
                 was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
+                if (
+                    was_unpromoted_lazy
+                    or self._cached_session(computer_id) is not session
+                    or not synced_sandbox.is_ready()
+                ):
                     # Returning a healthy sandbox after reverting its row to stopped lets
                     # another worker claim and spawn a duplicate; force clean
                     # reacquisition. Nor a session this worker no longer holds,
-                    # which a failed tier reclaim leaves on a destroyed sandbox.
+                    # which a failed tier reclaim leaves on a destroyed sandbox,
+                    # nor one still not ready, which resolved no servers for its
+                    # turn.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             except asyncio.CancelledError:
@@ -1516,10 +1578,14 @@ class SessionLifecycleMixin:
                 # flag, which a replacement start may have set.
                 was_unpromoted_lazy = binding.start_claim is not None
                 await self._revert_unpromoted_lazy_start(binding, failure=e)
-                if was_unpromoted_lazy or self._cached_session(computer_id) is not session:
+                if (
+                    was_unpromoted_lazy
+                    or self._cached_session(computer_id) is not session
+                    or not synced_sandbox.is_ready()
+                ):
                     # Never return a half-synced sandbox whose row was reverted to
-                    # stopped, nor one this worker no longer holds; raise so the
-                    # caller reclaims cleanly.
+                    # stopped, nor one this worker no longer holds or that never
+                    # came up; raise so the caller reclaims cleanly.
                     raise
                 # An already-running sandbox remains usable; retry periodic sync next request.
             finally:
@@ -1728,8 +1794,11 @@ class SessionLifecycleMixin:
             # ahead. That makes the stamp the fence, so a write that fails
             # fails the attach before anything is built rather than letting it
             # reconnect unfenced.
-            stamp = fence_running_computer if attaching_only() else stamp_running_computer
-            if not await stamp(computer_id):
+            if not await (
+                fence_running_computer(computer_id)
+                if attaching_only()
+                else stamp_running_computer(computer_id, use=use_now())
+            ):
                 raise _MachineLeftRunning(computer_id)
             try:
                 await session.initialize(
@@ -1793,11 +1862,7 @@ class SessionLifecycleMixin:
                 mark("bind_attached_sandbox")
 
             # Install before asset sync so codegen includes user-server wrappers.
-            ws_version = (
-                int(workspace.get("mcp_config_version") or 0)
-                if workspace.get("mcp_config_version") is not None
-                else 0
-            )
+            ws_version = int(workspace.get("mcp_config_version") or 0)
             resolved_mcp = await self._apply_session_mcp(
                 binding, workspace_user_id, session, ws_version=ws_version
             )
@@ -2199,7 +2264,6 @@ class SessionLifecycleMixin:
                     ws_version=int(workspace.get("platform_secret_version") or 0),
                 )
 
-            if not lazy_init:
                 await self._sync_restore_and_reconcile(
                     binding, user_id, session, source="restart"
                 )
@@ -2246,7 +2310,7 @@ class SessionLifecycleMixin:
                 )
                 self._put_session(computer_id, session, workspace_id=workspace_id)
                 # Refresh activity so idle cleanup cannot act on a stale timestamp.
-                await update_workspace_activity(workspace_id)
+                await update_workspace_activity(workspace_id, use=use_now())
                 logger.info(f"Workspace {workspace_id} restarted successfully")
             # A lazy start has no runtime yet to queue the siblings' syncs on;
             # its Phase 2 queues them once it promotes the start.
@@ -2336,6 +2400,7 @@ class SessionLifecycleMixin:
                             workspace_id=workspace_id,
                             durable_sandbox_id=durable_sandbox_id,
                             back_up=back_up,
+                            idle=reason == "idle",
                         )
                 except TimeoutError:
                     # Either deadline: the backup's comes through the reconcile.
@@ -2351,7 +2416,10 @@ class SessionLifecycleMixin:
         workspace_id: str | None,
         durable_sandbox_id: str | None,
         back_up: bool = True,
+        idle: bool = False,
     ) -> Dict[str, Any]:
+        """``idle``: the sweep's stop, which a command still running there
+        aborts too."""
         computer_id = binding.computer_id
         try:
             # DALTON-HOOK(stop-backup-attach): initialize before owner-machine probe so except-path reconcile never hits UnboundLocalError
@@ -2401,8 +2469,10 @@ class SessionLifecycleMixin:
                 )
                 session = None
 
-            if await self._machine_has_active_tasks(
-                computer_id, workspace_id=workspace_id
+            if await (
+                self._idle_stop_spares(computer_id)
+                if idle
+                else self._machine_has_active_tasks(computer_id, workspace_id=workspace_id)
             ):
                 logger.warning(
                     "Computer %s gained active work during stop backup; aborting stop",

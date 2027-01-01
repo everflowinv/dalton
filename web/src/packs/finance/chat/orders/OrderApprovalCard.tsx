@@ -3,6 +3,7 @@ import { AlertTriangle, Check, MinusCircle, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { OrderStatusPill } from '@/components/orders/OrderStatusPill';
 import { OrdersPageLink } from '@/components/orders/OrdersPageLink';
+import { orderPlanText } from '@/components/orders/plan';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
 import { useNoteOrderExists } from '@/hooks/useOrdersVisible';
@@ -13,6 +14,10 @@ import { ArgsTable } from '@/pages/ChatAgent/components/mcp/ArgsTable';
 import { StatusPill } from '@/components/mcp/McpPrimitives';
 import { OrderModeBadge } from '@/components/orders/OrderModeBadge';
 import { OrderCard } from './OrderCard';
+import { RationaleBlock } from '../../orderRationale/RationaleBlock';
+import { hasRationale } from '../../orderRationale/rationaleWords';
+import { KeptFileChips } from '../../orderRationale/KeptFileList';
+import { useOpenKeptFile } from '../../orderRationale/useOpenKeptFile';
 import { maskAccountId } from '@/pages/ChatAgent/utils/directTools';
 import { ORDER_ACTION_KEY, orderReadFully, orderTicket } from './orderSummary';
 import { SettledStep } from '@/pages/ChatAgent/components/SettledStep';
@@ -31,8 +36,11 @@ import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDi
  * rather than one card being replaced by another.
  *
  * Unlike the receipt, the card draws sizes and prices even while
- * `readValuesHidden` says to hide them: a person approving an order has to see
+ * `useValuesHidden` says to hide them: a person approving an order has to see
  * the size and prices they are approving.
+ *
+ * What the order rests on is in full under it, for the same reason: it is
+ * part of what is being approved.
  *
  * The arguments are not on the card. They are the exact frame the vendor will
  * see and they fold under it, because the summary above them is the question
@@ -77,6 +85,7 @@ export function OrderApprovalCard({
   const orphaned = isApproved && resultLost && !resultPending;
   const { data: ledgerRow } = useOrder(orphaned ? data.attemptId ?? null : null, { poll: true });
   const canAct = !!onApprove || !!onReject;
+  const files = useOpenKeptFile();
   const argsTable = (
     <ArgsTable
       args={data.args || {}}
@@ -121,6 +130,7 @@ export function OrderApprovalCard({
   );
 
   return (
+    <>
     <ResolveSwap resolved={isRejected || (isApproved && !resultPending)} settled={settled}>
       <div
         data-testid="order-approval-card"
@@ -134,7 +144,31 @@ export function OrderApprovalCard({
           account={order.account_ref ? maskAccountId(order.account_ref) : null}
           pill={pill}
           ticket={orderTicket(order, { hidden: false, locale })}
-          notice={readFully ? null : <IncompleteNotice />}
+          notice={
+            <>
+              {hasRationale(order.rationale) && (
+                <div className="pt-3">
+                  <RationaleBlock
+                    rationale={order.rationale}
+                    account={order.account_ref}
+                    files={(kept) => (
+                      <KeptFileChips
+                        by={data.attemptId ? { kind: 'order', id: data.attemptId } : null}
+                        files={kept}
+                        onOpen={files.open}
+                      />
+                    )}
+                  />
+                </div>
+              )}
+              {order.plan && canAct && (
+                <p className="pt-2 text-xs leading-relaxed text-(--color-text-secondary)" data-testid="order-plan">
+                  {orderPlanText(t, order.plan, { locale })}
+                </p>
+              )}
+              {!readFully && <IncompleteNotice />}
+            </>
+          }
           testid="order-approval"
           footer={
             canAct && !isApproved ? (
@@ -184,6 +218,8 @@ export function OrderApprovalCard({
         </ArgsDisclosure>
       </div>
     </ResolveSwap>
+    {files.dialog}
+    </>
   );
 }
 

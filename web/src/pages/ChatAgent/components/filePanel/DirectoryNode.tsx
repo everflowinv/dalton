@@ -1,7 +1,8 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 // DALTON-HOOK(mobile-web): MoreHorizontal icon for per-row touch menu button
-import { CheckSquare, ChevronDown, ChevronRight, Folder, MoreHorizontal, Square } from 'lucide-react';
+import { CheckSquare, Folder, MoreHorizontal, Square } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import type { ContextPayload } from '@/components/ui/chat-input.types';
 import type { ContextMenuData, TreeNode } from './types';
 import { fileGlyph } from './fileMeta';
@@ -112,10 +113,9 @@ export function DirectoryNode({
               allSelected
                 ? <CheckSquare className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-accent-primary)' }} />
                 : <Square className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-            ) : isCollapsed
-              ? <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-              : <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
-            }
+            ) : (
+              <FoldArrow open={!isCollapsed} style={{ color: 'var(--color-text-tertiary)' }} />
+            )}
             <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--color-text-tertiary)' }} />
             <span className="text-xs font-medium truncate" style={{ color: 'var(--color-text-tertiary)' }}>
               {dirLabel}

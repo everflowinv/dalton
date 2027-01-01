@@ -326,6 +326,7 @@
     "ownCard": "Your own computer",
     "otherCard": "Another computer",
     "ownCardDesc": "Windows, Mac or Linux; files stay on that computer",
+    "moveNotice": "Before moving, files are first backed up to the company server regardless of this computer's backup toggle; shared workspaces on this computer will stop being shared.",
     "nodeMissing": "You can add it now. This computer has no Node.js 20 or newer: chats, files and research all work, but the agent cannot manage workspaces and automations by command here.",
     "macOnSsh": "On a Mac, first turn on Remote Login in System Settings → General → Sharing, then run this command.",
     "macOnHelper": "To connect a Mac, choose “Use SSH instead” below.",

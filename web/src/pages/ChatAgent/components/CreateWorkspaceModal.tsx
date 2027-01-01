@@ -1,18 +1,21 @@
 import React, { useState, useRef, useCallback, useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X, Upload, FileText, CheckCircle2, Circle, AlertCircle } from 'lucide-react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { InfoHint } from '@/components/ui/info-hint';
 import { Loader } from '@/components/ui/loader';
-import { buttonSlot } from '@/components/ui/button-class';
+import { ModalShell } from '@/components/ui/ModalShell';
 // DALTON-HOOK(workspace-dedup): non-fatal toast when coverage unit auto-registration fails
 import { toast } from '@/components/ui/use-toast';
-import { Input } from '../../../components/ui/input';
+import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 // DALTON-HOOK(mobile-web): detect mobile viewport to skip autoFocus and mark sheet semantics
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useLocale } from '@/hooks/useLocale';
+import { AnimatePresence } from '@/lib/framer';
 import { formatBytes } from '@/lib/format';
-import type { Computer, CoverageUnitKindChoice, Workspace } from '@/types/api';
+import type { CoverageUnitKindChoice, Workspace } from '@/types/api';
 import { startWorkspace, uploadWorkspaceFile } from '../utils/api';
 import { isNeedsComputer, needsBackupOf } from '../utils/needsComputer';
 import { useOpenComputers } from '../hooks/useOpenComputers';
@@ -81,14 +84,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   // DALTON-HOOK(mobile-web): avoid forcing software keyboard open on mount on mobile
   const isMobile = useIsMobile();
 
-  // The picker uses Dialog, which locks scrolling itself.
-  useEffect(() => {
-    if (!isOpen || pickerTrigger) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
-  }, [isOpen, pickerTrigger]);
-
   // Form state
   const [name, setName] = useState('');
   // DALTON-HOOK(workspace-dedup): gate coverage unit fields on colleague_sharing capability and internal/admin member tier
@@ -117,9 +112,10 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const nameFieldId = useId();
   const descriptionFieldId = useId();
   const computerFieldId = useId();
-  // DALTON-HOOK(mobile-web): dialog container ref, name input ref (imperative desktop focus so opener is captured before focus moves), and title id for aria-labelledby
-  const modalRef = useRef<HTMLDivElement>(null);
+  const formId = useId();
+  // DALTON-HOOK(mobile-web): name input ref so desktop focus lands on the input without popping the mobile keyboard
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const progressRef = useRef<HTMLDivElement>(null); // DALTON-HOOK(mobile-web)
   const titleId = useId();
 
   // The list the gallery and the computer fan-out already hold, so opening
@@ -440,235 +436,117 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
   const isInProgress = phase === 'progress' && creationStep === 'uploading';
   const canClose = !isInProgress && !submitting;
 
-  // DALTON-HOOK(mobile-web): focus management and Tab focus trap for role="dialog" aria-modal="true" (moves focus to a non-input control on mobile without popping the keyboard; preserves desktop autoFocus on the name input)
-  const canCloseRef = useRef(canClose);
-  canCloseRef.current = canClose;
-  const closeDialogRef = useRef<() => void>(() => {});
-  closeDialogRef.current = phase === 'progress' ? handleOpenWorkspace : resetAndClose;
-
-  // DALTON-HOOK(mobile-web): Safari (iOS and macOS) does not focus a button on click, so the opener is
-  // remembered from the last press while the modal is closed and used when focus is still on <body>.
-  // Only a press within the last second counts, so a shortcut never sends focus to an older, unrelated click.
-  const lastPressedRef = useRef<{ el: HTMLElement; at: number } | null>(null);
-  useEffect(() => {
-    if (isOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const el = e.target instanceof Element ? e.target.closest<HTMLElement>('button, a[href], [role="button"]') : null;
-      lastPressedRef.current = el ? { el, at: e.timeStamp } : null;
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const node = modalRef.current;
-    if (!node) return;
-    const focused = document.activeElement as HTMLElement | null;
-    const pressed = lastPressedRef.current;
-    lastPressedRef.current = null;
-    const recentPress = pressed && performance.now() - pressed.at < 1000 ? pressed.el : null;
-    // DALTON-HOOK(dialog-focus-return): the named control first. A Safari click leaves focus where it was, and
-    // Voice Control, a virtual cursor and a script's click() neither move focus nor press, so neither guess holds.
-    const opener = returnFocusTo ?? (focused && focused !== document.body ? focused : recentPress);
-
-    const getFocusables = (root: HTMLElement) =>
-      Array.from(
-        root.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      ).filter((el) => el.tabIndex >= 0 && el.style.display !== 'none' && getComputedStyle(el).display !== 'none');
-
-    const focusInitial = (root: HTMLElement) => {
-      const items = getFocusables(root);
-      if (isMobile) {
-        const nonInput = items.find((el) => el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT');
-        (nonInput ?? root).focus({ preventScroll: true });
-      } else if (nameInputRef.current && root.contains(nameInputRef.current)) {
-        nameInputRef.current.focus();
-      } else if (!root.contains(document.activeElement)) {
-        (items[0] ?? root).focus({ preventScroll: true });
-      }
-    };
-
-    focusInitial(node);
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      const current = modalRef.current;
-      if (!current || (e.key !== 'Tab' && e.key !== 'Escape')) return;
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Escape') {
-        if (canCloseRef.current) {
-          e.stopPropagation();
-          closeDialogRef.current();
-        }
-        return;
-      }
-      const items = getFocusables(current);
-      if (items.length === 0) {
-        e.preventDefault();
-        current.focus({ preventScroll: true });
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !current.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !current.contains(active))) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-
-    const onFocusIn = (e: FocusEvent) => {
-      const current = modalRef.current;
-      if (!current || !(e.target instanceof HTMLElement)) return;
-      if (current.contains(e.target)) return;
-      if (e.target.closest('[data-above-dialogs]') || e.target.closest('[role="dialog"]')) return;
-      focusInitial(current);
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    document.addEventListener('focusin', onFocusIn);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.removeEventListener('focusin', onFocusIn);
-      const active = document.activeElement;
-      const current = modalRef.current;
-      if (
-        opener?.isConnected
-        && opener !== document.body
-        && (!active || active === document.body || node.contains(active) || Boolean(current?.contains(active)))
-      ) {
-        opener.focus?.();
-      }
-    };
-  }, [isOpen, isMobile, returnFocusTo]);
-
-  // DALTON-HOOK(mobile-web): keep keyboard focus inside the modal container when switching from form to upload progress phase
-  useEffect(() => {
-    if (!isOpen || phase !== 'progress') return;
-    const current = modalRef.current;
-    if (current && !current.contains(document.activeElement)) {
-      current.focus({ preventScroll: true });
-    }
-  }, [isOpen, phase]);
-
-  const failedCount = Object.values(fileStatuses).filter((s) => s === 'failed').length;
   const doneCount = Object.values(fileStatuses).filter((s) => s === 'done').length;
 
-  if (!isOpen) return null;
+  // DALTON-HOOK(mobile-web): focus the name input on desktop mount (leaving mobile on the Close button so the keyboard stays closed), and keep focus inside the dialog during upload progress when all controls disappear
+  React.useEffect(() => {
+    if (!isOpen || pickerTrigger) return;
+    if (phase === 'form' && !isMobile) {
+      nameInputRef.current?.focus();
+    } else if (phase === 'progress' && creationStep === 'uploading') {
+      const dialog = progressRef.current?.closest<HTMLElement>('[role="dialog"]');
+      if (dialog && !dialog.contains(document.activeElement)) {
+        dialog.focus();
+      }
+    }
+  }, [isOpen, pickerTrigger, phase, creationStep, isMobile]);
 
-  // =========== PROGRESS PHASE ===========
-  if (phase === 'progress') {
-    return (
-      <div className="cwm-overlay">
-        {/* DALTON-HOOK(mobile-web): mark modal as dialog/sheet with aria-labelledby and focus ref */}
-        <div
-          ref={modalRef}
-          className="cwm-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          tabIndex={-1}
-          data-sheet={isMobile ? '' : undefined}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Header */}
-          <div className="cwm-header">
-            <h2 id={titleId} data-bracket="title" className="cwm-title">
-              {creationStep === 'done' ? t('workspaces:workspace.workspaceReady') : t('workspaces:workspace.uploadingFiles')}
-            </h2>
-            {canClose && (
-              <button type="button" className="cwm-close-btn" aria-label={t('common.close')} onClick={handleOpenWorkspace}>
-                <X className="h-5 w-5" />
-              </button>
-            )}
-          </div>
-
-          <div className="cwm-progress">
-            {/* The upload operation includes preparing its destination. */}
-            <div className="cwm-steps">
-              <StepRow
-                label={t('workspaces:workspace.uploadingFiles')}
-                status={
-                  creationStep === 'uploading' ? 'active'
-                    : creationStep === 'done' ? (failedCount > 0 ? 'error' : 'done')
-                      : 'error'
-                }
-              />
-              <StepRow
-                label={t('workspaces:workspace.ready')}
-                status={creationStep === 'done' ? 'done' : 'pending'}
-              />
-            </div>
-
-            {/* Per-file progress during uploading */}
-            {creationStep === 'uploading' && (
-              <div className="cwm-upload-detail">
-                {queuedFiles.map((file) => {
-                  const status = fileStatuses[file.name] || 'pending';
-                  const isCurrentlyUploading = status === 'uploading' && currentUploadName === file.name;
-                  return (
-                    <div key={file.name}>
-                      <div className="cwm-upload-file-row">
-                        <FileText className="h-4 w-4 cwm-file-icon" />
-                        <span className="cwm-upload-file-name">{file.name}</span>
-                        <span className={`cwm-upload-file-status cwm-upload-file-status--${status}`}>
-                          {status === 'done' ? t('common.done') : status === 'failed' ? t('common.failed') : status === 'uploading' ? `${currentUploadProgress}%` : ''}
-                        </span>
-                      </div>
-                      {isCurrentlyUploading && (
-                        <div className="cwm-progress-bar" style={{ marginTop: 4 }}>
-                          <div className="cwm-progress-bar-fill" style={{ width: `${currentUploadProgress}%` }} />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Done summary */}
-            {creationStep === 'done' && queuedFiles.length > 0 && (
-              <div className="cwm-done-summary">
-                <div className="cwm-done-subtitle">
-                  {t('workspaces:filesUploaded', { count: doneCount })}
-                  {failedCount > 0 && ` · ${t('workspaces:filesFailed', { count: failedCount })}`}
-                </div>
-              </div>
-            )}
-
-            {/* Error */}
-            {creationStep === 'error' && progressError && (
-              <div className="cwm-error-box">{progressError}</div>
-            )}
-
-            {/* Action buttons */}
-            <div className="cwm-actions">
-              {creationStep === 'done' && (
-                <button {...buttonSlot()} className="cwm-btn-create" onClick={handleOpenWorkspace}>
-                  {t('workspaces:workspace.openWorkspace')}
-                </button>
-              )}
-              {creationStep === 'error' && (
-                <>
-                  <button {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>{t('common.cancel')}</button>
-                  <button {...buttonSlot()} className="cwm-btn-create" onClick={handleRetry}>{t('common.retry')}</button>
-                </>
-              )}
-            </div>
-          </div>
+  const progress = (
+      <div ref={progressRef} className="cwm-progress">
+        {/* The upload operation includes preparing its destination. */}
+        <div className="cwm-steps">
+          <StepRow
+            label={t('workspaces:workspace.uploadingFiles')}
+            status={
+              creationStep === 'uploading' ? 'active'
+                : creationStep === 'done' ? 'done'
+                  : 'error'
+            }
+          />
+          <StepRow
+            label={t('workspaces:workspace.ready')}
+            status={creationStep === 'done' ? 'done' : 'pending'}
+          />
         </div>
-      </div>
-    );
-  }
 
-  // =========== FORM PHASE ===========
+        {/* Per-file progress during uploading */}
+        {creationStep === 'uploading' && (
+          <div className="cwm-upload-detail">
+            {queuedFiles.map((file) => {
+              const status = fileStatuses[file.name] || 'pending';
+              const isCurrentlyUploading = status === 'uploading' && currentUploadName === file.name;
+              return (
+                <div key={file.name}>
+                  <div className="cwm-upload-file-row">
+                    <FileText className="h-4 w-4 cwm-file-icon" />
+                    <span className="cwm-upload-file-name">{file.name}</span>
+                    <span className={`cwm-upload-file-status cwm-upload-file-status--${status}`}>
+                      {status === 'done' ? t('common.done') : status === 'failed' ? t('common.failed') : status === 'uploading' ? `${currentUploadProgress}%` : ''}
+                    </span>
+                  </div>
+                  {isCurrentlyUploading && (
+                    <div className="cwm-progress-bar" style={{ marginTop: 4 }}>
+                      <div className="cwm-progress-bar-fill" style={{ width: `${currentUploadProgress}%` }} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Done summary */}
+        {creationStep === 'done' && queuedFiles.length > 0 && (
+          <div className="cwm-done-summary">
+            <div className="cwm-done-subtitle">
+              {t('workspaces:filesUploaded', { count: doneCount })}
+            </div>
+          </div>
+        )}
+      </div>
+  );
+
+  // What holds the form, beside the button it holds.
+  const formMessage = !refusal ? preparingTarget && (
+    <span className="flex items-center gap-1.5">
+      <Loader size={12} className="shrink-0 text-(--color-accent-primary)" />
+      {t(
+        'computers:computer.prepare.blocksWorkspace',
+        "{{name}} is being prepared. You can create a workspace on it once it's ready.",
+        { name: preparingTarget.name },
+      )}
+    </span>
+  ) : refusal.kind === 'message' ? refusal.message : refusal.kind === 'companyExists' || refusal.kind === 'coverageSuggestion' ? null : (
+    <ComputerRefusal
+      refusal={refusal}
+      message={refusal.kind === 'needsComputer'
+        ? t(
+          'computers:computer.needsComputer.body',
+          "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
+        )
+        : t('homePlacement.needsBackup', { name: refusal.name })}
+      onOpen={(panel) => {
+        resetAndClose();
+        openComputers(panel);
+      }}
+    />
+  );
+  const formButtons = (
+    <>
+      <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>
+        {t('common.cancel')}
+      </Button>
+      <Button type="submit" form={formId} disabled={!name.trim() || submitting || !!preparingTarget} aria-busy={submitting} className="gap-1.5">
+        {submitting && <Loader size={12} className="text-current" />}
+        {submitting
+          ? t('workspaces:workspace.creating', 'Creating...')
+          : t(pickerTrigger ? 'workspaces:workspace.createAndSelect' : 'common.create')}
+      </Button>
+    </>
+  );
+
   const form = (
-    <form onSubmit={handleSubmit}>
+    <form id={formId} onSubmit={handleSubmit} className="flex flex-col gap-4">
       {/* Name */}
       <div className="cwm-field">
         <label className="cwm-label" htmlFor={nameFieldId}>
@@ -705,7 +583,7 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             border: '1px solid var(--color-shell-edge, var(--color-border-muted))',
             color: 'var(--color-text-primary)',
           }}
-          autoFocus={!isMobile && Boolean(pickerTrigger)}
+          autoFocus={!!pickerTrigger && !isMobile} // DALTON-HOOK(mobile-web): standalone ModalShell focuses imperatively after useDialogA11y captures the opener
         />
       </div>
 
@@ -754,11 +632,15 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
 
       {choosesComputer && (
         <div className="cwm-field">
-          <label className="cwm-label" htmlFor={computerFieldId}>
-            {t('computer.computerLabel', 'Computer')}
-          </label>
+          <div className="cwm-label cwm-label-row">
+            <label htmlFor={computerFieldId}>{t('computer.computerLabel', 'Computer')}</label>
+            <InfoHint id={`${computerFieldId}-hint`} name={t('computer.computerLabel', 'Computer')}>
+              {t('computer.computerHint', 'Workspaces on one computer share its disk and start and stop together.')}
+            </InfoHint>
+          </div>
           <Select
             id={computerFieldId}
+            aria-describedby={`${computerFieldId}-hint`}
             value={target?.computer_id ?? ''}
             onChange={(e) => setPickedComputerId(e.target.value)}
             disabled={submitting}
@@ -769,27 +651,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
               </option>
             ))}
           </Select>
-          <div className="cwm-field-hint">
-            {t(
-              'computer.computerHint',
-              'Workspaces on one computer share its disk and start and stop together.',
-            )}
-          </div>
-        </div>
-      )}
-
-      {preparingTarget && (
-        <div className="cwm-notice" role="status">
-          <span aria-hidden="true" className="cwm-notice-glyph">
-            <Loader size={12} className="text-(--color-accent-primary)" />
-          </span>
-          <span>
-            {t(
-              'computers:computer.prepare.blocksWorkspace',
-              "{{name}} is being prepared. You can create a workspace on it once it's ready.",
-              { name: preparingTarget.name },
-            )}
-          </span>
         </div>
       )}
 
@@ -797,7 +658,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
       {!pickerTrigger && (
         <div className="cwm-dropzone-wrapper">
           <div className="cwm-dropzone-label">{t('workspace.files')} <span className="cwm-label-optional">{t('common.optional')}</span></div>
-          <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
           <div
             className={`cwm-dropzone ${isDragging ? 'cwm-dropzone-active' : ''}`}
             onClick={() => fileInputRef.current?.click()}
@@ -806,9 +666,10 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
             onDragOver={handleDragOver}
             onDrop={handleDrop}
           >
-            <Upload className="h-6 w-6 cwm-dropzone-icon" />
+            <Upload className="h-4 w-4 cwm-dropzone-icon" />
             <div className="cwm-dropzone-text">
               {t('workspace.dragFilesHere')}<span>{t('workspace.clickToBrowse')}</span>
+              <div className="cwm-dropzone-sublabel">{t('workspace.filesUploadNote')}</div>
             </div>
             <input
               ref={fileInputRef}
@@ -843,9 +704,6 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           )}
         </div>
       )}
-
-      {/* Error */}
-      {refusal?.kind === 'message' && <div role="alert" className="cwm-error">{refusal.message}</div>}
       {/* DALTON-HOOK(workspace-dedup): duplicate company workspace & coverage suggestion notice cards */}
       {refusal?.kind === 'companyExists' && (
         <DuplicateCompanyNotice
@@ -872,50 +730,12 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
           onCreateWithoutRegistering={(requested) => void submitCreate(false, requested, true)}
         />
       )}
-      {refusal && refusal.kind !== 'message' && refusal.kind !== 'companyExists' && refusal.kind !== 'coverageSuggestion' && (
-        <ComputerRefusal
-          refusal={refusal}
-          message={refusal.kind === 'needsComputer'
-            ? t(
-              'computers:computer.needsComputer.body',
-              "Workspaces live on a computer, and you don't have one yet. Add a computer, then create the workspace.",
-            )
-            : t('homePlacement.needsBackup', { name: refusal.name })}
-          onOpen={(panel) => {
-            resetAndClose();
-            openComputers(panel);
-          }}
-          alert
-          className="mb-2"
-        />
-      )}
-
-      {/* Actions */}
-      <div className="cwm-actions">
-        <button type="button" {...buttonSlot('outline')} className="cwm-btn-cancel" disabled={submitting} onClick={resetAndClose}>
-          {t('common.cancel')}
-        </button>
-        <button
-          type="submit"
-          {...buttonSlot()}
-          className="cwm-btn-create"
-          disabled={!name.trim() || submitting || !!preparingTarget}
-          aria-busy={submitting}
-        >
-          {submitting ? (
-            <>
-              <Loader size={12} className="text-current" />
-              {t('workspaces:workspace.creating', 'Creating...')}
-            </>
-          ) : (
-            t(pickerTrigger ? 'workspaces:workspace.createAndSelect' : 'common.create')
-          )}
-        </button>
-      </div>
+      {pickerTrigger && <DialogFooter message={formMessage} messageTone={refusal ? 'refusal' : 'status'}>{formButtons}</DialogFooter>}
     </form>
   );
 
   if (pickerTrigger) {
+    if (!isOpen) return null;
     return (
       <Dialog open onOpenChange={(open) => { if (!open && canClose) resetAndClose(); }}>
         <DialogContent
@@ -935,30 +755,36 @@ function CreateWorkspaceModal({ isOpen, onClose, onCreate, onComplete, pickerTri
     );
   }
 
-  return (
-    <div className="cwm-overlay" onClick={() => { if (canClose) resetAndClose(); }}>
-      {/* DALTON-HOOK(mobile-web): mark modal as dialog/sheet with aria-labelledby and focus ref */}
-      <div
-        ref={modalRef}
-        className="cwm-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        data-sheet={isMobile ? '' : undefined}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="cwm-header">
-          <h2 id={titleId} data-bracket="title" className="cwm-title">{t('workspace.createNewWorkspace')}</h2>
-          <button type="button" className="cwm-close-btn" aria-label={t('common.close')} disabled={!canClose} onClick={resetAndClose}>
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+  const uploading = phase === 'progress';
+  const progressButtons = creationStep === 'done' ? (
+    <Button type="button" onClick={handleOpenWorkspace}>{t('workspaces:workspace.openWorkspace')}</Button>
+  ) : creationStep === 'error' ? (
+    <>
+      <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>{t('common.cancel')}</Button>
+      <Button type="button" onClick={handleRetry}>{t('common.retry')}</Button>
+    </>
+  ) : null;
+  const buttons = uploading ? progressButtons : formButtons;
 
-        {form}
-      </div>
-    </div>
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <ModalShell
+          labelId={titleId}
+          title={!uploading ? t('workspace.createNewWorkspace')
+            : creationStep === 'done' ? t('workspaces:workspace.workspaceReady') : t('workspaces:workspace.uploadingFiles')}
+          onClose={resetAndClose}
+          closeDisabled={!canClose}
+          keyboardAware // DALTON-HOOK(mobile-web)
+          returnFocusTo={returnFocusTo} // DALTON-HOOK(dialog-focus-return)
+          footer={buttons && <div className="flex justify-end gap-2">{buttons}</div>}
+          message={uploading ? creationStep === 'error' && progressError : formMessage}
+          messageTone={uploading || refusal ? 'refusal' : 'status'}
+        >
+          {uploading ? progress : form}
+        </ModalShell>
+      )}
+    </AnimatePresence>
   );
 }
 

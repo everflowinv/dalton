@@ -16,7 +16,7 @@ from src.llms.preferences import (
     validate_tuning,
 )
 from src.utils.refusals import refused
-from src.utils.storage import get_public_url, upload_bytes
+from src.utils.storage import MAX_UPLOAD_SIZE, get_public_url, upload_bytes
 
 from src.server.auth.jwt_bearer import get_current_auth_info, AuthInfo
 from src.server.database.onboarding_progress import (
@@ -75,6 +75,7 @@ from src.server.models.user import (
     UserUpdate,
     UserWithPreferencesResponse,
 )
+from src.server.utils.uploads import read_capped
 from src.server.utils.api import (
     AnyStateServiceUserId,
     AnyStateUserId,
@@ -212,6 +213,17 @@ async def _fill_missing_name(
     if (name := _sign_in_name(sign_in)) and not (stored or "").strip():
         return await db_backfill_user_name(user_id, name, replacing=stored, **conn_kw)
     return False
+
+
+async def _synced(user_id: str) -> UserWithPreferencesResponse:
+    result = await get_user_with_preferences(user_id)
+    if not result:
+        raise_not_found("User")
+    user_resp = UserResponse.model_validate(result["user"])
+    pref_resp = None
+    if result.get("preferences"):
+        pref_resp = UserPreferencesResponse.model_validate(result["preferences"])
+    return UserWithPreferencesResponse(user=user_resp, preferences=pref_resp)
 
 
 @router.post("/auth/sync", response_model=UserWithPreferencesResponse)
@@ -1228,10 +1240,9 @@ async def upload_avatar(
     # Validate file type
     allowed_types = {"image/jpeg", "image/png", "image/gif", "image/webp"}
     if file.content_type not in allowed_types:
-        from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=f"Invalid file type: {file.content_type}")
 
-    content = await file.read()
+    content = await read_capped(file, MAX_UPLOAD_SIZE)
 
     # Generate R2 key: avatars/{user_id}.{ext}
     ext = file.filename.split(".")[-1] if file.filename and "." in file.filename else "png"
@@ -1241,7 +1252,6 @@ async def upload_avatar(
     # the event loop during the network round-trip to object storage.
     success = await asyncio.to_thread(upload_bytes, key, content, content_type=file.content_type)
     if not success:
-        from fastapi import HTTPException
         raise HTTPException(status_code=500, detail="Failed to upload avatar")
 
     avatar_url = get_public_url(key)

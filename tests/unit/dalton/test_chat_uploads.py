@@ -3492,7 +3492,6 @@ async def test_replay_projects_table_sourced_steering_returned_for_failed_steers
     inputs_without = Inputs.of(rows_without)
     inputs_with = Inputs.of(rows_with)
     anchor = TurnAnchor(
-        turn_ordinal=0,
         turn_index=0,
         input_checkpoint_id="cp-0",
         tail_checkpoint_id="cp-1",
@@ -8096,3 +8095,50 @@ async def test_close_without_computer_stages_inline_image_out_of_outbox_and_fall
     assert captured_beside[0] is not None
     assert "base64" in json.dumps(captured_beside[0])
     assert any("Staging inline attachments" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_take_steers_releases_held_job_on_transient_attachment_error(monkeypatch):
+    """A passing attachment error hands the message back for the next turn."""
+    from src.server.database.runs import steers as steers_db
+    from src.server.services.report_back import steer as steer_mod
+
+    job_id = "11111111-1111-1111-1111-111111111111"
+    run_id = "22222222-2222-2222-2222-222222222222"
+    thread_id = "33333333-3333-3333-3333-333333333333"
+    job = {
+        "hook_outbox_id": job_id,
+        "hook_type": "steer",
+        "payload": {"chat_uploads": [{"upload_id": "up-1"}], "content": "hi"},
+    }
+
+    monkeypatch.setattr(
+        steers_db,
+        "list_takeable_jobs",
+        create_autospec(steers_db.list_takeable_jobs, return_value=[job]),
+    )
+    monkeypatch.setattr(
+        steers_db,
+        "hold_jobs",
+        create_autospec(steers_db.hold_jobs, return_value=[job_id]),
+    )
+    monkeypatch.setattr(
+        steers_db,
+        "is_job_held_by",
+        create_autospec(steers_db.is_job_held_by, return_value=True),
+    )
+    monkeypatch.setattr(
+        svc,
+        "materialize_steered_chat_uploads",
+        create_autospec(
+            svc.materialize_steered_chat_uploads,
+            side_effect=RuntimeError("transient sandbox error"),
+        ),
+    )
+    release = create_autospec(svc.release_held_steer_jobs, return_value=[job_id])
+    monkeypatch.setattr(svc, "release_held_steer_jobs", release)
+
+    taken = await steer_mod._take_steers(thread_id, run_id)
+
+    assert taken == []
+    release.assert_awaited_once_with([job_id], owner=("run", run_id))

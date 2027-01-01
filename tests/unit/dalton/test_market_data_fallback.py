@@ -933,3 +933,77 @@ async def test_real_yfinance_snapshot_rate_limit_arms_cooldown_and_skips_fmp(
         fmp_client.get_batch_quotes.assert_not_awaited()
     finally:
         _bound_fmp_client.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_fmp_quota_exhausted_sets_retry_after_and_skips_overlapping_retry():
+    """R1: FmpQuotaExhausted derives retry_after from reset_at so overlapping MCP calls never retry."""
+    import asyncio
+    from datetime import datetime, timedelta, timezone
+
+    from mcp_servers._envelope import error_from_exception
+    from mcp_servers._market import NormalizedMarketServer
+
+    reset_at = datetime.now(timezone.utc) + timedelta(hours=2)
+    exc = FmpQuotaExhausted(reset_at)
+    assert exc.retry_after is not None and exc.retry_after > 3600
+
+    # Explicit Retry-After header takes precedence over reset_at.
+    explicit = FmpQuotaExhausted(reset_at, retry_after=12.0)
+    assert explicit.retry_after == 12.0
+
+    refusal = error_from_exception(exc, "FMP quota exhausted")
+    assert refusal["error"] == "rate_limited"
+    assert refusal["retry_after_seconds"] > 3600
+
+    mcp = NormalizedMarketServer("test-r1")
+    calls = 0
+    both_entered = asyncio.Event()
+
+    async def _call():
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            both_entered.set()
+        await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+        return refusal
+
+    r1, r2 = await asyncio.gather(
+        mcp._within_limit(_call),
+        mcp._within_limit(_call),
+    )
+    assert r1["error"] == "rate_limited"
+    assert r2["error"] == "rate_limited"
+    # Only the 2 initial overlapping calls ran; neither retried FMP.
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_fmp_make_request_cache_key_and_stable_url_without_version():
+    """S2: FMPClient._make_request builds stable URL and cache key without removed version arg."""
+    import httpx
+    from src.data_client.fmp.fmp_client import FMPClient
+
+    client = FMPClient(api_key="test-s2-key-12345")
+    resp = create_autospec(httpx.Response, instance=True)
+    resp.status_code = 200
+    resp.headers = {}
+    resp.json.return_value = [{"symbol": "AAPL", "price": 195.0}]
+    resp.raise_for_status.return_value = None
+
+    http = create_autospec(httpx.AsyncClient, instance=True)
+    http.is_closed = False
+    http.get.return_value = resp
+    client._client = http
+
+    try:
+        first = await client._make_request("quote", params={"symbol": "AAPL"})
+        second = await client._make_request("quote", params={"symbol": "AAPL"})
+    finally:
+        await client.close()
+
+    assert first == [{"symbol": "AAPL", "price": 195.0}]
+    assert second == first
+    assert http.get.await_count == 1
+    assert http.get.await_args.args[0] == f"{client.STABLE_BASE}/quote"
+

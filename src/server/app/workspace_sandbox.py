@@ -2,10 +2,6 @@
 
 Provides sandbox resource stats, disk usage, installed packages,
 and package installation for a workspace's Daytona sandbox.
-
-Endpoints:
-- GET    /api/v1/workspaces/{workspace_id}/sandbox/stats
-- POST   /api/v1/workspaces/{workspace_id}/sandbox/packages
 """
 
 from __future__ import annotations
@@ -291,11 +287,7 @@ def _parse_du_output(
             continue
         size, path = parts
         # Convert absolute path to relative display name
-        stripped = path.rstrip("/")
-        if stripped.startswith(work_dir_prefix):
-            name = stripped[len(work_dir_prefix):]
-        else:
-            name = stripped.split(work_dir_prefix)[-1]
+        name = path.rstrip("/").removeprefix(work_dir_prefix)
         if name:
             results.append(DirectorySize(path=name, size=size))
     return results
@@ -383,15 +375,17 @@ async def _get_offline_sandbox_stats(
     from harness.core.sandbox.providers import provider_supports_archive
 
     archivable = provider_supports_archive(provider_kind)
+    from_row = SandboxStatsResponse(
+        workspace_id=workspace_id,
+        sandbox_id=sandbox_id or None,
+        state=workspace.get("status", "unknown"),
+        provider=provider_kind,
+        archivable=archivable,  # DALTON-HOOK(cos-settings-tools): surface provider archive capability on fallback stats
+        created_at=str(workspace.get("created_at", "")),
+        resources=SandboxResources(),
+    )
     if not sandbox_id:
-        return SandboxStatsResponse(
-            workspace_id=workspace_id,
-            state=workspace.get("status", "unknown"),
-            provider=provider_kind,
-            archivable=archivable,  # DALTON-HOOK(cos-settings-tools): surface provider archive capability on fallback stats
-            created_at=str(workspace.get("created_at", "")),
-            resources=SandboxResources(),
-        )
+        return from_row
 
     manager = WorkspaceManager.get_instance()
     provider = None
@@ -416,15 +410,7 @@ async def _get_offline_sandbox_stats(
         )
     except Exception as e:
         logger.warning(f"Failed to query sandbox provider for {sandbox_id}: {e}")
-        return SandboxStatsResponse(
-            workspace_id=workspace_id,
-            sandbox_id=sandbox_id,
-            state=workspace.get("status", "unknown"),
-            provider=provider_kind,
-            archivable=archivable,  # DALTON-HOOK(cos-settings-tools): surface provider archive capability on fallback stats
-            created_at=str(workspace.get("created_at", "")),
-            resources=SandboxResources(),
-        )
+        return from_row
     finally:
         if provider is not None:
             await provider.close()
@@ -741,6 +727,10 @@ async def get_sandbox_preview_url(
 
 class PreviewHealthRequest(BaseModel):
     port: int = Field(..., ge=3000, le=9999)
+    in_use: bool = Field(
+        True,
+        description="Whether someone is working in the app, which keeps its computer up",
+    )
 
 
 class PreviewHealthResponse(BaseModel):
@@ -791,12 +781,13 @@ async def check_preview_health(
         )
 
     # On the runtime itself: the sandbox's own call path reconnects, which
-    # would start a computer that stopped on its idle timer. A live preview
-    # is activity on both clocks, the same path proxied traffic takes.
+    # would start a computer that stopped on its idle timer. Work in a live
+    # preview is activity on both clocks, the same path proxied traffic takes;
+    # one the browser opens at the provider shows no other sign of it.
     runtime = sandbox.runtime
     try:
         if reachable:
-            if not await manager.keep_sandbox_alive(
+            if body.in_use and not await manager.keep_sandbox_alive(
                 workspace_id, sandbox.sandbox_id, runtime=runtime
             ):
                 raise stopped

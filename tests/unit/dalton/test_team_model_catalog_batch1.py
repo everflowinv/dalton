@@ -3708,8 +3708,8 @@ class TestR5Fixes:
             slot="primary",
             request_model=None,
         )
-        assert selection.effective_model == "model-b"
-        live_route = asyncio.run(resolve_live_route_fingerprint(selection.effective_model))
+        assert selection == "model-b"
+        live_route = asyncio.run(resolve_live_route_fingerprint(selection))
         with pytest.raises(HTTPException) as exc_info:
             asyncio.run(
                 verify_resume_route(

@@ -501,7 +501,7 @@ async def resolve_thread_share_audience_policy(
     chosen = (
         request_permissions.audience
         if has_explicit_audience
-        else thread_audience(sharing_app._perms(thread.get("share_permissions")))
+        else thread_audience(sharing_app.share_permissions(thread.get("share_permissions")))
     )
     if chosen == ORGANIZATION:
         if external_caller:

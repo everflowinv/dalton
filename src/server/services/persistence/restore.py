@@ -71,6 +71,7 @@ from src.server.services.persistence.transfer import (
     is_deferred,
     scratchpad_note_thread,
     pull_direct,
+    never_laid,
     transfer_timeout_s,
 )
 from src.utils.storage import get_signed_url
@@ -347,10 +348,19 @@ async def _transfer_rows(
     made: set[str] | None = None,
 ) -> dict[str, Any]:
     """Put manifest rows into the sandbox: direct pulls first, relay for the
-    rest. ``placed`` collects each path the sandbox reported in place, and
+    rest. What this kind of computer can never be given is left out, and
+    backups keep its rows (``never_laid``). It is no error: no retry would
+    bring it. ``placed`` collects each path the sandbox reported in place, and
     ``made`` each ``keep_existing`` dir it reported making."""
     result = {"restored": 0, "errors": 0}
     results: dict[str, dict[str, Any]] = {}
+
+    if without := never_laid(sandbox, {r["file_path"]: r.get("file_size") for r in rows}):
+        logger.warning(
+            f"Workspace {workspace_id} goes without {len(without)} backed-up "
+            f"file(s) too large for its computer"
+        )
+        rows = [r for r in rows if r["file_path"] not in without]
 
     mode = transfer_mode(sandbox)
     structural: list[dict[str, Any]] = []
@@ -1274,12 +1284,6 @@ async def _deferred_inventory(sandbox: Any, layout: WorkspaceLayout) -> Deferred
     return parse_deferred(await _probe(sandbox, deferred_probe_script(layout)))
 
 
-async def _deferred_present(
-    sandbox: Any, layout: WorkspaceLayout
-) -> frozenset[str] | None:
-    return (await _deferred_inventory(sandbox, layout)).present
-
-
 async def _batch_present(
     sandbox: Any, layout: WorkspaceLayout, batch: list[dict[str, Any]]
 ) -> frozenset[str] | None:
@@ -1296,7 +1300,7 @@ async def _batch_present(
     by_abs = {layout.join(path): path for path in paths}
     args = " ".join(shlex.quote(path) for path in by_abs)
     if len(args) > _RECHECK_ARGS_MAX:
-        return await _deferred_present(sandbox, layout)
+        return (await _deferred_inventory(sandbox, layout)).present
     listed = _probed(
         await _probe(
             sandbox,

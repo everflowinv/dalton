@@ -6670,6 +6670,695 @@
    "url": "https://api.fireworks.ai/inference/v1/messages"
   }
  },
+ "kimi-k3.2-flash": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "ReportDeliveryHitlCleanupMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "DaltonPatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "DaltonReconcileMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "86febf6fc6d503557df9faa8ffeb67dabfd04764267b76bf4f8c76b44571a08c",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "check_draft",
+    "check_language",
+    "check_model_numbers",
+    "colleague_workspace",
+    "conversation_search",
+    "dalton_calendar",
+    "dalton_card_push",
+    "dalton_check_done",
+    "dalton_coverage_tracking",
+    "dalton_mail",
+    "dalton_notify_settings",
+    "dalton_report_delivery",
+    "dalton_schedule_automation",
+    "dalton_system_jobs",
+    "feishu_append",
+    "feishu_create_doc",
+    "feishu_grant_access",
+    "feishu_list_wiki",
+    "feishu_read",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "ingest_company_wiki",
+    "ingest_research",
+    "ingest_sales_note",
+    "knowledge_append_verdict",
+    "knowledge_read",
+    "knowledge_update",
+    "manage_chart_layers",
+    "message_agent",
+    "podcast_weekly_read",
+    "podcast_weekly_write",
+    "publish_report",
+    "report_issue",
+    "schedule_wakeup",
+    "screen_stocks",
+    "set_workspace_auto_ingest",
+    "switch_thread_model",
+    "watchlist_apply_table_state",
+    "watchlist_manage_columns",
+    "watchlist_query_metrics"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.2-flash",
+   "pricing_model_id": "kimi-k3.2-flash",
+   "pricing_provider": "moonshot",
+   "provider_route": "moonshot",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 32000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "model": "kimi-k3.2-flash",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.moonshot.ai"
+   },
+   "method": "POST",
+   "url": "https://api.moonshot.ai/anthropic/v1/messages"
+  }
+ },
+ "kimi-k3.2-flash-coding": {
+  "client": "ChatOpenAI",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "ReportDeliveryHitlCleanupMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "DaltonPatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "DaltonReconcileMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "86febf6fc6d503557df9faa8ffeb67dabfd04764267b76bf4f8c76b44571a08c",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "check_draft",
+    "check_language",
+    "check_model_numbers",
+    "colleague_workspace",
+    "conversation_search",
+    "dalton_calendar",
+    "dalton_card_push",
+    "dalton_check_done",
+    "dalton_coverage_tracking",
+    "dalton_mail",
+    "dalton_notify_settings",
+    "dalton_report_delivery",
+    "dalton_schedule_automation",
+    "dalton_system_jobs",
+    "feishu_append",
+    "feishu_create_doc",
+    "feishu_grant_access",
+    "feishu_list_wiki",
+    "feishu_read",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "ingest_company_wiki",
+    "ingest_research",
+    "ingest_sales_note",
+    "knowledge_append_verdict",
+    "knowledge_read",
+    "knowledge_update",
+    "manage_chart_layers",
+    "message_agent",
+    "podcast_weekly_read",
+    "podcast_weekly_write",
+    "publish_report",
+    "report_issue",
+    "schedule_wakeup",
+    "screen_stocks",
+    "set_workspace_auto_ingest",
+    "switch_thread_model",
+    "watchlist_apply_table_state",
+    "watchlist_manage_columns",
+    "watchlist_query_metrics"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.2-flash-coding",
+   "pricing_model_id": "k3.2-flash",
+   "pricing_provider": "moonshot-coding",
+   "provider_route": "moonshot-coding",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "input": [
+     {
+      "content": "You are a lock probe.",
+      "role": "system",
+      "type": "message"
+     },
+     {
+      "content": "Look up AAPL.",
+      "role": "user",
+      "type": "message"
+     }
+    ],
+    "model": "k3.2-flash",
+    "reasoning": {
+     "effort": "high",
+     "summary": "auto"
+    },
+    "stream": false,
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "name": "lock_probe",
+      "parameters": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "type": "function"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.kimi.ai"
+   },
+   "method": "POST",
+   "url": "https://api.kimi.ai/coding/v1/responses"
+  }
+ },
+ "kimi-k3.2-flash-fireworks": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "ReportDeliveryHitlCleanupMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "DaltonPatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "DaltonReconcileMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "86febf6fc6d503557df9faa8ffeb67dabfd04764267b76bf4f8c76b44571a08c",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "check_draft",
+    "check_language",
+    "check_model_numbers",
+    "colleague_workspace",
+    "conversation_search",
+    "dalton_calendar",
+    "dalton_card_push",
+    "dalton_check_done",
+    "dalton_coverage_tracking",
+    "dalton_mail",
+    "dalton_notify_settings",
+    "dalton_report_delivery",
+    "dalton_schedule_automation",
+    "dalton_system_jobs",
+    "feishu_append",
+    "feishu_create_doc",
+    "feishu_grant_access",
+    "feishu_list_wiki",
+    "feishu_read",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "ingest_company_wiki",
+    "ingest_research",
+    "ingest_sales_note",
+    "knowledge_append_verdict",
+    "knowledge_read",
+    "knowledge_update",
+    "manage_chart_layers",
+    "message_agent",
+    "podcast_weekly_read",
+    "podcast_weekly_write",
+    "publish_report",
+    "report_issue",
+    "schedule_wakeup",
+    "screen_stocks",
+    "set_workspace_auto_ingest",
+    "switch_thread_model",
+    "watchlist_apply_table_state",
+    "watchlist_manage_columns",
+    "watchlist_query_metrics"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.2-flash-fireworks",
+   "pricing_model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+   "pricing_provider": "fireworks",
+   "provider_route": "fireworks",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/kimi-k3p2-flash",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
+ "kimi-k3.2-flash-nexus": {
+  "client": "ChatAnthropic",
+  "graph_build": {
+   "middleware": [
+    "FrozenPromptMiddleware",
+    "TimeUpToolStopMiddleware",
+    "UnfinishedCallMiddleware",
+    "LargeResultEvictionMiddleware",
+    "SubAgentMiddleware",
+    "TurnEndGuardMiddleware",
+    "PlanCloseOutMiddleware",
+    "CreditGateMiddleware",
+    "RepeatCallGuardMiddleware",
+    "ComputerUnreachableStopMiddleware",
+    "ToolArgumentParsingMiddleware",
+    "ComputerArgumentGuardMiddleware",
+    "ProtectedPathMiddleware",
+    "CodeValidationMiddleware",
+    "ToolErrorHandlingMiddleware",
+    "LeakDetectionMiddleware",
+    "ToolResultNormalizationMiddleware",
+    "AssetGateMiddleware",
+    "FileOperationMiddleware",
+    "ProvenanceMiddleware",
+    "SkillsMiddleware",
+    "SteeringMiddleware",
+    "CommentGuidanceMiddleware",
+    "BackgroundSubagentMiddleware",
+    "AskUserMiddleware",
+    "PlanStateMiddleware",
+    "ReportDeliveryHitlCleanupMiddleware",
+    "StreamHeartbeatMiddleware",
+    "CompactionMiddleware",
+    "ModelResilienceMiddleware",
+    "MultimodalStripMiddleware",
+    "MultimodalMiddleware",
+    "AnthropicPromptCachingMiddleware",
+    "SystemPromptCacheMiddleware",
+    "ToolSurfaceMiddleware",
+    "EmptyToolCallRetryMiddleware",
+    "DaltonPatchToolCallsMiddleware",
+    "TurnContextMiddleware",
+    "DaltonReconcileMiddleware",
+    "BaselineContextMiddleware",
+    "FileMountNoticeMiddleware",
+    "NotesDueMiddleware",
+    "RowCarrierMiddleware",
+    "SystemPinMiddleware",
+    "ReasoningCompatibilityMiddleware"
+   ],
+   "model_is_the_client": true,
+   "state_schema": "MainAgentState",
+   "system_prompt_sha256": "86febf6fc6d503557df9faa8ffeb67dabfd04764267b76bf4f8c76b44571a08c",
+   "tools": [
+    "AskUserQuestion",
+    "Bash",
+    "Edit",
+    "ExecuteCode",
+    "GetPreviewUrl",
+    "Glob",
+    "Grep",
+    "Read",
+    "RunWorkflow",
+    "ShowWidget",
+    "TaskOutput",
+    "ThreadStatus",
+    "UpdatePlan",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "check_draft",
+    "check_language",
+    "check_model_numbers",
+    "colleague_workspace",
+    "conversation_search",
+    "dalton_calendar",
+    "dalton_card_push",
+    "dalton_check_done",
+    "dalton_coverage_tracking",
+    "dalton_mail",
+    "dalton_notify_settings",
+    "dalton_report_delivery",
+    "dalton_schedule_automation",
+    "dalton_system_jobs",
+    "feishu_append",
+    "feishu_create_doc",
+    "feishu_grant_access",
+    "feishu_list_wiki",
+    "feishu_read",
+    "get_company_overview",
+    "get_daily_prices",
+    "get_market_overview",
+    "get_options_chain",
+    "get_quote",
+    "get_sec_filing",
+    "ingest_company_wiki",
+    "ingest_research",
+    "ingest_sales_note",
+    "knowledge_append_verdict",
+    "knowledge_read",
+    "knowledge_update",
+    "manage_chart_layers",
+    "message_agent",
+    "podcast_weekly_read",
+    "podcast_weekly_write",
+    "publish_report",
+    "report_issue",
+    "schedule_wakeup",
+    "screen_stocks",
+    "set_workspace_auto_ingest",
+    "switch_thread_model",
+    "watchlist_apply_table_state",
+    "watchlist_manage_columns",
+    "watchlist_query_metrics"
+   ]
+  },
+  "metadata": {
+   "billing_type": "byok",
+   "manifest_model": "kimi-k3.2-flash-nexus",
+   "pricing_model_id": "accounts/fireworks/models/kimi-k3p2-flash",
+   "pricing_provider": "fireworks-nexus",
+   "provider_route": "fireworks-nexus",
+   "reasoning_effort": "high"
+  },
+  "request": {
+   "body": {
+    "max_tokens": 128000,
+    "messages": [
+     {
+      "content": "Look up AAPL.",
+      "role": "user"
+     }
+    ],
+    "metadata": {
+     "user_id": "session"
+    },
+    "model": "accounts/fireworks/models/kimi-k3p2-flash",
+    "output_config": {
+     "effort": "high"
+    },
+    "stream": true,
+    "system": "You are a lock probe.",
+    "thinking": {
+     "type": "adaptive"
+    },
+    "tools": [
+     {
+      "description": "Look up a symbol.",
+      "input_schema": {
+       "properties": {
+        "symbol": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "symbol"
+       ],
+       "type": "object"
+      },
+      "name": "lock_probe"
+     }
+    ]
+   },
+   "headers": {
+    "accept": "application/json",
+    "anthropic-version": "2023-06-01",
+    "connection": "keep-alive",
+    "content-type": "application/json",
+    "host": "api.fireworks.ai"
+   },
+   "method": "POST",
+   "url": "https://api.fireworks.ai/inference/v1/messages"
+  }
+ },
  "minimax-m3.1-flash": {
   "client": "ChatAnthropic",
   "graph_build": {

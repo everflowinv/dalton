@@ -68,7 +68,6 @@ from .surface import (
     Surface,
     is_known_surface,
     parse_surface,
-    split_surface,
 )
 from .tail import RowCarrierMiddleware
 from .templates import render_template
@@ -161,6 +160,5 @@ __all__ = [
     "rows_in_view",
     "runtime_update_from_message",
     "sha256_text",
-    "split_surface",
     "team_memory_row_for_messages",  # DALTON-HOOK(team-memory-toggle)
 ]

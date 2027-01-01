@@ -31,8 +31,9 @@ SKILL_COMMON_SCHEMA = (
 
 
 def _load_mod(name: str, path: Path) -> Any:
-    if str(SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(SCRIPTS_DIR))
+    for mod_dir in (SCRIPTS_DIR, path.parent):
+        if str(mod_dir) not in sys.path:
+            sys.path.insert(0, str(mod_dir))
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

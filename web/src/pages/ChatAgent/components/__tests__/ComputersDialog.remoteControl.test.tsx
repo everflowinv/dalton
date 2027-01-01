@@ -44,6 +44,9 @@ vi.mock('../../utils/api', async () => {
     createSshPairing: vi.fn(),
     reconnectComputer: vi.fn(),
     stopComputer: vi.fn(),
+    checkComputerRuntime: vi.fn(),
+    repairComputerRuntime: vi.fn(),
+    turnOnAutomaticStart: vi.fn(),
     getSshPairing: vi.fn(),
     connectSshPairing: vi.fn(),
     probeSsh: vi.fn(),
@@ -157,7 +160,7 @@ async function settle() {
 
 async function removeRow(user: ReturnType<typeof userEvent.setup>, name: string) {
   await openDetails(user, name, 'Manage computer');
-  await user.click(screen.getByRole('button', { name: 'Remove' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Remove' }));
   return screen.findByRole('dialog', { name: `Remove ${name}?` });
 }
 

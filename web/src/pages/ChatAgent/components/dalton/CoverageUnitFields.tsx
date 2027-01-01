@@ -43,7 +43,7 @@ export function CoverageUnitFields({
 
   return (
     <>
-      <div className="cwm-field">
+      <div className="flex flex-col gap-1.5">
         <span id={typeLabelId} className="cwm-label">
           {t('workspaces:workspace.coverage.typeLabel', 'Type')}
         </span>
@@ -59,7 +59,7 @@ export function CoverageUnitFields({
           ]}
         />
         {prefilled && coverageKind !== 'none' && (
-          <div className="cwm-field-hint">
+          <div className="text-xs text-(--color-text-tertiary)">
             {t(
               'workspaces:workspace.coverage.prefilledHint',
               'Pre-filled from workspace check — you can edit these before creating.',
@@ -70,7 +70,7 @@ export function CoverageUnitFields({
 
       {coverageKind === 'company' && (
         <>
-          <div className="cwm-field">
+          <div className="flex flex-col gap-1.5">
             <label className="cwm-label" htmlFor={tickerId}>
               {t('workspaces:workspace.coverage.tickerLabel', 'Ticker')}{' '}
               <span className="cwm-label-optional">{t('common.optional')}</span>
@@ -88,7 +88,7 @@ export function CoverageUnitFields({
               className="w-full"
               style={INPUT_STYLE}
             />
-            <div className="cwm-field-hint" style={tickerTooLong ? { color: 'var(--color-loss)' } : undefined}>
+            <div className="text-xs text-(--color-text-tertiary)" style={tickerTooLong ? { color: 'var(--color-loss)' } : undefined}>
               {tickerTooLong
                 ? t(
                     'workspaces:workspace.coverage.tickerLengthExceeded',
@@ -98,7 +98,7 @@ export function CoverageUnitFields({
                 : t('workspaces:workspace.coverage.tickerLengthHint', 'Max {{max}} characters', { max: MAX_TICKER_LEN })}
             </div>
           </div>
-          <div className="cwm-field">
+          <div className="flex flex-col gap-1.5">
             <label className="cwm-label" htmlFor={displayNameId}>
               {t('workspaces:workspace.coverage.companyNameLabel', 'Company Name')}{' '}
               <span className="cwm-label-optional">{t('common.optional')}</span>
@@ -116,7 +116,7 @@ export function CoverageUnitFields({
               className="w-full"
               style={INPUT_STYLE}
             />
-            <div className="cwm-field-hint" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
+            <div className="text-xs text-(--color-text-tertiary)" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
               {displayNameTooLong
                 ? t(
                     'workspaces:workspace.coverage.displayNameLengthExceeded',
@@ -130,7 +130,7 @@ export function CoverageUnitFields({
       )}
 
       {coverageKind === 'sector' && (
-        <div className="cwm-field">
+        <div className="flex flex-col gap-1.5">
           <label className="cwm-label" htmlFor={displayNameId}>
             {t('workspaces:workspace.coverage.sectorNameLabel', 'Sector Name')}{' '}
             <span className="cwm-label-optional">{t('common.optional')}</span>
@@ -148,7 +148,7 @@ export function CoverageUnitFields({
             className="w-full"
             style={INPUT_STYLE}
           />
-          <div className="cwm-field-hint" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
+          <div className="text-xs text-(--color-text-tertiary)" style={displayNameTooLong ? { color: 'var(--color-loss)' } : undefined}>
             {displayNameTooLong
               ? t(
                   'workspaces:workspace.coverage.displayNameLengthExceeded',

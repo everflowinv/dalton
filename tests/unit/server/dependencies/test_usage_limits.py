@@ -968,6 +968,43 @@ class TestGetCapacityStatus:
             assert await get_capacity_status("user-1", "spec_performance") == {"used": 1, "limit": 3}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("priced", [True, False])
+    async def test_computers_held_come_with_what_running_one_takes(self, priced):
+        """One platform read answers both, and a platform that names no price is quiet."""
+        from src.server.dependencies.usage_limits import get_computers_status
+
+        rates = {"e2b": {"per_vcpu": 50.4, "per_memory_gib": 16.2, "per_disk_gib": 0.0,
+                         "free_disk_gib": 0.0, "idle_per_hour": None, "usual_per_hour": None}}
+        usual = {"charged": False, "monthly_hours": 1.8, "hours_basis": "others"}
+        validate = AsyncMock(return_value={
+            "quota": {"active_workspaces": 1, "workspace_limit": 3}
+            | ({"compute": {"prices": rates, **usual}} if priced else {})
+        })
+        with (
+            patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+            patch("src.server.services.platform_client.call_validate", new=validate),
+        ):
+            assert await get_computers_status("user-1") == (
+                {"used": 1, "limit": 3}, {"rates": rates, **usual} if priced else None
+            )
+        validate.assert_awaited_once_with("user-1", check_quota="computer_count")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("compute", [
+        {}, {"charged": False}, {"prices": {}}, {"prices": {"e2b": {}}, "charged": False}, "free",
+    ])
+    async def test_a_cost_that_cannot_be_read_leaves_the_count(self, compute):
+        from src.server.dependencies.usage_limits import get_computers_status
+
+        validate = AsyncMock(return_value={
+            "quota": {"active_workspaces": 1, "workspace_limit": 3, "compute": compute}})
+        with (
+            patch("src.server.services.platform_client.platform_gating_active", return_value=True),
+            patch("src.server.services.platform_client.call_validate", new=validate),
+        ):
+            assert await get_computers_status("user-1") == ({"used": 1, "limit": 3}, None)
+
+    @pytest.mark.asyncio
     async def test_unlimited_sentinel_preserved(self):
         """limit == -1 (unlimited) is passed through, not clamped."""
         quota_response = {"quota": {"capacity_used": 5, "capacity_limit": -1}}
@@ -2204,129 +2241,6 @@ class TestGetUserScopes:
             await _get_user_scopes("user-4")
         assert _scope_cache["user-4"][1] - time.time() > _SCOPE_CACHE_TTL - 5
         _scope_cache.pop("user-4", None)
-
-
-# ===================================================================
-# spec_grantable — non-raising form of the full spec gate (scope 403 +
-# count 429). True unless assert_spec_allowed would reject; fail-open in
-# OSS mode. Confines HTTPException to this dependency layer so service
-# callers can branch on a bool.
-# ===================================================================
-
-
-class TestSpecGrantable:
-    @pytest.mark.asyncio
-    async def test_standard_is_grantable(self):
-        """standard is never gated → True without touching scopes/count."""
-        with patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes:
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert await spec_grantable("user-1", "standard") is True
-            mock_scopes.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_oss_mode_fails_open_true(self):
-        """OSS mode: gate inactive → grantable, no scope fetch."""
-        with (
-            patch(f"{MODULE}.HOST_MODE", "oss"),
-            patch("src.server.services.platform_client.HOST_MODE", "oss"),
-            patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock) as mock_scopes,
-        ):
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert await spec_grantable("user-1", "max") is True
-            mock_scopes.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_grantable_when_gate_passes_and_forwards_current_tier(self):
-        """Scope + count satisfied → True; current_tier forwarded verbatim."""
-        with patch(
-            f"{MODULE}.assert_spec_allowed", new_callable=AsyncMock
-        ) as mock_assert:
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert (
-                await spec_grantable(
-                    "user-1", "performance", current_tier="standard"
-                )
-                is True
-            )
-            mock_assert.assert_awaited_once_with(
-                "user-1", "performance", current_tier="standard"
-            )
-
-    @pytest.mark.asyncio
-    async def test_not_grantable_on_missing_scope_403(self):
-        """assert raising 403 (missing scope) → False, not propagated."""
-        with patch(
-            f"{MODULE}.assert_spec_allowed",
-            new=AsyncMock(
-                side_effect=HTTPException(status_code=403, detail="not on plan")
-            ),
-        ):
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert await spec_grantable("user-1", "max") is False
-
-    @pytest.mark.asyncio
-    async def test_not_grantable_on_count_429(self):
-        """assert raising 429 (over per-tier count) → False.
-
-        This is the count half a scope-only predicate would miss — a duplicate
-        must not carry an elevated tier past the per-tier quota.
-        """
-        with patch(
-            f"{MODULE}.assert_spec_allowed",
-            new=AsyncMock(
-                side_effect=HTTPException(status_code=429, detail="limit reached")
-            ),
-        ):
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert (
-                await spec_grantable(
-                    "user-1", "performance", current_tier="standard"
-                )
-                is False
-            )
-
-    @pytest.mark.asyncio
-    async def test_none_scopes_fails_open_true(self):
-        """Unreachable scopes (None) + count no-op → fail-open True (never block)."""
-        with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
-            patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch(
-                f"{MODULE}._get_user_scopes", new_callable=AsyncMock, return_value=None
-            ),
-            patch(f"{MODULE}.enforce_capacity", new_callable=AsyncMock),
-        ):
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert (
-                await spec_grantable("user-1", "max", current_tier="standard") is True
-            )
-
-    @pytest.mark.asyncio
-    async def test_definitive_empty_scopes_not_grantable(self):
-        """A platform-confirmed empty scope list is enforced, not treated as
-        fail-open: the scope gate rejects, so spec_grantable is False."""
-        with (
-            patch(f"{MODULE}.HOST_MODE", "platform"),
-            patch("src.server.services.platform_client.HOST_MODE", "platform"),
-            patch(f"{MODULE}.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch("src.server.services.platform_client.PLATFORM_SERVICE_URL", "http://localhost:8003"),
-            patch(f"{MODULE}._get_user_scopes", new_callable=AsyncMock, return_value=[]),
-            patch(f"{MODULE}.enforce_capacity", new_callable=AsyncMock) as mock_cap,
-        ):
-            from src.server.dependencies.usage_limits import spec_grantable
-
-            assert (
-                await spec_grantable("user-1", "max", current_tier="standard") is False
-            )
-            mock_cap.assert_not_awaited()  # scope gate rejected first
 
 
 # ===================================================================

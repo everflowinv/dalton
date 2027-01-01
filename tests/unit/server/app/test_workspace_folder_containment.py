@@ -60,8 +60,9 @@ from src.server.app.workspace_files.crud import (
 )
 from src.server.app.workspace_files.crud import DeleteFilesRequest, WriteFileRequest
 from src.server.app.workspace_files.file_refs import ResolveFileRefRequest
-from src.server.app.workspace_files.serve import _owner_visible, serve_workspace_file
+from src.server.app.workspace_files.serve import serve_workspace_file
 from src.server.database.workspace_folders import moving_path
+from src.server.services.served_paths import page_may_load
 
 WS_A = "ws-folder-a"
 WS_B = "ws-folder-b"
@@ -490,7 +491,7 @@ def _acquired(sandbox, workspace):
     """Stands in for the folder-holding acquisition a change route opens."""
 
     @asynccontextmanager
-    async def acquire(*_args):
+    async def acquire(*_args, **_kwargs):
         yield sandbox, workspace
 
     return acquire
@@ -741,7 +742,7 @@ async def test_the_workspace_serves_its_own_files(computer) -> None:
         _warm(mgr, computer.sandbox)
         fp.get_file_content = AsyncMock(return_value=None)
         response = await serve_workspace_file(
-            WS_A, "work/report.html", visible=_owner_visible
+            WS_A, "work/report.html", visible=page_may_load
         )
     assert response.status_code == 200
     assert response.body == A_REPORT
@@ -823,7 +824,7 @@ async def test_live_reads_hold_the_folder_until_the_read_ends(computer, route) -
     held = False
 
     @asynccontextmanager
-    async def hold(_workspace_id):
+    async def hold(_workspace_id, **_):
         nonlocal held
         events.append("held")
         held = True

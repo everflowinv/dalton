@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 from langchain.agents.middleware.types import ModelResponse
@@ -137,7 +137,8 @@ def _resp(ai_msg: AIMessage) -> ModelResponse:
 
 
 class TestEmptyTurnGuard:
-    def test_empty_final_reply_is_retried_until_answered(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_empty_final_reply_is_retried_until_answered(self, monkeypatch):
         # checkpoint_ns as the main agent's model node really sees it — a
         # node namespace, not a task one.
         _user_turn(monkeypatch, _config(checkpoint_ns="model:node-1"))
@@ -145,9 +146,9 @@ class TestEmptyTurnGuard:
         request = _make_request([HumanMessage(content="写 PWR earnings update")])
         empty = _thinking_only_reply()
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(empty), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(empty), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1] is good
@@ -184,7 +185,8 @@ class TestEmptyTurnGuard:
         ],
         ids=["thinking-only", "reasoning-kwargs-only", "no-content", "whitespace-only"],
     )
-    def test_reply_with_no_visible_text_counts_as_empty(self, monkeypatch, empty_reply):
+    @pytest.mark.asyncio
+    async def test_reply_with_no_visible_text_counts_as_empty(self, monkeypatch, empty_reply):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
@@ -193,24 +195,25 @@ class TestEmptyTurnGuard:
             response_metadata={"stop_reason": "stop", "model_name": "gemini-3-pro"},
             tool_calls=[],
         )
-        handler = MagicMock(side_effect=[_resp(empty_reply), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(empty_reply), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result == [good]
 
-    def test_exhausted_retries_end_with_the_failure_notice(self, monkeypatch, caplog):
+    @pytest.mark.asyncio
+    async def test_exhausted_retries_end_with_the_failure_notice(self, monkeypatch, caplog):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply())] * 3)
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply())] * 3)
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         # Non-refusal empty_reply shares a 1-retry sub-budget (§6.3): 1 initial + 1 retry = 2 calls.
         assert handler.call_count == 2
@@ -242,20 +245,22 @@ class TestEmptyTurnGuard:
         ],
         ids=["wake-turn", "report-back", "automation", "subagent-run", "subagent-head", "no-config"],
     )
-    def test_turns_nobody_sent_are_left_alone(self, monkeypatch, config):
+    @pytest.mark.asyncio
+    async def test_turns_nobody_sent_are_left_alone(self, monkeypatch, config):
         _user_turn(monkeypatch, config)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
         empty = _thinking_only_reply()
-        handler = MagicMock(return_value=_resp(empty))
+        handler = _async_handler(return_value=_resp(empty))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [empty]
         assert request.messages == [HumanMessage(content="hello")]
 
-    def test_normal_replies_on_a_user_turn_are_untouched(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_normal_replies_on_a_user_turn_are_untouched(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         text = AIMessage(
@@ -277,10 +282,11 @@ class TestEmptyTurnGuard:
         )
         for reply in (text, called):
             r = _make_request([HumanMessage(content="hello")])
-            result = mw.wrap_model_call(r, MagicMock(return_value=_resp(reply)))
+            result = await mw.awrap_model_call(r, _async_handler(return_value=_resp(reply)))
             assert result.result == [reply]
 
-    def test_tool_use_with_empty_calls_still_gets_the_json_hint(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_tool_use_with_empty_calls_still_gets_the_json_hint(self, monkeypatch):
         """When both readings fit, the upstream tool-call shape wins, so its
         JSON-malformation hint is the one the model sees."""
         _user_turn(monkeypatch)
@@ -292,15 +298,16 @@ class TestEmptyTurnGuard:
             tool_calls=[],
         )
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(broken), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(broken), _resp(good)])
 
-        mw.wrap_model_call(request, handler)
+        await mw.awrap_model_call(request, handler)
 
         assert request.messages[-1].content == _REMEDIATION_HINT
 
     # --- compaction and summary calls (agy case 1) ---
 
-    def test_provider_compaction_answer_is_returned_as_is(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_provider_compaction_answer_is_returned_as_is(self, monkeypatch):
         """A native compaction reply carries no text on purpose; retrying it
         would break the compaction that asked for it."""
         _user_turn(monkeypatch)
@@ -314,15 +321,16 @@ class TestEmptyTurnGuard:
             },
         )
         reply = _compaction_reply()
-        handler = MagicMock(return_value=_resp(reply))
+        handler = _async_handler(return_value=_resp(reply))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [reply]
         assert request.messages == [HumanMessage(content="hello")]
 
-    def test_summary_call_tagged_nostream_is_not_retried(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_summary_call_tagged_nostream_is_not_retried(self, monkeypatch):
         """A self-summary's empty text is the summarizer's to handle: every
         summary call rides the TAG_NOSTREAM tag CompactionMiddleware sets."""
         _user_turn(monkeypatch, _config(tags=[TAG_NOSTREAM]))
@@ -333,30 +341,32 @@ class TestEmptyTurnGuard:
             response_metadata={"stop_reason": "stop", "model_name": "claude-sonnet-5-5"},
             tool_calls=[],
         )
-        handler = MagicMock(return_value=_resp(empty))
+        handler = _async_handler(return_value=_resp(empty))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [empty]
 
-    def test_compaction_block_without_request_markers_is_still_not_empty(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_compaction_block_without_request_markers_is_still_not_empty(self, monkeypatch):
         """Defence from the answer's side: a reply holding a compaction block
         is never an empty final reply, whatever the request carried."""
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
         reply = _compaction_reply()
-        handler = MagicMock(return_value=_resp(reply))
+        handler = _async_handler(return_value=_resp(reply))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [reply]
 
     # --- a steer into a running turn makes it a turn someone waits on ---
 
-    def test_user_steer_into_a_wake_turn_enables_the_guard(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_user_steer_into_a_wake_turn_enables_the_guard(self, monkeypatch):
         _user_turn(monkeypatch, _config(origin="system", wake_turn=True))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request(
@@ -367,14 +377,15 @@ class TestEmptyTurnGuard:
             ]
         )
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1] is good
 
-    def test_steer_that_landed_ahead_of_the_turn_input_enables_the_guard(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_steer_that_landed_ahead_of_the_turn_input_enables_the_guard(self, monkeypatch):
         """A steer sent while the turn was starting sits ahead of its input,
         after the previous turn's last reply — quiet.py reads that window."""
         _user_turn(monkeypatch, _config(origin="system", wake_turn=True))
@@ -387,14 +398,15 @@ class TestEmptyTurnGuard:
             ]
         )
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1] is good
 
-    def test_steer_folded_into_a_compaction_summary_still_enables_the_guard(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_steer_folded_into_a_compaction_summary_still_enables_the_guard(self, monkeypatch):
         """After a compaction the model sees a summary plus a kept tail, which
         no longer carries the steer's stamp; the turn's state still does."""
         _user_turn(monkeypatch, _config(origin="system", wake_turn=True))
@@ -410,14 +422,15 @@ class TestEmptyTurnGuard:
         )
         request.state = {"messages": full_turn}
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1] is good
 
-    def test_between_turns_hand_off_is_never_retried(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_between_turns_hand_off_is_never_retried(self, monkeypatch):
         """The model-switch hand-off summary runs between turns; an empty
         answer there is the summarizer's to handle, not a reply to replace."""
         from harness.agent.middleware.compaction import between_turns
@@ -426,30 +439,32 @@ class TestEmptyTurnGuard:
         monkeypatch.setattr(between_turns, "asked", lambda: object())
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         empty = _thinking_only_reply()
-        handler = MagicMock(return_value=_resp(empty))
+        handler = _async_handler(return_value=_resp(empty))
 
-        result = mw.wrap_model_call(_make_request([HumanMessage(content="hi")]), handler)
+        result = await mw.awrap_model_call(_make_request([HumanMessage(content="hi")]), handler)
 
         assert handler.call_count == 1
         assert result.result[-1] is empty
 
-    def test_agent_origin_turn_enables_the_guard(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_agent_origin_turn_enables_the_guard(self, monkeypatch):
         """A Chief-of-Staff hand-off waits on the analyst's result as the
         user does (delegate_to_analyst posts origin "agent")."""
         _user_turn(monkeypatch, _config(origin="agent"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="分析 PWR")])
         good = _good_text_reply()
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply()), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert result.result[-1] is good
 
     # --- the failure notice keeps the turn's bookkeeping (agy case 3) ---
 
-    def test_failure_notice_keeps_usage_and_metadata_but_not_the_id(self, monkeypatch, caplog):
+    @pytest.mark.asyncio
+    async def test_failure_notice_keeps_usage_and_metadata_but_not_the_id(self, monkeypatch, caplog):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
@@ -460,13 +475,13 @@ class TestEmptyTurnGuard:
             response_metadata={"stop_reason": "end_turn", "model_name": "claude-sonnet-5-5"},
             tool_calls=[],
         )
-        handler = MagicMock(side_effect=[_resp(last)] * 3)
+        handler = _async_handler(side_effect=[_resp(last)] * 3)
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         notice = result.result[0]
         assert notice.content == _EMPTY_REPLY_NOTICE
@@ -478,7 +493,8 @@ class TestEmptyTurnGuard:
 
     # --- the hint follows the current failure shape; logs stay honest ---
 
-    def test_hint_is_reworded_when_the_failure_shape_changes(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_hint_is_reworded_when_the_failure_shape_changes(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
@@ -489,11 +505,11 @@ class TestEmptyTurnGuard:
         )
         good = _good_text_reply()
         empty = _thinking_only_reply()
-        handler = MagicMock(
+        handler = _async_handler(
             side_effect=[_resp(broken_call), _resp(empty), _resp(good)]
         )
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         hints = [
@@ -509,23 +525,25 @@ class TestEmptyTurnGuard:
         assert request.messages[-2] is empty
         assert result.result[-1] is good
 
-    def test_no_retrying_log_past_the_last_retry(self, monkeypatch, caplog):
+    @pytest.mark.asyncio
+    async def test_no_retrying_log_past_the_last_retry(self, monkeypatch, caplog):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
-        handler = MagicMock(side_effect=[_resp(_thinking_only_reply())] * 3)
+        handler = _async_handler(side_effect=[_resp(_thinking_only_reply())] * 3)
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            mw.wrap_model_call(request, handler)
+            await mw.awrap_model_call(request, handler)
 
         retrying = [r for r in caplog.records if "retrying" in r.message]
         assert len(retrying) == 1
         assert not any("(3/2)" in r.message for r in caplog.records)
 
-    def test_consecutive_same_kind_non_sanitized_retry_replaces_reply_with_latest(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_consecutive_same_kind_non_sanitized_retry_replaces_reply_with_latest(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="hello")])
@@ -540,7 +558,7 @@ class TestEmptyTurnGuard:
             tool_calls=[],
         )
         good = _good_text_reply()
-        mw.wrap_model_call(request, MagicMock(side_effect=[_resp(broken1), _resp(broken2), _resp(good)]))
+        await mw.awrap_model_call(request, _async_handler(side_effect=[_resp(broken1), _resp(broken2), _resp(good)]))
         assert request.messages[-2] is broken2
         assert broken1 not in request.messages
         assert request.messages[-1].content == _REMEDIATION_HINT
@@ -554,7 +572,7 @@ class TestEmptyTurnGuard:
             content=[{"type": "thinking", "thinking": "t2", "signature": "s2"}],
             response_metadata={"stop_reason": "refusal", "model_name": "claude-sonnet-5-5"},
         )
-        mw.wrap_model_call(req_empty, MagicMock(side_effect=[_resp(empty1), _resp(empty2), _resp(good)]))
+        await mw.awrap_model_call(req_empty, _async_handler(side_effect=[_resp(empty1), _resp(empty2), _resp(good)]))
         assert req_empty.messages[-2] is empty2
         assert empty1 not in req_empty.messages
         assert req_empty.messages[-1].content == _EMPTY_REPLY_HINT
@@ -598,7 +616,8 @@ def _output_cap_reply(
 
 
 class TestOutputCapRetry:
-    def test_max_tokens_without_tool_calls_retries_and_continues(self, monkeypatch, caplog):
+    @pytest.mark.asyncio
+    async def test_max_tokens_without_tool_calls_retries_and_continues(self, monkeypatch, caplog):
         _user_turn(monkeypatch, _config(thread_id="13e2d7b5"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="搭一个上千公式的 Excel 模型")])
@@ -618,13 +637,13 @@ class TestOutputCapRetry:
                 }
             ],
         )
-        handler = _sync_handler(side_effect=[_resp(capped), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(capped), _resp(good)])
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         sanitized = request.messages[-2]
@@ -643,7 +662,8 @@ class TestOutputCapRetry:
             for r in caplog.records
         )
 
-    def test_max_tokens_with_tool_calls_retries_and_drops_truncated_calls(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_max_tokens_with_tool_calls_retries_and_drops_truncated_calls(self, monkeypatch):
         from langchain.agents import create_agent
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
         from langchain_core.tools import tool
@@ -686,7 +706,7 @@ class TestOutputCapRetry:
             middleware=[EmptyToolCallRetryMiddleware(max_retries=2)],
         )
 
-        out = agent.invoke({"messages": [HumanMessage(content="write file")]})
+        out = await agent.ainvoke({"messages": [HumanMessage(content="write file")]})
 
         assert executed == []
         ai_msgs = [m for m in out["messages"] if isinstance(m, AIMessage)]
@@ -729,7 +749,8 @@ class TestOutputCapRetry:
             "responses-api-obj",
         ],
     )
-    def test_output_cap_stop_reasons_retry_across_providers(
+    @pytest.mark.asyncio
+    async def test_output_cap_stop_reasons_retry_across_providers(
         self, monkeypatch, caplog, response_metadata, expected_reason
     ):
         _user_turn(monkeypatch)
@@ -741,13 +762,13 @@ class TestOutputCapRetry:
             response_metadata={"stop_reason": "end_turn"},
             tool_calls=[],
         )
-        handler = _sync_handler(side_effect=[_resp(capped), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(capped), _resp(good)])
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert request.messages[-1].content == _OUTPUT_CAP_CONTINUE_HINT
@@ -773,7 +794,8 @@ class TestOutputCapRetry:
             ("stop", False),
         ],
     )
-    def test_output_cap_suffix_matching_and_non_cap_stops(
+    @pytest.mark.asyncio
+    async def test_output_cap_suffix_matching_and_non_cap_stops(
         self, monkeypatch, finish_reason, should_retry
     ):
         _user_turn(monkeypatch)
@@ -784,11 +806,11 @@ class TestOutputCapRetry:
             content="正文",
         )
         good = AIMessage(content="续写完成", response_metadata={"finish_reason": "STOP"})
-        handler = _sync_handler(
+        handler = _async_handler(
             side_effect=[_resp(first), _resp(good)] if should_retry else [_resp(first)]
         )
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         if should_retry:
             assert handler.call_count == 2
@@ -797,7 +819,8 @@ class TestOutputCapRetry:
             assert handler.call_count == 1
             assert result.result == [first]
 
-    def test_responses_api_non_cap_incomplete_is_not_retried(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_responses_api_non_cap_incomplete_is_not_retried(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="go")])
@@ -809,14 +832,15 @@ class TestOutputCapRetry:
             },
             content="部分内容",
         )
-        handler = _sync_handler(return_value=_resp(filtered))
+        handler = _async_handler(return_value=_resp(filtered))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [filtered]
 
-    def test_sanitizes_anthropic_and_gemini_tool_and_thinking_blocks_and_converts_cleanly(
+    @pytest.mark.asyncio
+    async def test_sanitizes_anthropic_and_gemini_tool_and_thinking_blocks_and_converts_cleanly(
         self, monkeypatch
     ):
         from langchain_anthropic.chat_models import _format_messages
@@ -858,9 +882,9 @@ class TestOutputCapRetry:
         )
         good_anth = AIMessage(content="ok", response_metadata={"stop_reason": "end_turn"})
         req_anth = _make_request([HumanMessage(content="hello")])
-        handler_anth = _sync_handler(side_effect=[_resp(anthropic_capped), _resp(good_anth)])
+        handler_anth = _async_handler(side_effect=[_resp(anthropic_capped), _resp(good_anth)])
 
-        mw.wrap_model_call(req_anth, handler_anth)
+        await mw.awrap_model_call(req_anth, handler_anth)
 
         sanitized_anth = req_anth.messages[1]
         assert isinstance(sanitized_anth, AIMessage)
@@ -894,9 +918,9 @@ class TestOutputCapRetry:
             usage_metadata={"input_tokens": 200, "output_tokens": 65536, "total_tokens": 65736},
         )
         req_gem = _make_request([HumanMessage(content="hello")])
-        handler_gem = _sync_handler(side_effect=[_resp(gemini_capped), _resp(good_anth)])
+        handler_gem = _async_handler(side_effect=[_resp(gemini_capped), _resp(good_anth)])
 
-        mw.wrap_model_call(req_gem, handler_gem)
+        await mw.awrap_model_call(req_gem, handler_gem)
 
         sanitized_gem = req_gem.messages[1]
         assert isinstance(sanitized_gem, AIMessage)
@@ -906,7 +930,8 @@ class TestOutputCapRetry:
         assert sanitized_gem.invalid_tool_calls == []
         assert req_gem.messages[2].content == _OUTPUT_CAP_HINT
 
-    def test_pure_text_truncation_continuation_keeps_prefix_hint_and_reply(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_pure_text_truncation_continuation_keeps_prefix_hint_and_reply(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="写一份长分析")])
@@ -919,9 +944,9 @@ class TestOutputCapRetry:
             content="第二部分：估值结论。",
             response_metadata={"finish_reason": "STOP", "model_name": "gemini-4-neon"},
         )
-        handler = _sync_handler(side_effect=[_resp(capped), _resp(continuation)])
+        handler = _async_handler(side_effect=[_resp(capped), _resp(continuation)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert len(result.result) == 3
@@ -932,7 +957,8 @@ class TestOutputCapRetry:
         assert result.result[1].content == _OUTPUT_CAP_CONTINUE_HINT
         assert result.result[2] is continuation
 
-    def test_output_cap_exhausted_keeps_prefix_and_appends_notice(self, monkeypatch, caplog):
+    @pytest.mark.asyncio
+    async def test_output_cap_exhausted_keeps_prefix_and_appends_notice(self, monkeypatch, caplog):
         _user_turn(monkeypatch, _config(thread_id="13e2d7b5"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="build model")])
@@ -943,13 +969,13 @@ class TestOutputCapRetry:
             content="第三段已展示内容",
             usage_metadata={"input_tokens": 5000, "output_tokens": 65536, "total_tokens": 70536},
         )
-        handler = _sync_handler(side_effect=[_resp(first), _resp(second), _resp(last)])
+        handler = _async_handler(side_effect=[_resp(first), _resp(second), _resp(last)])
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         assert len(result.result) == 7
@@ -995,16 +1021,17 @@ class TestOutputCapRetry:
             _OUTPUT_CAP_NOTICE,
         ]
 
-    def test_cross_kind_output_cap_then_empty_replies_uses_output_cap_notice(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_cross_kind_output_cap_then_empty_replies_uses_output_cap_notice(self, monkeypatch):
         _user_turn(monkeypatch, _config(thread_id="13e2d7b5"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="build model")])
         capped = _output_cap_reply(msg_id="msg-cap-first", content="截断前正文")
         empty1 = _thinking_only_reply()
         empty2 = _thinking_only_reply()
-        handler = _sync_handler(side_effect=[_resp(capped), _resp(empty1), _resp(empty2)])
+        handler = _async_handler(side_effect=[_resp(capped), _resp(empty1), _resp(empty2)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         assert [m.content for m in result.result] == [
@@ -1015,7 +1042,8 @@ class TestOutputCapRetry:
             _OUTPUT_CAP_NOTICE,
         ]
 
-    def test_multiple_output_caps_append_each_prefix_and_expose_all_to_next_call(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_multiple_output_caps_append_each_prefix_and_expose_all_to_next_call(self, monkeypatch):
         _user_turn(monkeypatch, _config(thread_id="13e2d7b5"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="写长报告")])
@@ -1025,13 +1053,13 @@ class TestOutputCapRetry:
 
         seen_messages: list[list] = []
 
-        def record_and_reply(req):
+        async def record_and_reply(req):
             seen_messages.append(list(req.messages))
             return _resp([part_a, part_b, part_c][len(seen_messages) - 1])
 
-        handler = _sync_handler(side_effect=record_and_reply)
+        handler = _async_handler(side_effect=record_and_reply)
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         assert [m.content for m in result.result] == [
@@ -1045,16 +1073,17 @@ class TestOutputCapRetry:
         assert "正文 A" in third_call_contents
         assert "正文 B" in third_call_contents
 
-    def test_empty_reply_then_output_cap_keeps_all_injected(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_empty_reply_then_output_cap_keeps_all_injected(self, monkeypatch):
         _user_turn(monkeypatch, _config(thread_id="13e2d7b5"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="写长报告")])
         empty = _thinking_only_reply()
         part_a = _output_cap_reply(msg_id="msg-a", content="正文 A")
         part_c = AIMessage(content="正文 C", response_metadata={"finish_reason": "STOP"})
-        handler = _sync_handler(side_effect=[_resp(empty), _resp(part_a), _resp(part_c)])
+        handler = _async_handler(side_effect=[_resp(empty), _resp(part_a), _resp(part_c)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 3
         assert [m.content for m in result.result] == [
@@ -1065,7 +1094,8 @@ class TestOutputCapRetry:
             "正文 C",
         ]
 
-    def test_sanitize_strips_image_blocks_without_placeholder(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_sanitize_strips_image_blocks_without_placeholder(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="analyze")])
@@ -1078,9 +1108,9 @@ class TestOutputCapRetry:
             response_metadata={"finish_reason": "MAX_TOKENS", "model_name": "gemini-4-neon"},
         )
         good = AIMessage(content="完成", response_metadata={"finish_reason": "STOP"})
-        handler = _sync_handler(side_effect=[_resp(capped), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(capped), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert result.result[0].content == "图表说明"
         assert "[image]" not in result.result[0].content
@@ -1094,20 +1124,22 @@ class TestOutputCapRetry:
         ],
         ids=["automation", "wake-turn", "subagent"],
     )
-    def test_output_cap_also_retries_automation_wake_and_subagent_turns(self, monkeypatch, config):
+    @pytest.mark.asyncio
+    async def test_output_cap_also_retries_automation_wake_and_subagent_turns(self, monkeypatch, config):
         _user_turn(monkeypatch, config)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="run")])
         good = AIMessage(content="ok", response_metadata={"finish_reason": "STOP"}, tool_calls=[])
-        handler = _sync_handler(side_effect=[_resp(_output_cap_reply()), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(_output_cap_reply()), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert request.messages[-1].content == _OUTPUT_CAP_CONTINUE_HINT
         assert result.result == [request.messages[-2], request.messages[-1], good]
 
-    def test_output_cap_beats_empty_reply_and_omits_ai_when_visible_text_empty(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_output_cap_beats_empty_reply_and_omits_ai_when_visible_text_empty(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="run")])
@@ -1118,9 +1150,9 @@ class TestOutputCapRetry:
             ],
         )
         good = AIMessage(content="done", response_metadata={"finish_reason": "STOP"}, tool_calls=[])
-        handler = _sync_handler(side_effect=[_resp(truncated), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(truncated), _resp(good)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert len(request.messages) == 2
@@ -1128,20 +1160,22 @@ class TestOutputCapRetry:
         assert request.messages[1].content == _OUTPUT_CAP_HINT
         assert result.result == [request.messages[1], good]
 
-    def test_compaction_call_hitting_output_cap_is_not_retried(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_compaction_call_hitting_output_cap_is_not_retried(self, monkeypatch):
         _user_turn(monkeypatch, _config(tags=[TAG_NOSTREAM]))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="summarize")], model_settings={})
         capped = _output_cap_reply()
-        handler = _sync_handler(return_value=_resp(capped))
+        handler = _async_handler(return_value=_resp(capped))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [capped]
         assert len(request.messages) == 1
 
-    def test_tool_calls_then_empty_reply_then_output_cap_keeps_each_hint_paired(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_tool_calls_then_empty_reply_then_output_cap_keeps_each_hint_paired(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=3)
         request = _make_request([HumanMessage(content="run")])
@@ -1153,11 +1187,11 @@ class TestOutputCapRetry:
         empty = _thinking_only_reply()
         capped = _output_cap_reply(msg_id="msg-cap-3", content="第三步写了一半")
         good = AIMessage(content="全部完成", response_metadata={"finish_reason": "STOP"})
-        handler = _sync_handler(
+        handler = _async_handler(
             side_effect=[_resp(broken_call), _resp(empty), _resp(capped), _resp(good)]
         )
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 4
         assert broken_call not in request.messages
@@ -1169,7 +1203,8 @@ class TestOutputCapRetry:
             "全部完成",
         ]
 
-    def test_provider_compaction_request_hitting_output_cap_is_not_retried(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_provider_compaction_request_hitting_output_cap_is_not_retried(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request(
@@ -1181,9 +1216,9 @@ class TestOutputCapRetry:
             },
         )
         capped = _output_cap_reply()
-        handler = _sync_handler(return_value=_resp(capped))
+        handler = _async_handler(return_value=_resp(capped))
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 1
         assert result.result == [capped]
@@ -1199,7 +1234,8 @@ class TestMalformedCallRetry:
             "UNEXPECTED_TOOL_CALL",
         ],
     )
-    def test_malformed_call_retries_and_sanitizes(self, monkeypatch, caplog, finish_reason):
+    @pytest.mark.asyncio
+    async def test_malformed_call_retries_and_sanitizes(self, monkeypatch, caplog, finish_reason):
         _user_turn(monkeypatch, _config(origin="automation", thread_id="a30afade"))
         mw = EmptyToolCallRetryMiddleware(max_retries=2)
         request = _make_request([HumanMessage(content="生成投资日报")])
@@ -1224,13 +1260,13 @@ class TestMalformedCallRetry:
             content="日报已写入。",
             response_metadata={"finish_reason": "STOP", "model_name": "gemini-4-carbon-high-oauth"},
         )
-        handler = _sync_handler(side_effect=[_resp(malformed), _resp(good)])
+        handler = _async_handler(side_effect=[_resp(malformed), _resp(good)])
 
         with caplog.at_level(
             logging.WARNING,
             logger="harness.agent.middleware.tool.empty_call_retry",
         ):
-            result = mw.wrap_model_call(request, handler)
+            result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert [m.content for m in result.result] == [
@@ -1247,7 +1283,8 @@ class TestMalformedCallRetry:
             for r in caplog.records
         )
 
-    def test_malformed_call_exhausted_keeps_prefix_and_appends_notice(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_malformed_call_exhausted_keeps_prefix_and_appends_notice(self, monkeypatch):
         _user_turn(monkeypatch, _config(origin="user", thread_id="a30afade"))
         mw = EmptyToolCallRetryMiddleware(max_retries=1)
         request = _make_request([HumanMessage(content="run")])
@@ -1261,9 +1298,9 @@ class TestMalformedCallRetry:
             content="再次尝试……",
             response_metadata={"finish_reason": "MALFORMED_FUNCTION_CALL"},
         )
-        handler = _sync_handler(side_effect=[_resp(first), _resp(second)])
+        handler = _async_handler(side_effect=[_resp(first), _resp(second)])
 
-        result = mw.wrap_model_call(request, handler)
+        result = await mw.awrap_model_call(request, handler)
 
         assert handler.call_count == 2
         assert [m.content for m in result.result] == [
@@ -1276,7 +1313,8 @@ class TestMalformedCallRetry:
         assert "模型多次生成的工具调用格式错误（均未执行），任务未完成" in result.result[-1].content
         assert "您" not in result.result[-1].content
 
-    def test_priority_output_cap_beats_malformed_call_beats_empty_reply(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_priority_output_cap_beats_malformed_call_beats_empty_reply(self, monkeypatch):
         _user_turn(monkeypatch)
         mw = EmptyToolCallRetryMiddleware(max_retries=1)
         both = AIMessage(
@@ -1285,7 +1323,7 @@ class TestMalformedCallRetry:
         )
         good = AIMessage(content="ok", response_metadata={"finish_reason": "STOP"})
         req = _make_request([HumanMessage(content="go")])
-        mw.wrap_model_call(req, _sync_handler(side_effect=[_resp(both), _resp(good)]))
+        await mw.awrap_model_call(req, _async_handler(side_effect=[_resp(both), _resp(good)]))
         assert req.messages[-1].content == _OUTPUT_CAP_HINT
 
         only_malformed = AIMessage(
@@ -1293,7 +1331,7 @@ class TestMalformedCallRetry:
             response_metadata={"finish_reason": "MALFORMED_FUNCTION_CALL"},
         )
         req2 = _make_request([HumanMessage(content="go")])
-        mw.wrap_model_call(req2, _sync_handler(side_effect=[_resp(only_malformed), _resp(good)]))
+        await mw.awrap_model_call(req2, _async_handler(side_effect=[_resp(only_malformed), _resp(good)]))
         assert req2.messages[-1].content == _MALFORMED_CALL_HINT
 
     @pytest.mark.parametrize(
@@ -1304,7 +1342,8 @@ class TestMalformedCallRetry:
         ],
         ids=["output-cap", "malformed-call"],
     )
-    def test_automation_exhausted_commits_notice_and_marks_turn_error(
+    @pytest.mark.asyncio
+    async def test_automation_exhausted_commits_notice_and_marks_turn_error(
         self, monkeypatch, stop_meta, expected_notice
     ):
         from langchain.agents import create_agent
@@ -1328,7 +1367,7 @@ class TestMalformedCallRetry:
         cfg = {"configurable": {"thread_id": "a30afade"}}
 
         with pytest.raises(UnfinishedReplyError) as exc_info:
-            agent.invoke({"messages": [HumanMessage(content="run automation")]}, cfg)
+            await agent.ainvoke({"messages": [HumanMessage(content="run automation")]}, cfg)
 
         assert str(exc_info.value) == expected_notice
         assert failure_kind_metadata(exc_info.value) == {"error_kind": "upstream"}
@@ -1342,7 +1381,7 @@ class TestMalformedCallRetry:
             )
             == Outcome.FAILED
         )
-        saved = agent.get_state(cfg).values["messages"]
+        saved = (await agent.aget_state(cfg)).values["messages"]
         assert saved[-1].content == expected_notice
         assert saved[-1].additional_kwargs.get(_EXHAUSTED_FAILURE_KWARG) == {
             "kind": "output_cap" if expected_notice == _OUTPUT_CAP_NOTICE else "malformed_call",
@@ -1350,7 +1389,8 @@ class TestMalformedCallRetry:
         }
         assert "正文片段" in [m.content for m in saved]
 
-    def test_retry_from_checkpoint_with_fresh_middleware_still_raises_without_calling_model(self):
+    @pytest.mark.asyncio
+    async def test_retry_from_checkpoint_with_fresh_middleware_still_raises_without_calling_model(self):
         from langchain.agents import create_agent
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
         from langgraph.checkpoint.memory import InMemorySaver
@@ -1404,7 +1444,7 @@ class TestMalformedCallRetry:
             checkpointer=saver,
         )
         with pytest.raises(UnfinishedReplyError):
-            agent1.invoke({"messages": [HumanMessage(content="run automation")]}, initial_cfg)
+            await agent1.ainvoke({"messages": [HumanMessage(content="run automation")]}, initial_cfg)
 
         # Simulate /retry route (messaging.py:2022 + request_prep.py:1005), where
         # ChatRequest omits origin so metadata.origin becomes "user".
@@ -1436,6 +1476,11 @@ class TestMalformedCallRetry:
                 resumed_model_calls += 1
                 raise AssertionError("resumed /retry after_agent must not invoke the model again")
 
+            async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+                nonlocal resumed_model_calls
+                resumed_model_calls += 1
+                raise AssertionError("resumed /retry after_agent must not invoke the model again")
+
         agent2 = create_agent(
             model=_NeverCalledModel(messages=iter([])),
             tools=[],
@@ -1443,7 +1488,7 @@ class TestMalformedCallRetry:
             checkpointer=saver,
         )
         with pytest.raises(UnfinishedReplyError) as exc_info:
-            agent2.invoke(None, retry_cfg)
+            await agent2.ainvoke(None, retry_cfg)
 
         assert resumed_model_calls == 0
         assert str(exc_info.value) == _MALFORMED_CALL_NOTICE
@@ -1466,7 +1511,8 @@ class TestMalformedCallRetry:
         _user_turn(monkeypatch, _config(origin="user"))
         assert mw.after_agent({"messages": [HumanMessage(content="hi"), legacy_msg]}) is None
 
-    def test_user_and_subagent_exhausted_do_not_raise_error(self, monkeypatch):
+    @pytest.mark.asyncio
+    async def test_user_and_subagent_exhausted_do_not_raise_error(self, monkeypatch):
         from langchain.agents import create_agent
         from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
         from langgraph.checkpoint.memory import InMemorySaver
@@ -1484,7 +1530,7 @@ class TestMalformedCallRetry:
                 middleware=[EmptyToolCallRetryMiddleware(max_retries=1)],
                 checkpointer=saver,
             )
-            out = agent.invoke(
+            out = await agent.ainvoke(
                 {"messages": [HumanMessage(content="go")]},
                 {"configurable": {"thread_id": "t-ok"}},
             )

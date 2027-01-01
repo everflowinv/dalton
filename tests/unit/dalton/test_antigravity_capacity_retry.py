@@ -1079,18 +1079,19 @@ class TestAntigravityCapacityRetry:
         assert await mw_generic.awrap_model_call(_make_request(generic), async_502_handler) is ok_resp
         assert async_sleeps == [1.0]
 
-        # 2) Sync path: non-Antigravity 502 still retries.
+        # 2) Repeat check via async path (sync wrap_model_call removed upstream): non-Antigravity 502 still retries.
         calls = 0
 
-        def sync_502_handler(req: ModelRequest) -> ModelResponse:
+        async def sync_502_handler(req: ModelRequest) -> ModelResponse:
             nonlocal calls
             calls += 1
             if calls == 1:
                 raise OpenRouterStreamError("502 Bad Gateway", status_code=502)
             return ok_resp
 
-        assert mw_generic.wrap_model_call(_make_request(generic), sync_502_handler) is ok_resp
-        assert sync_sleeps == [1.0]
+        async_sleeps.clear()
+        assert await mw_generic.awrap_model_call(_make_request(generic), sync_502_handler) is ok_resp
+        assert async_sleeps == [1.0]
 
         # 3) Single-candidate path: non-Antigravity 502 still retries.
         async_sleeps.clear()
@@ -1106,7 +1107,7 @@ class TestAntigravityCapacityRetry:
         assert rec is None
         assert async_sleeps == [1.0]
 
-        # Meanwhile Antigravity capacity 503 still respects turn deadline on sync and single-candidate paths.
+        # Meanwhile Antigravity capacity 503 still respects turn deadline on async and single-candidate paths.
         ag = _make_antigravity_double()
         mw_ag = ModelResilienceMiddleware(
             primary_name="gemini-4-neon-high-oauth",
@@ -1122,7 +1123,7 @@ class TestAntigravityCapacityRetry:
 
         ag_sync_calls = 0
 
-        def sync_ag_503(req: ModelRequest) -> ModelResponse:
+        async def sync_ag_503(req: ModelRequest) -> ModelResponse:
             nonlocal ag_sync_calls
             ag_sync_calls += 1
             raise AntigravityApiError(
@@ -1130,9 +1131,9 @@ class TestAntigravityCapacityRetry:
             )
 
         with pytest.raises(AntigravityApiError):
-            mw_ag.wrap_model_call(_make_request(ag), sync_ag_503)
+            await mw_ag.awrap_model_call(_make_request(ag), sync_ag_503)
         assert ag_sync_calls == 1
-        assert sync_sleeps == []
+        assert async_sleeps == []
 
         ag_single_calls = 0
 
@@ -1282,7 +1283,7 @@ class TestAntigravityCapacityRetry:
 
         monkeypatch.setattr(client, "_stream_raw", _fake_stream_raw)
 
-        def sync_handler(r: ModelRequest) -> ModelResponse:
+        async def sync_handler(r: ModelRequest) -> ModelResponse:
             has_reasoning = any(
                 bool((getattr(m, "additional_kwargs", None) or {}).get("reasoning_content"))
                 for m in r.messages
@@ -1298,7 +1299,7 @@ class TestAntigravityCapacityRetry:
                 raise
             return ModelResponse(result=[AIMessage("".join(parts))])
 
-        sync_result = mw.wrap_model_call(req, sync_handler)
+        sync_result = await mw.awrap_model_call(req, sync_handler)
         assert sync_result.model_response.result[0].content == "sync recovered"
         assert sync_calls == 2
         assert sync_reasoning_flags == [True, False]
@@ -1419,19 +1420,20 @@ class TestAntigravityCapacityRetry:
         assert called_models == [primary, primary, primary, fallback]
         assert async_sleeps == [1.0, 2.0]
 
-        # 3) Sync: OpenRouter NodeTimeoutError also retries normally instead of early-returning.
+        # 3) Async repeat (sync wrap_model_call removed upstream): OpenRouter NodeTimeoutError retries normally.
         sync_calls = 0
 
-        def sync_timeout_handler(req: ModelRequest) -> ModelResponse:
+        async def sync_timeout_handler(req: ModelRequest) -> ModelResponse:
             nonlocal sync_calls
             sync_calls += 1
             if sync_calls == 1:
                 raise NodeTimeoutError("model", 60.0, kind="run", run_timeout=60.0)
             return ok_resp
 
-        assert mw.wrap_model_call(_make_request(primary), sync_timeout_handler) is ok_resp
+        async_sleeps.clear()
+        assert await mw.awrap_model_call(_make_request(primary), sync_timeout_handler) is ok_resp
         assert sync_calls == 2
-        assert sync_sleeps == [1.0]
+        assert async_sleeps == [1.0]
 
     @pytest.mark.asyncio
     async def test_fallback_antigravity_continuation_503_reports_503_not_primary_429(

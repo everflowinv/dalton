@@ -1,7 +1,4 @@
 import React, { memo, useState } from 'react';
-import { SPRING_FOLD } from '@/lib/motion';
-import { motion } from '@/lib/framer';
-import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { getDiscardedToolCallReason, getFailedToolCallLabel, getToolIcon, getCompletedRowTitle, getCompletedSummary, isDiscardedToolCall, isFailedCall, isPlainFileToolPath } from '../toolDisplayConfig'; // DALTON-HOOK(empty-turn-guard)
 import { classifyAgentPath, ranElsewhere } from '../../utils/agentPaths';
@@ -11,6 +8,7 @@ import { RunningLine } from './ToolCallRow';
 import { RowIcon, FailedIconBadge, MoreInFlight } from './ActivityRowParts';
 import { FoldPanel } from './FoldPanel';
 import { SwapCell } from '@/components/ui/crossfade';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { announceAnchoredToggle } from '../../utils/anchoredToggle';
 import { EditDiff } from './EditDiff';
 import { editStrings, filePathOf } from './groupFileToolRuns';
@@ -134,9 +132,7 @@ export const FileToolGroupRow = memo(function FileToolGroupRow({ items, onOpenFi
                 aria-expanded={expanded}
                 aria-label={expanded ? t('toolArtifact:a11y.collapseDiff') : t('toolArtifact:a11y.expandDiff')}
               >
-                <motion.span className="inline-flex" animate={{ rotate: expanded ? 90 : 0 }} transition={SPRING_FOLD}>
-                  <ChevronDown className="h-3 w-3 -rotate-90" style={{ opacity: 0.5 }} />
-                </motion.span>
+                <FoldArrow open={expanded} className="size-3 opacity-50" />
               </button>
             )}
           </>}

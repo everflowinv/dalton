@@ -230,10 +230,18 @@ def _write_config(tmp_path, payload):
 _DEFAULT_CALL_CONFIG = {}
 
 def _call(request_id, server, **kwargs):
-    kwargs.setdefault("config_path", _DEFAULT_CALL_CONFIG.get("path", ""))
-    kwargs.setdefault("tool", "quote")
-    kwargs.setdefault("args", {})
-    return p.call_request(request_id, server=server, **kwargs)
+    return {
+        "v": p.VERSION,
+        "id": request_id,
+        "op": p.OP_CALL,
+        "server": server,
+        "tool": "quote",
+        "args": {},
+        "workspace_id": "",
+        "config_path": _DEFAULT_CALL_CONFIG.get("path", ""),
+        "config_version": 0,
+        **kwargs,
+    }
 
 
 def _wait_until(predicate, timeout=READ_TIMEOUT_S):
@@ -432,7 +440,7 @@ def test_config_for_another_workspace_is_a_mismatch(start_supervisor, tmp_path):
 def test_caller_config_newer_than_the_daemon_is_stale(start_supervisor, tmp_path):
     harness = start_supervisor(FakeBackend({"alpha"}, config_version=3))
     # The version compared is the one in the caller's config file on disk, not
-    # the config_version field call_request puts in the request.
+    # the config_version field in the request.
     config = _write_config(
         tmp_path,
         {"workspace_id": "ws", "servers": {"alpha": {}}, "computer_config_version": 7},
@@ -826,6 +834,7 @@ def test_in_process_stdio_queue_wait_uses_the_call_deadline(monkeypatch):
         def release(self):
             raise AssertionError("an unacquired lock must not be released")
 
+    monkeypatch.setitem(c._SERVER_CONFIGS, "alpha", c._normalize("alpha", {"command": "alpha"}))
     monkeypatch.setattr(c, "_get_server_lock", lambda server: BusyLock())
 
     with pytest.raises(RuntimeError, match="queue_timeout"):
@@ -841,39 +850,40 @@ class TestAckGatedRetry:
     three times. For a ``trading`` server that is a duplicated order.
     """
 
-    def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
+    @staticmethod
+    def _client(monkeypatch):
+        """The client runtime, believing a daemon is up, its exchange unset."""
         from harness.core.sandbox import mcp_client_runtime as c
 
+        monkeypatch.setattr(c, "_supervisor_unavailable", False)
+        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
+        monkeypatch.setattr(c, "_workspace_view", lambda: {})
+        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
+        return c
+
+    def test_a_break_after_the_ack_raises_instead_of_retrying(self, monkeypatch):
+        c = self._client(monkeypatch)
         attempts = []
 
         def broke(path, request):
             attempts.append(request["id"])
             raise c._SupervisorBroke(OSError("peer reset"), acked=True)
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", broke)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         with pytest.raises(RuntimeError, match="may have run"):
             c._supervisor_reply("alpha", "one", {})
         assert len(attempts) == 1
 
     def test_a_break_before_the_ack_is_retried_with_a_fresh_id(self, monkeypatch):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def broke(path, request):
             attempts.append(request["id"])
             raise c._SupervisorBroke(OSError("no such socket"), acked=False)
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", broke)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         # None is the in-process fallback, which is safe because nothing ran.
         assert c._supervisor_reply("alpha", "one", {}) is None
@@ -884,8 +894,7 @@ class TestAckGatedRetry:
     def test_exhausted_pre_ack_retries_fall_back_in_process(
         self, monkeypatch, capsys, code
     ):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
         delays = []
 
@@ -893,12 +902,8 @@ class TestAckGatedRetry:
             attempts.append(request["id"])
             return "error", {"type": "error", "code": code, "message": "wait"}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", refused)
         monkeypatch.setattr(c.time, "sleep", delays.append)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         assert c._supervisor_reply("alpha", "one", {}) is None
         assert len(attempts) == c._SUPERVISOR_RETRY_ATTEMPTS
@@ -913,19 +918,14 @@ class TestAckGatedRetry:
         "code", ["transport", "not_enabled", "unknown_server", "config_mismatch"]
     )
     def test_terminal_failure_raises_without_retry_or_fallback(self, monkeypatch, code):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def refused(path, request):
             attempts.append(request["id"])
             return "error", {"type": "error", "code": code, "message": "refused"}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", refused)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         with pytest.raises(
             RuntimeError, match="may have run" if code == "transport" else "refused"
@@ -934,8 +934,7 @@ class TestAckGatedRetry:
         assert len(attempts) == 1
 
     def test_draining_reconnects_and_returns_the_fresh_daemons_reply(self, monkeypatch):
-        from harness.core.sandbox import mcp_client_runtime as c
-
+        c = self._client(monkeypatch)
         attempts = []
 
         def exchange(path, request):
@@ -948,12 +947,8 @@ class TestAckGatedRetry:
                 }
             return "reply", {"type": "reply", "reply": {"result": {"ok": True}}}
 
-        monkeypatch.setattr(c, "_supervisor_unavailable", False)
-        monkeypatch.setattr(c, "_socket_alive", lambda path: True)
-        monkeypatch.setattr(c, "_workspace_view", lambda: {})
         monkeypatch.setattr(c, "_supervisor_exchange", exchange)
         monkeypatch.setattr(c.time, "sleep", lambda seconds: None)
-        monkeypatch.delenv("MCP_SUPERVISOR", raising=False)
 
         assert c._supervisor_reply("alpha", "one", {}) == {"result": {"ok": True}}
         assert len(attempts) == 2
@@ -1074,3 +1069,67 @@ def test_client_missing_config_does_not_use_root_and_can_recover(
     client._require_enabled("own")
     with pytest.raises(RuntimeError, match="not enabled"):
         client._require_enabled("sibling")
+
+
+def _overlapping(limit):
+    backend = FakeBackend({"alpha"})
+    backend.call_limit = lambda server: limit
+    backend.gate = threading.Event()
+    return backend
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_a_server_that_allows_it_is_sent_calls_up_to_its_limit(start_supervisor):
+    backend = _overlapping(2)
+    harness = start_supervisor(backend)
+    for i in range(3):
+        harness.connect().send(_call(i + 1, "alpha"))
+    for _ in range(2):
+        assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    assert not backend.entered.acquire(timeout=0.2)
+    backend.gate.set()
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_rotation_waits_for_every_overlapped_call_and_holds_the_next(start_supervisor):
+    backend = _overlapping(4)
+    backend._running.add("alpha")
+    harness = start_supervisor(backend)
+    for i in range(2):
+        harness.connect().send(_call(i + 1, "alpha"))
+        assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+
+    backend.fingerprint = "secret-1"
+    harness.connect().send(_call(3, "alpha"))
+    # Not sent to the server about to go, and not the cause of it going early.
+    assert not backend.entered.acquire(timeout=0.3)
+    assert backend.drops == []
+
+    backend.gate.set()
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    assert backend.drops == ["alpha"]
+
+
+@pytest.mark.needs_host("unix_socket")
+def test_a_waiting_call_hears_heartbeats(start_supervisor, monkeypatch):
+    monkeypatch.setitem(globals(), "HEARTBEAT_S", 0.05)
+    backend = _overlapping(1)
+    harness = start_supervisor(backend)
+    harness.connect().send(_call(1, "alpha"))
+    assert backend.entered.acquire(timeout=READ_TIMEOUT_S)
+    waiting = harness.connect()
+    waiting.send(_call(2, "alpha"))
+    time.sleep(0.3)
+    backend.gate.set()
+    assert [f["type"] for f in waiting.frames()][0] == "heartbeat"
+
+
+def test_a_server_already_marked_to_go_is_dropped_once():
+    backend = FakeBackend({"alpha"})
+    backend._running.add("alpha")
+    supervisor = d.Supervisor("unused.sock", backend)
+    supervisor._drops.add("alpha")
+    backend.fingerprint = "secret-1"
+    supervisor._refresh_secrets()
+    assert backend.drops == []

@@ -7,11 +7,13 @@ documented import surface.
 """
 
 import asyncio
+import contextlib
 import os
 import random
 import re
 import sys
 from collections.abc import Mapping, Sequence  # DALTON-HOOK(deployment-credentials)
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 from urllib.parse import urlsplit
@@ -23,6 +25,7 @@ from mcp.client import Client
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import Tool
 
 # The SDK's own httpx factory (sse_client's default); no public re-export yet.
 from mcp.shared._httpx_utils import (
@@ -66,6 +69,7 @@ from .mcp_schema import (
     hide_host_arguments,
     list_all_tools,
 )
+from .mcp_shared_listing import bundled_script, list_together
 
 logger = structlog.get_logger(__name__)
 
@@ -365,31 +369,32 @@ class MCPServerConnector:
         "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
     })
 
+    @classmethod
+    def safe_env(cls) -> dict[str, str]:
+        return {k: os.environ[k] for k in cls._SAFE_ENV_VARS if k in os.environ}
+
     def _prepare_env(self) -> dict[str, str]:
         """Safe base vars plus the server's declared ``env:``, placeholders expanded.
 
         Starts from a safe subset of os.environ (not the full environment) to
         prevent leaking host secrets to MCP server subprocesses.
         """
-        base_env = {k: os.environ[k] for k in self._SAFE_ENV_VARS if k in os.environ}
+        base_env = self.safe_env()
 
         if not self.config.env:
             return base_env
 
         for key, value in self.config.env.items():
-            if isinstance(value, str):
-                expanded_value = os.path.expandvars(value)
-                base_env[key] = expanded_value
+            expanded_value = os.path.expandvars(value)
+            base_env[key] = expanded_value
 
-                if "${" in value and expanded_value != value:
-                    logger.debug(
-                        "Expanded environment variable",
-                        server=self.config.name,
-                        var=key,
-                        from_placeholder=value,
-                    )
-            else:
-                base_env[key] = value
+            if "${" in value and expanded_value != value:
+                logger.debug(
+                    "Expanded environment variable",
+                    server=self.config.name,
+                    var=key,
+                    from_placeholder=value,
+                )
 
         # DALTON-HOOK(standalone-core): propagate whether deployment hosted data
         # token issuance is configured so fundamentals MCP discovery and sandbox
@@ -415,7 +420,7 @@ class MCPServerConnector:
         url = self.backend_url or self.config.url
         if not url:
             return None
-        if "${" in url and self._operator_declared:
+        if "${" in url and _operator_declared(self.config):
             # The variables, not the url: an operator's server may sit at an
             # address the log's readers should not learn.
             logger.warning(
@@ -497,20 +502,9 @@ class MCPServerConnector:
         if task.done() and not task.cancelled():
             task.exception()  # retrieved; the attempt records its own failure
 
-    @property
-    def _operator_declared(self) -> bool:
-        return _operator_declared(self.config)
-
-    @property
-    def _pinned(self) -> bool:
-        return _pinned(self.config)
-
     async def _discovery_headers(self) -> dict[str, str] | None:
         headers, self._lent = await discovery_headers(self.config, host().mcp_discovery)
         return headers
-
-    def _resolve_headers(self) -> dict[str, str] | None:
-        return _configured_headers(self.config)
 
     def _tracks(self, request: httpx2.Request) -> bool:
         # Streamable HTTP's GET listen stream and DELETE teardown are optional
@@ -612,7 +606,7 @@ class MCPServerConnector:
                 # Custom headers ride on a preconfigured httpx client;
                 # streamable_http_client takes no headers of its own.
                 headers = await self._discovery_headers()
-                pinned = await self._pin(url) if self._pinned else None
+                pinned = await self._pin(url) if _pinned(self.config) else None
                 async with self._http_client(headers=headers, pinned=pinned) as http_client:
                     async with Client(
                         # Room for a whole list in one streamed reply, which
@@ -767,12 +761,7 @@ class MCPServerConnector:
         )
 
         try:
-            listed = [
-                self._tool_info(tool)
-                for tool in await list_all_tools(self.session)
-                if not app_only(tool.meta)
-            ]
-            self.tools = self._allowed(listed)
+            self._take(await list_all_tools(self.session))
 
             logger.debug(
                 "Discovered tools",
@@ -792,6 +781,17 @@ class MCPServerConnector:
             raise
         finally:
             span.end()
+
+    def _take(self, listed: list[Any]) -> None:
+        self.tools = self._allowed(
+            [self._tool_info(tool) for tool in listed if not app_only(tool.meta)]
+        )
+
+    def hold(self, listing: dict[str, Any]) -> None:
+        """Keep a list read without a connection of this server's own
+        (``mcp_shared_listing``), as a frozen connector keeps the one it read."""
+        self._take([Tool.model_validate(tool) for tool in listing["tools"]])
+        self.server_info = listing["server_info"]
 
     def _tool_info(self, tool: Any) -> MCPToolInfo:
         """One listed tool as every reader takes it, without the parameters
@@ -1054,13 +1054,65 @@ class MCPRegistry:
             connector = MCPServerConnector(connector.config, networks=connector.networks)
             self.connectors[name] = connector
 
-    async def connect_all(self, *, retry_builtin_remote: bool = False) -> None:
+    async def _hold_bundled(
+        self, scripts: dict[str, Path], held: "dict[str, asyncio.Future[bool]]"
+    ) -> None:
+        """Read the lists of the repo's own stdio servers from one process, and
+        settle each in ``held``: False is for a server to be launched.
+
+        Their lists are all this process wants: it never calls a stdio server,
+        whose tools run in the sandbox.
+        """
+        left = list(scripts)
+        try:
+            # Twice: one broken server costs the rest no more than a second
+            # process, and where more is wrong than that each is launched.
+            for _ in range(2):
+                # One alone would only be launched under another name.
+                if len(left) < 2:
+                    break
+                listing = list_together(
+                    {
+                        name: {"script": str(scripts[name]), "env": self.connectors[name]._prepare_env()}
+                        for name in left
+                    },
+                    launch=_stdio_launch,
+                    env=MCPServerConnector.safe_env(),
+                )
+                async with contextlib.aclosing(listing):
+                    async for name, listed in listing:
+                        self.connectors[name].hold(listed)
+                        left.remove(name)
+                        held[name].set_result(True)
+                if not left:
+                    break
+                held[left.pop(0)].set_result(False)
+        except Exception as e:  # noqa: BLE001 - a server's own launch says what is wrong
+            logger.warning(
+                "Could not read the bundled MCP servers' lists; launching the rest", error=str(e)
+            )
+        finally:
+            for name in left:
+                if not held[name].done():
+                    held[name].set_result(False)
+
+    async def _launch_unless(self, held: "asyncio.Future[bool]", name: str) -> None:
+        if not await held:
+            await self.connectors[name].__aenter__()
+
+    async def connect_all(
+        self, *, retry_builtin_remote: bool = False, share_bundled: bool = False
+    ) -> None:
         """Connect to all configured MCP servers. Skips servers with enabled=False.
 
         ``retry_builtin_remote`` is for boot discovery, where a server still
         down after the budget is left to :func:`reconnect_builtin_remote`; a
         per-session registry fails fast instead of holding its session start
         for the retry budget.
+
+        ``share_bundled`` is for boot discovery too, which stops every server
+        once it is listed: the repo's own stdio servers are listed by one
+        process (``mcp_shared_listing``) instead of connected.
 
         No-op when the registry is frozen.
         """
@@ -1091,13 +1143,22 @@ class MCPRegistry:
                 _say_backend_url(server_config.name, connector.backend_url)
 
         connector_names = list(self.connectors.keys())
-        results = await asyncio.gather(
+        bundled: dict[str, Path] = {}
+        if share_bundled:
+            for name in connector_names:
+                if script := bundled_script(self.connectors[name].config):
+                    bundled[name] = script
+        held = {name: asyncio.get_running_loop().create_future() for name in bundled}
+        *results, _ = await asyncio.gather(
             *[
                 self._connect_with_retry(name)
                 if retry_builtin_remote and self._is_builtin_remote(self.connectors[name].config)
+                else self._launch_unless(held[name], name)
+                if name in held
                 else self.connectors[name].__aenter__()
                 for name in connector_names
             ],
+            self._hold_bundled(bundled, held),
             return_exceptions=True,
         )
 
@@ -1202,12 +1263,6 @@ class MCPRegistry:
     def get_all_tools(self) -> dict[str, list[MCPToolInfo]]:
         """Return tools grouped by server name."""
         return {name: c.tools for name, c in self.connectors.items()}
-
-    def get_tool_info(self, server_name: str, tool_name: str) -> MCPToolInfo | None:
-        connector = self.connectors.get(server_name)
-        if not connector:
-            return None
-        return next((t for t in connector.tools if t.name == tool_name), None)
 
     async def __aenter__(self) -> "MCPRegistry":
         """Async context manager entry."""

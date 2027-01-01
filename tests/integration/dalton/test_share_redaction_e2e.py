@@ -452,7 +452,6 @@ async def test_e2e_s01_to_s19_strict_share_redaction_and_three_replay_sources(
     # Real TurnAnchors & TurnSlices for cold checkpoint projection (NOT mocking read_strict_public_replay_page!)
     anchors = [
         TurnAnchor(
-            turn_ordinal=0,
             input_checkpoint_id="cp-in-0",
             tail_checkpoint_id="cp-tail-0",
             turn_index=0,
@@ -1255,7 +1254,6 @@ async def test_e2e_b7_cold_warm_replay_perf_budget_and_singleflight(
     for t in range(turn_count):
         rid = str(uuid.uuid4())
         a = TurnAnchor(
-            turn_ordinal=t,
             input_checkpoint_id=f"cp-in-{t}",
             tail_checkpoint_id=f"cp-tail-{t}",
             turn_index=t,

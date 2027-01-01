@@ -1,9 +1,11 @@
-/** SSE event type union and per-event interfaces */
+/** SSE event names and the shapes their frames carry */
 import type {
   OrderAction,
   OrderFailure,
+  OrderRationale,
   OrderMode,
   OrderMoney,
+  OrderPlan,
   OrderStatus,
   OrderSummary,
 } from './orders';
@@ -18,6 +20,11 @@ import type { WakeNotice } from './wakeups';
  * src/harness/agent/wire.py by hand: change it there first, then here.
  */
 export const CREDIT_STOP_ERROR_TYPE = 'credit_stop';
+
+/** A turn a limit of the user's plan refused once its stream had begun: the
+ *  frame has the quota service's words, and which limit as `limit_type`.
+ *  Mirrors PLAN_LIMIT_ERROR_TYPE in src/server/services/platform_client.py. */
+export const PLAN_LIMIT_ERROR_TYPE = 'plan_limit';
 
 export type SSEEventType =
   | 'metadata'
@@ -204,92 +211,10 @@ export interface ProvenanceEvent extends BaseSSEEvent {
 /** The keys a `provenance` event carries for its transport, not its record. */
 export type ProvenanceEnvelopeKey = 'event' | '_eventId' | 'turn_index' | 'response_id' | 'thread_id';
 
-export interface WorkflowStatusEvent extends BaseSSEEvent {
-  event: 'workflow_status';
-  status: string;
-  thread_id?: string;
-}
-
-export interface ThreadCreatedEvent extends BaseSSEEvent {
-  event: 'thread_created';
-  thread_id: string;
-  workspace_id: string;
-}
-
-/** One entry in an ``error`` event's ``attempted_models`` list: a model the
- *  resilience middleware tried before the turn failed, with its own error. */
-export interface AttemptedModel {
-  model: string;
-  error?: string;
-  status_code?: number | null;
-  attempts?: number;
-}
-
 /** Whose fault a failed turn was: the model provider's, this service's, or
- *  neither, the turn's own machine not answering. */
-export type ErrorKind = 'upstream' | 'internal' | 'computer_unreachable';
-
-export interface ErrorEvent extends BaseSSEEvent {
-  event: 'error';
-  /** Legacy single-field message; newer backends send ``error``/``message``. */
-  content?: string;
-  error_type?: string;
-  /** Enriched fields from ``stream_errors.error_event_data``. */
-  error?: string;
-  message?: string;
-  /** ``computer_unreachable``: the turn's own machine did not answer, with
-   *  the connect code in ``error_code``. */
-  error_kind?: ErrorKind;
-  /** ``timeout``, ``unreachable`` or ``not_connected``. */
-  error_code?: string;
-  /** With ``computer_unreachable``: the computer that did not answer, when known. */
-  computer_id?: string;
-  computer_name?: string;
-  status_code?: number | null;
-  hints?: string[];
-  /** User-configured (primary) model name, when the failure is model-attributable. */
-  model?: string;
-  /** Every model the resilience middleware attempted this turn (primary + fallbacks). */
-  attempted_models?: AttemptedModel[];
-}
-
-/**
- * Emitted before the resilience middleware retries the SAME model after a
- * transient provider error. NOT persisted to history; DOES replay on
- * live-reconnect. ``attempt`` = number of calls that have already FAILED, so
- * the retry about to happen is ``attempt + 1`` of ``max_retries + 1`` total.
- */
-export interface ModelRetryEvent extends BaseSSEEvent {
-  event: 'model_retry';
-  thread_id?: string;
-  model: string;
-  attempt: number;
-  max_retries: number;
-  error?: string;
-  status_code?: number | null;
-  delay_seconds?: number;
-}
-
-/**
- * Emitted when the resilience middleware gives up on one model and switches to
- * another. Persisted to history and replayed both on live-reconnect and in
- * history replay, so the transcript notification survives reload.
- */
-export interface ModelFallbackEvent extends BaseSSEEvent {
-  event: 'model_fallback';
-  thread_id?: string;
-  from_model: string;
-  to_model: string;
-  from_is_primary?: boolean;
-  error?: string;
-  status_code?: number | null;
-  attempts_on_from?: number;
-  /** Set where only the speed changed: `to_model` is `from_model`. */
-  to_speed?: 'standard';
-  /** The speed that had no room for the call, beside `to_speed`. Absent on
-   *  events saved before Flex, which all left Fast. */
-  from_speed?: 'fast' | 'flex';
-}
+ *  neither: the turn's own machine did not answer, or answered and could not
+ *  be set up to run it. */
+export type ErrorKind = 'upstream' | 'internal' | 'computer_unreachable' | 'computer_not_ready';
 
 /**
  * A Claude Code turn's wait for one of its computer's CLIs, which a computer
@@ -447,6 +372,7 @@ export type {
   OrderInstrument,
   OrderMode,
   OrderMoney,
+  OrderPlan,
   OrderStatus,
   OrderSummary,
 } from './orders';
@@ -468,6 +394,9 @@ export interface OrderProposal extends OrderSummary {
   tool?: string | null;
   /** The vendor account, masked on every surface that draws it. */
   account_ref?: string | null;
+  /** Absent where the user has no trading plan that speaks for it. */
+  plan?: OrderPlan | null;
+  rationale?: OrderRationale | null;
 }
 
 /** What the brokerage answered, mapped onto the attempt lifecycle. */
@@ -582,25 +511,6 @@ export interface ActionRequest {
   }>;
 }
 
-export interface InterruptEvent extends BaseSSEEvent {
-  event: 'interrupt';
-  interrupt_id?: string;
-  /** `order_approval` for an interrupt raised by the order gate. Its action
-   *  requests still carry the HITL shape, so the card renders the same way;
-   *  the kind is what says the requests are keyed. */
-  kind?: string;
-  action_requests?: ActionRequest[];
-  thread_id?: string;
-  role?: string;
-  finish_reason?: string;
-  turn_index?: number;
-}
-
-export interface FinishEvent extends BaseSSEEvent {
-  event: 'finish';
-  finish_reason?: string;
-}
-
 /**
  * Where a Home turn ran while the machine Home lives on could not be reached:
  * on the user's cloud computer (`cloud_*`) standing in for it. `reason` is
@@ -629,28 +539,3 @@ export interface TurnPlacementEvent extends BaseSSEEvent {
   workspace_id?: string;
 }
 
-/** Discriminated union of all SSE events */
-export type SSEEvent =
-  | MetadataEvent
-  | ReasoningSignalEvent
-  | ReasoningContentEvent
-  | MessageChunkEvent
-  | ToolCallsEvent
-  | ToolCallResultEvent
-  | ToolCallChunksEvent
-  | ArtifactEvent
-  | ProvenanceEvent
-  | WorkflowStatusEvent
-  | ThreadCreatedEvent
-  | ErrorEvent
-  | ModelRetryEvent
-  | ModelFallbackEvent
-  | ClaudeCodeQueueEvent
-  | SteeringDeliveredEvent
-  // DALTON-HOOK(chat-large-upload): live and replayed undelivered steer attachment failure event
-  | SteeringReturnedEvent
-  | TaskSteeringAcceptedEvent
-  | UserMessageEvent
-  | InterruptEvent
-  | FinishEvent
-  | TurnPlacementEvent;

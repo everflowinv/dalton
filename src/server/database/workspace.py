@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from psycopg.rows import dict_row
 
 from harness.core.sandbox.runtime import SandboxTransientError
+from src.server.contracts.computer_use import ComputerUse
 from src.server.database.computer import (
     COMPUTER_STATUSES,
     get_computer,
@@ -38,6 +39,7 @@ from src.server.database.sql_fences import (
     FENCE_NOT_DELETED,
     FENCE_TAKES_WORKSPACES,
     StartClaim,
+    activity_stamp,
     shadowed_write,
     start_claim_fence,
     workspace_move_fences,
@@ -1235,8 +1237,8 @@ async def get_workspace_naming(workspace_id: str) -> Optional[Dict[str, Any]]:
     The live computer the workspace is on comes with the count of its user's
     live computers, which decides whether that computer is named at all, so
     both answer from the snapshot the name does. Its kind and provider config
-    say whether it is a machine of the user's own, named or not, and its
-    folder where LangAlpha's part of that machine is.
+    say whether it is a machine of the user's own, named or not, its folder
+    where LangAlpha's part of that machine is, and its tier how large it is.
     """
     workspace_id = normalize_uuid(workspace_id)
     if workspace_id is None:
@@ -1247,6 +1249,7 @@ async def get_workspace_naming(workspace_id: str) -> Optional[Dict[str, Any]]:
             f"""
             SELECT w.name, w.description, c.name AS computer_name,
                    c.kind AS computer_kind, c.provider_config, c.root_dir,
+                   c.resource_tier,
                    (SELECT count(*) FROM computers o
                     WHERE o.user_id = w.user_id AND o.{FENCE_NOT_DELETED}) AS computers
             FROM workspaces w
@@ -1836,27 +1839,27 @@ async def workspace_owner(workspace_id: str, conn=None) -> str:
 async def update_workspace_activity(
     workspace_id: str,
     conn=None,
+    *,
+    use: ComputerUse = "person",
 ) -> bool:
     """Independent SQL cooldowns avoid per-message writes while remaining worker-safe.
+    ``use``: who it leaves behind it (``services/idle_policy.py``).
 
     The computer needs its own 60-second predicate so another project can keep the
     machine alive during this workspace's cooldown.
     """
     try:
         now = datetime.now(timezone.utc)
+        stamp, due = activity_stamp("c", now="%(now)s")
 
         async with _ws_cursor(conn) as cur:
             await cur.execute(
                 shadowed_write(
                     authority="workspace",
-                    computer_set="last_activity_at = %(now)s",
+                    computer_set=stamp,
                     workspace_set="last_activity_at = %(now)s, updated_at = %(now)s",
                     workspace_fence=FENCE_NOT_DELETED,
-                    computer_guard=(
-                        "\n                  AND (c.last_activity_at IS NULL"
-                        "\n                       OR c.last_activity_at"
-                        "\n                          < %(now)s - INTERVAL '60 seconds')"
-                    ),
+                    computer_guard=f"\n                  AND {due}",
                     workspace_guard=(
                         "\n                  AND (w.last_activity_at IS NULL"
                         "\n                       OR w.last_activity_at"
@@ -1867,7 +1870,7 @@ async def update_workspace_activity(
                     select="SELECT count(*) AS stamped FROM shadow",
                     now="%(now)s",
                 ),
-                {"now": now, "workspace_id": workspace_id},
+                {"now": now, "workspace_id": workspace_id, "use": use},
             )
             row = await cur.fetchone()
             return bool((row or {}).get("stamped"))
@@ -1942,9 +1945,10 @@ class WorkspaceMovingError(SandboxTransientError):
 
 
 async def workspace_is_moving(workspace_id: str, *, conn=None) -> bool:
+    """Whether it is held by its own move, or by one of the computer it is on."""
     async with _ws_cursor(conn) as cur:
         await cur.execute(
-            f"SELECT {workspace_move_fences('%s')} AS moving", (workspace_id,)
+            f"SELECT {workspace_move_fences('%(id)s::uuid')} AS moving", {"id": workspace_id}
         )
         return bool((await cur.fetchone())["moving"])
 
@@ -2409,31 +2413,6 @@ async def get_running_workspace_ids_for_user(user_id: str) -> List[str]:
                 (user_id,),
             )
             return [str(r[0]) for r in await cur.fetchall()]
-
-
-async def get_workspaces_by_status(
-    status: str,
-    limit: int = 100,
-    conn=None,
-) -> List[Dict[str, Any]]:
-    try:
-        async with _ws_cursor(conn) as cur:
-            await cur.execute(
-                f"""
-                SELECT {_WS_COLS}
-                FROM workspaces
-                WHERE status = %s
-                ORDER BY last_activity_at ASC NULLS FIRST
-                LIMIT %s
-                """,
-                (status, limit),
-            )
-            results = await cur.fetchall()
-        return [dict(r) for r in results]
-
-    except Exception as e:
-        logger.error(f"Error getting workspaces by status {status}: {e}")
-        raise
 
 
 _PREVIEW_JSONB = """artifacts = jsonb_set(

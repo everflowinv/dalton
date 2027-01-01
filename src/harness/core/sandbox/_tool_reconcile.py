@@ -161,6 +161,7 @@ def merge_ledger(ledger, *, root, claim, dir_name, servers, held):
         "credential_files",
         "auth",
         "call_timeout_s",  # DALTON-HOOK(mcp-call-timeout)
+        "concurrent_calls",
     )
     old_executable = {
         name: {key: entry.get(key) for key in executable_keys if key in entry}

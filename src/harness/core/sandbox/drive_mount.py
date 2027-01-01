@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from harness.core.sandbox import mount_commands
 from harness.core.sandbox.mount_commands import MountOutcome
 from harness.core.sandbox.livefs_runtime import drive_protocol
+from harness.core.sandbox.livefs_runtime.protocol import MountError
 from harness.core.sandbox.retry import RetryPolicy
 
 if TYPE_CHECKING:
@@ -217,9 +218,16 @@ async def _take(
 ) -> list[dict[str, Any]] | None:
     """The notices a command took off the computer; None when the exec
     failed. Not retried, since a take that ran and lost its answer must not
-    take again."""
+    take again, unless the daemon's code was another release's: that one is
+    refused before it runs."""
     try:
         answer = await _answer(sandbox, action, args, RetryPolicy.UNSAFE)
+        if (
+            answer is not None
+            and answer.get("error") == MountError.STALE_CODE
+            and await mount_commands.ship_code(sandbox)
+        ):
+            answer = await _answer(sandbox, action, args, RetryPolicy.UNSAFE)
     except Exception:  # noqa: BLE001 - the notices stay for the next take
         return None
     notes = answer.get("notices") if answer is not None else None
@@ -242,8 +250,3 @@ async def settle(sandbox: Sandbox, call_id: str) -> list[dict[str, Any]] | None:
         "--wait",
         str(drive_protocol.SETTLE_WAIT_S),
     )
-
-
-async def status(sandbox: Sandbox) -> dict[str, Any] | None:
-    """The daemon's own account of itself (``drive-status``)."""
-    return await _answer(sandbox, "drive-status", (), RetryPolicy.SAFE)

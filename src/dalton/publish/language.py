@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.core.path_fold import resolve_agent_path
-from harness.core.paths import DEFAULT_LAYOUT
+from harness.core.paths import SandboxLayout
 from src.dalton.auth import verify_workspace_access
 from src.dalton.llm.assist import assist_json
 from src.dalton.llm.model_prefs import (
@@ -361,17 +361,18 @@ def _resolve_lock_path(backend: Any, draft_path: str) -> str:
         resolved = normalize(draft_path)
         if isinstance(resolved, str) and resolved:
             return resolved
+    default_layout = SandboxLayout.default()
     workspace = getattr(backend, "workspace_dir", None)
     if not isinstance(workspace, str) or not workspace:
-        workspace = DEFAULT_LAYOUT.root
+        workspace = default_layout.root
     root = getattr(backend, "computer_root", None)
     if not isinstance(root, str) or not root:
-        root = DEFAULT_LAYOUT.root
+        root = default_layout.root
     return resolve_agent_path(
         draft_path,
         workspace=workspace,
         root=root,
-        allowed=(workspace, root, *DEFAULT_LAYOUT.allowed_directories),
+        allowed=(workspace, root, *default_layout.allowed_directories),
     )
 
 

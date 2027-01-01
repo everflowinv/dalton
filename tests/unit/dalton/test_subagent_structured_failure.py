@@ -26,7 +26,7 @@ Covers:
      pre-dispatch & benched refusal messages report the extended ``expires_at``.
 4. Non-model ``quota exhausted`` errors excluded:
    - real ``spawn_task_writer`` + ``WorkflowDriver.run`` failing on data API ``quota exhausted``
-   - ``CompiledSubAgent`` runnable directly raising ``httpx.HTTPStatusError`` 429
+   - Compiled runnable directly raising ``httpx.HTTPStatusError`` 429
    - managed CLI ``ClaudeTurnFailed`` (all kinds, including ``no_result``) and
      ``PlanStopped`` admitted properly.
 5. ``transport_lost`` (``Outcome.torn_stream`` & ``TransportLostError``),
@@ -64,7 +64,6 @@ from harness.agent.middleware.background_subagent.registry import (
 )
 from harness.agent.middleware.background_subagent.spawn import spawn_task_writer
 from harness.agent.middleware.background_subagent.subagent import (
-    CompiledSubAgent,
     arun_subagent_streaming,
 )
 from harness.agent.middleware.background_subagent.token_forwarder import (
@@ -1003,7 +1002,7 @@ async def test_subscription_reset_time_frozen_synthetic_none_and_extension_invar
 # ---------------------------------------------------------------------------
 # 4. Data API "quota exhausted" NOT misclassified:
 #    - real spawn_task_writer + WorkflowDriver.run
-#    - CompiledSubAgent runnable directly raising httpx.HTTPStatusError 429
+#    - Compiled runnable directly raising httpx.HTTPStatusError 429
 #    - ClaudeTurnFailed (all kinds incl. no_result) & PlanStopped admitted
 # ---------------------------------------------------------------------------
 
@@ -1117,7 +1116,7 @@ async def test_compiled_subagent_direct_httpx_429_is_excluded_while_claude_cli_i
     async def failing_compiled_fn(_state: dict[str, Any]) -> dict[str, Any]:
         raise data_api_429
 
-    compiled_spec: CompiledSubAgent = {
+    compiled_spec: dict[str, Any] = {
         "name": "data-fetcher",
         "description": "Compiled data fetcher",
         "runnable": RunnableLambda(failing_compiled_fn),

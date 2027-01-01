@@ -5,7 +5,7 @@ import {
   ORDER_STATUS_STAGED_KEYS,
   vendorNamedEnd,
 } from '@/components/orders/status';
-import { readValuesHidden } from '@/components/orders/valuesHidden';
+import { useValuesHidden } from '@/components/orders/valuesHidden';
 import { useLocale } from '@/hooks/useLocale';
 import { useOrder } from '@/hooks/useOrders';
 import { useServedPacks } from '@/hooks/useServerPacks';
@@ -15,10 +15,13 @@ import type {
   OrderAction,
   OrderMode,
   OrderOutcome,
+  OrderPlan,
   OrderProposal,
   OrderReceipt,
   OrderStatus,
 } from '@/types/sse';
+import { rationaleWords } from '../../orderRationale/rationaleWords';
+import type { OrderFile } from '@/types/orders';
 import { orderTicket, type OrderPart, type OrderTicketView } from './orderSummary';
 import { useDirectToolVendorLabel } from '@/pages/ChatAgent/components/mcp/useDirectToolVendor';
 
@@ -228,12 +231,20 @@ export interface OrderReceiptView {
   ticket: OrderTicketView | null;
   outcome: OrderOutcomeView;
   actionUrl: string | null;
+  /** The plan that let it out unasked; one it fell outside of was the approval card's to say. */
+  plan: OrderPlan | null;
+  /** The plan the order follows, by name, where `plan` has not said it. */
+  follows: string | null;
+  /** The agent's reason, its figures hidden with the order's, and the files the order itself rested on. */
+  reason: string | null;
+  files: readonly OrderFile[];
 }
 
 export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceiptView | null {
   const frozen = orderReceiptOf(artifact);
   const vendorLabel = useDirectToolVendorLabel(frozen?.vendor || '');
   const locale = useLocale();
+  const [hidden] = useValuesHidden();
   // A public thread never gets here: the share route strips the receipt
   // fragment, `orderReceiptOf` then returns null, and the query stays disabled.
   // A receipt the artifact already froze at a terminal verdict still reads the
@@ -252,11 +263,15 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
   const order = current?.currency && receipt.order
     ? { ...receipt.order, currency: current.currency }
     : receipt.order ?? null;
-  const shown = { hidden: readValuesHidden(), locale };
+  const shown = { hidden, locale };
   const account = text(receipt.account_ref) ?? text(order?.account_ref);
   // Reconciliation may learn an opaque contract's name or the trading currency.
   const reconciled = current?.instrument;
   const instrument = instrumentLabel(reconciled) ? reconciled : order?.instrument;
+
+  const plan = order?.plan && !order.plan.miss ? order.plan : null;
+  const rationale = order?.rationale;
+  const say = (words: string) => rationaleWords(words, { account: receipt.account_ref, hidden: shown.hidden });
 
   return {
     attemptId: receipt.attempt_id,
@@ -270,5 +285,9 @@ export function useOrderReceipt(artifact: Record<string, unknown>): OrderReceipt
     ticket: order ? orderTicket({ ...order, instrument }, { ...shown, fill: receipt.outcome }) : null,
     outcome: orderOutcomeView(receipt.outcome, order, shown),
     actionUrl: receipt.outcome.action_url ?? null,
+    plan,
+    follows: rationale?.plan && rationale.plan.plan_id !== plan?.plan_id ? say(rationale.plan.name) : null,
+    reason: rationale?.reason ? say(rationale.reason) : null,
+    files: rationale?.files ?? [],
   };
 }

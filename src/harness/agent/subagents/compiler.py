@@ -468,7 +468,7 @@ class SubagentCompiler:
         # includes it when that section is on). Append the rendered component
         # once only when that full text is absent. A heading of the same name
         # is not the rule.
-        rule = loader.get_component("user_visible_text").strip()
+        rule = loader.render("components/user_visible_text.md.j2").strip()
         if rule not in body:
             body = f"{body.rstrip()}\n\n{rule}" if body.strip() else rule
 
@@ -476,7 +476,7 @@ class SubagentCompiler:
         # skip subagent_base. output_guidelines includes this component when that
         # section is on, and the base includes it otherwise. Append the rendered
         # component once only when that full text is absent.
-        image_rule = loader.get_component("dense_image_reading").strip()
+        image_rule = loader.render("components/dense_image_reading.md.j2").strip()
         if image_rule not in body:
             body = f"{body.rstrip()}\n\n{image_rule}" if body.strip() else image_rule
 
@@ -484,7 +484,7 @@ class SubagentCompiler:
         # skip subagent_base, which includes this component. Append the rendered
         # component once only when that full text is absent. A heading of the
         # same name is not the rule.
-        delivery = loader.get_component("subagent_delivery").strip()
+        delivery = loader.render("components/subagent_delivery.md.j2").strip()
         if delivery not in body:
             body = f"{body.rstrip()}\n\n{delivery}" if body.strip() else delivery
 

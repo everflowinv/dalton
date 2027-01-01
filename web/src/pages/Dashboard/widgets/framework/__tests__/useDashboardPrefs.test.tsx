@@ -337,6 +337,34 @@ describe('useDashboardPrefs', () => {
     expect(result.current.prefs.widgets.map((w) => w.id)).toEqual(['saved-1']);
   });
 
+  it('sends a rejected adjustment once, however often the grid makes it again, until a write lands', () => {
+    prefsState.current = {
+      other_preference: {
+        dashboard: { version: DASHBOARD_PREFS_VERSION, widgets: [{ id: 'saved-1', type: 'news.feed', config: {} }], layouts: {} },
+      },
+    };
+    mockMutate.mockImplementation((_payload, opts: { onError: (err: unknown) => void }) => opts.onError(new Error('503')));
+    const { result } = renderHookWithProviders(() => useDashboardPrefs(), { queryClient: makePrimedClient() });
+    const adjust = () => {
+      act(() => result.current.update({ lastBreakpoint: 'md' }, { adjust: true }));
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    };
+    adjust();
+    adjust();
+    adjust();
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledTimes(1);
+
+    // The reader's own edit still goes, and its landing lets adjustments save again.
+    mockMutate.mockImplementation((_payload, opts: { onSuccess: () => void }) => opts.onSuccess());
+    act(() => result.current.update({ lastBreakpoint: 'lg' }, { immediate: true }));
+    expect(mockMutate).toHaveBeenCalledTimes(2);
+    adjust();
+    expect(mockMutate).toHaveBeenCalledTimes(3);
+  });
+
   it('saves an adjustment to a saved layout', () => {
     prefsState.current = {
       other_preference: {
@@ -378,14 +406,6 @@ describe('useDashboardPrefs', () => {
     expect(payload.other_preference.dashboard.lastBreakpoint).toBe('md');
     act(() => {
       vi.advanceTimersByTime(800);
-    });
-    expect(mockMutate).toHaveBeenCalledTimes(1);
-  });
-
-  it('flushes immediately when {immediate:true}', () => {
-    const { result } = renderHookWithProviders(() => useDashboardPrefs(), { queryClient: makePrimedClient() });
-    act(() => {
-      result.current.update({ lastBreakpoint: 'md' }, { immediate: true });
     });
     expect(mockMutate).toHaveBeenCalledTimes(1);
   });
@@ -522,28 +542,24 @@ describe('useDashboardPrefs — BroadcastChannel', () => {
     vi.useRealTimers();
   });
 
-  // Each useDashboardPrefs mount creates TWO channels: a writer (from
-  // useDashboardPrefsWriter) and a listener (from useDashboardPrefs itself).
-  // Helpers find them by role rather than index so refactors of either side
-  // don't ripple into test brittleness.
+  // The hook listens on one channel; each write opens its own to announce.
+  // Found by role rather than index so either side can change.
   const getListenerChannel = () => {
     const channels = (globalThis as unknown as { __testChannels: TestChannel[] }).__testChannels;
     return channels.find((c) => typeof c.onmessage === 'function');
   };
   const getWriterChannel = () => {
     const channels = (globalThis as unknown as { __testChannels: TestChannel[] }).__testChannels;
-    return channels.find((c) => c.posted.length > 0)
-      // Fall back to the first non-listener channel if nothing has posted yet.
-      ?? channels.find((c) => typeof c.onmessage !== 'function');
+    return channels.find((c) => c.posted.length > 0);
   };
 
-  it('opens a writer + listener channel on mount and closes them on unmount', () => {
+  it('opens one listener channel on mount and closes it on unmount', () => {
     const { unmount } = renderHookWithProviders(() => useDashboardPrefs(), { queryClient: makePrimedClient() });
     const channels = (globalThis as unknown as { __testChannels: TestChannel[] }).__testChannels;
-    expect(channels.length).toBe(2);
-    expect(channels.every((c) => !c.closed)).toBe(true);
+    expect(channels).toHaveLength(1);
+    expect(channels[0].closed).toBe(false);
     unmount();
-    expect(channels.every((c) => c.closed)).toBe(true);
+    expect(channels[0].closed).toBe(true);
   });
 
   it('postMessages "updated" on flush success', async () => {

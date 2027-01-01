@@ -926,10 +926,11 @@ async def test_oauth_account_switch_uses_distinct_redis_key_and_pre_dispatch_blo
     assert register_calls == []
 
 
-def test_sync_wrap_model_call_shares_redis_quota_state_across_instances(
+@pytest.mark.asyncio
+async def test_sync_wrap_model_call_shares_redis_quota_state_across_instances(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sync wrap_model_call and _next_tried read/write Redis quota state identically to async path."""
+    """awrap_model_call and _next_tried read/write Redis quota state across instances."""
     from unittest.mock import create_autospec
     from langchain.agents.middleware.types import ModelResponse
     from langchain_core.messages import AIMessage
@@ -967,7 +968,7 @@ def test_sync_wrap_model_call_shares_redis_quota_state_across_instances(
 
     calls_a: list[str] = []
 
-    def handler_a(req):
+    async def handler_a(req):
         calls_a.append(req.model.model)
         if req.model.model == "primary-oauth":
             exc = RuntimeError(
@@ -979,19 +980,19 @@ def test_sync_wrap_model_call_shares_redis_quota_state_across_instances(
         return ModelResponse(result=[AIMessage("from-fallback-a")])
 
     req_a = _FakeRequest(primary)
-    res_a = mw_a.wrap_model_call(req_a, handler_a)
+    res_a = await mw_a.awrap_model_call(req_a, handler_a)
     assert res_a.result[0].content == "from-fallback-a"
     assert calls_a == ["primary-oauth", "fallback-m"]
     assert any("primary-oauth" in k for k in store)
 
-    # Instance B (fresh local memory) skips primary via Redis on sync wrap_model_call
+    # Instance B (fresh local memory) skips primary via Redis on awrap_model_call
     calls_b: list[str] = []
 
-    def handler_b(req):
+    async def handler_b(req):
         calls_b.append(req.model.model)
         return ModelResponse(result=[AIMessage("from-fallback-b")])
 
-    res_b = mw_b.wrap_model_call(_FakeRequest(primary), handler_b)
+    res_b = await mw_b.awrap_model_call(_FakeRequest(primary), handler_b)
     assert res_b.result[0].content == "from-fallback-b"
     assert calls_b == ["fallback-m"]
 

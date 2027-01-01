@@ -1154,7 +1154,6 @@ def test_consensus_recalc_preserves_unrelated_chart_xml_byte_for_byte(
         CH = recalc_mod.CH
         FLAGS = recalc_mod.FLAGS
         MAX_LISTED = recalc_mod.MAX_LISTED
-        EXCEL_ERRORS = recalc_mod.EXCEL_ERRORS
         ERROR_SHAPE = recalc_mod.ERROR_SHAPE
         shutil = SimpleNamespace(which=lambda _cmd: "/usr/bin/soffice")
         read_package = staticmethod(recalc_mod.read_package)

@@ -48,6 +48,7 @@ from src.packs.finance.database.order_reconciliation import (
     reconcile_group_lock,
     reconcile_pass_lock,
     record_observation,
+    refuse_abandoned_plans,
     refuse_abandoned_proposals,
     unanswered_attempts,
 )
@@ -349,6 +350,7 @@ class OrderReconciler:
                     "[OrderReconcile] attempt %s: proposed, no answer can reach it; refused",
                     row["attempt_id"],
                 )
+            await refuse_abandoned_plans(grace_seconds=config.approved_grace_seconds)
             lapsed = await lapse_unspent_approvals(
                 grace_seconds=config.approved_grace_seconds
             )
@@ -456,8 +458,6 @@ class OrderReconciler:
                         ),
                         timeout=float(config.group_timeout_seconds),
                     )
-            except asyncio.CancelledError:
-                raise
             except TimeoutError:
                 # Not counted as skipped: the deadline can land after some of
                 # this account's rows were already settled, and those are
@@ -577,16 +577,12 @@ class OrderReconciler:
                 for key, query in distinct.items():
                     try:
                         listings[key] = await reader.read(client, query)
-                    except asyncio.CancelledError:
-                        raise
                     except Exception as e:
                         report.errors[vendor] += 1
                         logger.warning(
                             "[OrderReconcile] %s: status read %r failed: %s",
                             vendor, query.tool, e,
                         )
-        except asyncio.CancelledError:
-            raise
         except Exception as e:
             report.errors[vendor] += 1
             logger.warning(
