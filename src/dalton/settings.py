@@ -501,6 +501,11 @@ def get_bot_name() -> str:
     return _yaml_brand_value("bot_name")
 
 
+def get_sender_name() -> str:
+    """Return the name notifications are sent under: the bot's name, else the brand name."""
+    return get_bot_name() or get_brand_name()
+
+
 def get_brand_mark() -> str:
     """Return the logo key the frontend shows (``brand.mark`` in the profile YAML)."""
     return _yaml_brand_value("mark") or _NEUTRAL_BRAND_MARK

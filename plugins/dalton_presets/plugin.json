@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "dalton-presets",
   "version": "0.1.0",
-  "description": "Everflow bot creation presets.",
+  "description": "Bot creation presets.",
   "author": { "name": "Dalton" },
   "license": "Proprietary",
   "extensions": {

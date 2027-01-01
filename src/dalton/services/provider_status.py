@@ -8,10 +8,8 @@ import os
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
-import yaml
 from fastapi import HTTPException
 
 from src.dalton.database.provider_events import (
@@ -31,27 +29,35 @@ from src.dalton.settings import get_disabled_providers
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-AGENT_CONFIG_PATH = REPO_ROOT / "agent_config.dalton.yaml"
-
 _HIGH_TOS_RISK_PROVIDERS = frozenset(
     {"claude-oauth", "codex-oauth", "antigravity-oauth", "muse-oauth", "xai-oauth"}
 )
 
-_PROVIDER_DISPLAY_NAMES: dict[str, str] = {
-    "z-ai-cn-coding": "智谱 GLM（Coding Plan）",
-}
+
+def _is_oauth_provider(prov: str, pinfo: Any) -> bool:
+    access_type = str(pinfo.get("access_type") or "") if isinstance(pinfo, dict) else ""
+    return access_type == "oauth" or prov.endswith("-oauth")
+
+
+def _provider_env_key(prov: str, pinfo: Any) -> tuple[str, bool]:
+    """The environment variable holding a provider's key, and whether it is set."""
+    declared = pinfo.get("env_key") if isinstance(pinfo, dict) else None
+    env_key = str(declared or f"{prov.upper().replace('-', '_')}_API_KEY")
+    return env_key, bool(os.environ.get(env_key, "").strip())
 
 
 def _load_role_model_assignments() -> list[dict[str, str]]:
-    """Read role -> model assignments from `agent_config.dalton.yaml` and `dalton.yaml`."""
+    """Read role -> model assignments from the profile-merged agent config and dalton settings."""
     roles: list[dict[str, str]] = []
     cfg: dict[str, Any] = {}
-    if AGENT_CONFIG_PATH.exists():
-        try:
-            cfg = yaml.safe_load(AGENT_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-        except Exception:
-            cfg = {}
+    try:
+        from src.dalton.llm.role_policy import _load_default_agent_config
+
+        loaded = _load_default_agent_config()
+        if isinstance(loaded, dict):
+            cfg = loaded
+    except Exception:
+        cfg = {}
 
     from src.dalton.settings import get_dalton_settings
 
@@ -77,6 +83,9 @@ def _load_role_model_assignments() -> list[dict[str, str]]:
     fetch_m = str(llm_cfg.get("fetch") or "").strip()
     if fetch_m:
         roles.append({"role": "fetch", "model": fetch_m})
+
+    for fallback_m in llm_cfg.get("fallback") or []:
+        roles.append({"role": "fallback", "model": str(fallback_m)})
 
     subagents = ((cfg.get("subagents") or {}).get("definitions")) or {}
     if isinstance(subagents, dict):
@@ -238,24 +247,38 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
             type(exc).__name__,
         )
 
-    # Candidate providers: core native providers + any provider referenced by roles or configured
-    candidate_providers: list[str] = [
-        "claude-oauth",
-        "codex-oauth",
-        "antigravity-oauth",
-        "muse-oauth",
-        "xai-oauth",
-        "z-ai-cn-coding",
-        "xai",
-        "deepseek",
-    ]
+    # Candidate providers: sign-ins the deployment offers, then providers a role
+    # uses, a key is configured for, or the catalog defines.
+    from src.dalton.capabilities import CapabilityId, has_capability
+    from src.server.services.oauth_providers import SUBSCRIPTIONS
+
+    oauth_sync_on = has_capability(CapabilityId.NATIVE_OAUTH_SYNC)
+
+    candidate_providers: list[str] = []
+
+    def _add_candidate(prov: str) -> None:
+        if not prov or prov in candidate_providers or prov not in flat_providers:
+            return
+        if not oauth_sync_on and _is_oauth_provider(prov, flat_providers[prov]):
+            return
+        candidate_providers.append(prov)
+
+    if oauth_sync_on:
+        for p in SUBSCRIPTIONS:
+            if provider_models.get(p) or p in roles_by_provider or p in byok_providers:
+                _add_candidate(p)
     catalog_variant_providers = list((getattr(compiled, "provider_variants", None) or {}).keys())
     for p, pinfo in flat_providers.items():
         if isinstance(pinfo, dict) and pinfo.get("catalog_defined") and p not in catalog_variant_providers:
             catalog_variant_providers.append(p)
-    for p in list(roles_by_provider.keys()) + list(byok_providers) + catalog_variant_providers:
-        if p and p not in candidate_providers and p in flat_providers:
-            candidate_providers.append(p)
+    env_configured_providers = [p for p, pinfo in flat_providers.items() if _provider_env_key(p, pinfo)[1]]
+    for p in (
+        list(roles_by_provider.keys())
+        + list(byok_providers)
+        + env_configured_providers
+        + catalog_variant_providers
+    ):
+        _add_candidate(p)
 
     usage_stats = await _fetch_usage_stats_24h(model_to_provider, user_id=user_id)
 
@@ -275,7 +298,7 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
         pinfo = flat_providers.get(prov) or {}
         parent = str(pinfo.get("parent_provider") or "")
         access_type = str(pinfo.get("access_type") or ("oauth" if prov.endswith("-oauth") else "api_key"))
-        is_oauth = access_type == "oauth" or prov.endswith("-oauth")
+        is_oauth = _is_oauth_provider(prov, pinfo)
         is_subscription = is_oauth or access_type == "coding_plan" or prov == "z-ai-cn-coding"
         billing = "subscription" if is_subscription else "cash"
         enabled = prov not in disabled and (not parent or parent not in disabled)
@@ -481,8 +504,7 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
                 "has_byok": False,
             }
         else:
-            env_key = str(pinfo.get("env_key") or f"{prov.upper().replace('-', '_')}_API_KEY")
-            has_env = bool(env_key and os.environ.get(env_key, "").strip())
+            env_key, has_env = _provider_env_key(prov, pinfo)
             if access_type == "coding_plan" or prov == "z-ai-cn-coding":
                 has_byok = prov in byok_providers
             else:
@@ -546,7 +568,7 @@ async def get_providers_status(*, user_id: str) -> dict[str, Any]:
 
         row_payload: dict[str, Any] = {
             "provider": prov,
-            "display_name": _PROVIDER_DISPLAY_NAMES.get(prov) or str(pinfo.get("display_name") or prov),
+            "display_name": str(pinfo.get("display_name") or prov),
             "access_type": access_type,
             "billing": billing,
             "enabled": enabled,

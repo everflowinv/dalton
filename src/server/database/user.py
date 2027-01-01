@@ -23,15 +23,15 @@ from src.server.models.onboarding import ACCOUNT_SETUP_KEY
 from src.server.models.profile_vocabulary import structured_preferences
 from src.server.utils.db import UpdateQueryBuilder
 from src.dalton.credentials import credential_check_user_ids  # DALTON-HOOK(personal-credentials): check personal + team credentials for profile reads
+from src.dalton.settings import get_deployment_timezone  # DALTON-HOOK(user-defaults): read deployment timezone at insert time
 from src.dalton.user_defaults import build_new_account_other_preference  # DALTON-HOOK(user-defaults): initial account preferences with configured favorites
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
 
-# DALTON-HOOK(user-defaults): where a user created without a timezone lands,
-# and the one approval a fresh account already carries. Written on the INSERT
-# only, so an existing row is never revisited by a later upsert.
-DEFAULT_USER_TIMEZONE = "Asia/Hong_Kong"
+# DALTON-HOOK(user-defaults): the one approval a fresh account already carries.
+# Written on the INSERT only, so an existing row is never revisited by a later
+# upsert. Missing timezones fall back to ``get_deployment_timezone()`` at insert time.
 DEFAULT_OTHER_PREFERENCE = {"auto_approve_handoffs": True}
 # The timezone slot of ``create_user_from_auth``'s statement: the INSERT falls
 # back to the default, the conflict-update refreshes with the raw value only.
@@ -104,9 +104,9 @@ async def create_user(
 
             # Insert new user
             # DALTON-HOOK(user-defaults): a first account without a timezone
-            # lands in the home office zone; the login flow's browser timezone
+            # lands in the deployment timezone; the login flow's browser timezone
             # arrives non-empty and is kept as-is.
-            timezone = (timezone or "").strip() or DEFAULT_USER_TIMEZONE
+            timezone = (timezone or "").strip() or get_deployment_timezone()
             cred_user_ids = credential_check_user_ids(user_id)  # DALTON-HOOK(personal-credentials): check personal + team credentials
             if len(cred_user_ids) > 1:
                 await cur.execute("""
@@ -312,6 +312,7 @@ async def create_user_from_auth(
             # default, while a user who already existed keeps every explicit
             # value: the conflict update fires only for a fresh insert.
             async with conn.transaction():
+                default_timezone = get_deployment_timezone()  # DALTON-HOOK(user-defaults)
                 if len(cred_user_ids) > 1:
                     await cur.execute("""
                         INSERT INTO users (
@@ -346,7 +347,7 @@ async def create_user_from_auth(
                             """ + _HAS_API_KEY_CRED + """,
                             """ + _HAS_OAUTH_CRED + """
                     """, (
-                        user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale,
+                        user_id, email, name, avatar_url, auth_provider, timezone, default_timezone, locale,
                         timezone, list(email_kept_for), own_rows_only, cred_user_ids, cred_user_ids,  # DALTON-HOOK(personal-credentials)
                     ))
                 else:
@@ -383,7 +384,7 @@ async def create_user_from_auth(
                             """ + _HAS_API_KEY + """,
                             """ + _HAS_OAUTH + """
                     """, (
-                        user_id, email, name, avatar_url, auth_provider, timezone, DEFAULT_USER_TIMEZONE, locale,
+                        user_id, email, name, avatar_url, auth_provider, timezone, default_timezone, locale,
                         timezone, list(email_kept_for), own_rows_only,
                     ))
                 result = await cur.fetchone()

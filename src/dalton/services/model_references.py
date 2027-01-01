@@ -57,16 +57,13 @@ def _collect_llm_block(llm: Any, prefix: str, refs: dict[str, list[str]]) -> Non
 
 
 def agent_config_refs() -> dict[str, list[str]]:
-    """`llm:` keys and subagent definitions from agent_config, two reads unioned.
+    """`llm:` keys and subagent definitions from the profile-merged agent_config.
 
-    One is the merge startup role policy uses
-    (`role_policy._load_default_agent_config`): base file, APP_ENV overlay,
-    plus `agent_config.dalton.yaml` when APP_ENV is unset. The other is
-    `REPO_ROOT/agent_config.dalton.yaml` read directly, because
-    `resolve_assist_model` reads exactly that file whatever APP_ENV says —
-    under APP_ENV=production only the direct read sees its `llm:` block.
-    Either read failing, or coming back empty, is a failure, not "no
-    references": the deployment's defaults live in these files.
+    Uses `role_policy._load_default_agent_config()` (base file + profile overlay:
+    `agent_config.core.yaml` in Core profile, `agent_config.dalton.yaml` in
+    Everflow profile when `APP_ENV` is unset or `dalton`). Failing to load or
+    coming back empty is a failure, not "no references": the deployment's
+    defaults live in this config.
     """
     refs: dict[str, list[str]] = {}
     try:
@@ -93,33 +90,7 @@ def agent_config_refs() -> dict[str, list[str]]:
     except Exception as exc:
         raise ReferenceSourceUnavailable("agent_config", exc) from exc
 
-    _assist_agent_config_llm_refs(refs)
     return refs
-
-
-def _assist_agent_config_llm_refs(refs: dict[str, list[str]]) -> None:
-    """The `llm:` block of `REPO_ROOT/agent_config.dalton.yaml`, read directly.
-
-    `resolve_assist_model` reads this exact file regardless of APP_ENV, so its
-    block is collected on its own — the role-policy merge only includes it when
-    APP_ENV is unset. Missing, unreadable, or empty is a failure: the file is
-    part of the deployment's shipped configuration.
-    """
-    from src.dalton.settings import REPO_ROOT
-
-    path = REPO_ROOT / "agent_config.dalton.yaml"
-    try:
-        if not path.is_file():
-            raise FileNotFoundError(f"{path} does not exist")
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise ReferenceSourceUnavailable("agent_config", exc) from exc
-    if not isinstance(raw, dict) or not raw:
-        raise ReferenceSourceUnavailable(
-            "agent_config",
-            RuntimeError(f"{path} is empty; expected the deployment's llm block"),
-        )
-    _collect_llm_block(raw.get("llm"), "agent_config.llm", refs)
 
 
 def _dalton_yaml_llm_refs(refs: dict[str, list[str]]) -> None:
@@ -156,6 +127,19 @@ def _collect_value(value: Any, label: str, refs: dict[str, list[str]]) -> None:
             _add(refs, item, label)
 
 
+def _web_search_model_active(dotted_key: str) -> bool:
+    """Return False when a web_search model's capability/provider is disabled here."""
+    if dotted_key == "web_search.x_search_model":
+        from src.dalton.data_map.builder import _configured_x_search_enabled
+
+        return _configured_x_search_enabled()
+    if dotted_key == "web_search.gemini_grounding_model":
+        from src.dalton.web_search_spec import _gemini_grounding_offered
+
+        return _gemini_grounding_offered()
+    return True
+
+
 def _walk_settings(node: Any, path: str, refs: dict[str, list[str]]) -> None:
     """Collect every `*_model`/`*_models` field down the settings tree.
 
@@ -168,13 +152,13 @@ def _walk_settings(node: Any, path: str, refs: dict[str, list[str]]) -> None:
         for name in type(node).model_fields:
             value = getattr(node, name, None)
             key = f"{path}.{name}" if path else name
-            if name.endswith("_model") or name.endswith("_models"):
+            if (name.endswith("_model") or name.endswith("_models")) and _web_search_model_active(key):
                 _collect_value(value, key, refs)
             _walk_settings(value, key, refs)
     elif isinstance(node, dict):
         for name, value in node.items():
             key = f"{path}.{name}" if path else str(name)
-            if str(name).endswith("_model") or str(name).endswith("_models"):
+            if (str(name).endswith("_model") or str(name).endswith("_models")) and _web_search_model_active(key):
                 _collect_value(value, key, refs)
             _walk_settings(value, key, refs)
     elif isinstance(node, list):

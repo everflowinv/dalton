@@ -1046,16 +1046,14 @@ def _query_db_fake(rows: list[dict[str, Any]]):
     return create_autospec(mr.get_db_connection, side_effect=_get_db), cur
 
 
-def test_reference_source_agent_config_llm_keys_traversed_generically(monkeypatch, tmp_path):
+def test_reference_source_agent_config_llm_keys_traversed_generically(monkeypatch):
     """Every `llm:` key counts — including ones the loader has no field for.
 
-    The role-policy loader is stubbed to a crafted mapping; the direct
-    `agent_config.dalton.yaml` read is pointed at a controlled copy, so the
-    traversal itself stays under test.
+    The role-policy loader is stubbed to a crafted mapping, so the traversal
+    itself stays under test.
     """
     import src.dalton.llm.role_policy as role_policy
     import src.dalton.services.model_references as mr
-    import src.dalton.settings as settings_mod
 
     monkeypatch.setattr(
         role_policy,
@@ -1075,10 +1073,6 @@ def test_reference_source_agent_config_llm_keys_traversed_generically(monkeypatc
             },
         ),
     )
-    (tmp_path / "agent_config.dalton.yaml").write_text(
-        "llm:\n  name: claude-opus-5-5-oauth\n", encoding="utf-8"
-    )
-    monkeypatch.setattr(settings_mod, "REPO_ROOT", tmp_path)
 
     refs = mr.agent_config_refs()
 
@@ -1092,76 +1086,75 @@ def test_reference_source_agent_config_llm_keys_traversed_generically(monkeypatc
     assert "agent_config.subagents.research" in refs["grok-4.7-oauth"]
 
 
-def test_agent_config_refs_union_with_dalton_file_under_any_app_env(monkeypatch):
-    """`APP_ENV=production` must not hide `agent_config.dalton.yaml`'s `llm:` section.
-
-    The role-policy merge skips the dalton overlay when APP_ENV is set to
-    something else, but the reference collector reads the file directly — so the
-    direct read still collects it, unioned with whatever the merge produced
-    from the real base file.
-    """
+def test_agent_config_refs_core_profile_ignores_everflow_dalton_yaml(monkeypatch):
+    """In core profile, agent_config_refs reads only the core-merged config and
+    does not pull deepseek-flash from agent_config.dalton.yaml."""
     import src.dalton.services.model_references as mr
 
-    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("DALTON_PROFILE", "core")
+    monkeypatch.setenv("APP_ENV", "core")
 
     refs = mr.agent_config_refs()
 
-    # The dalton file's own background model arrived via the direct read …
+    assert "deepseek-flash" not in refs
+    assert "gemini-4-neon-low-oauth" not in refs
+
+
+def test_agent_config_refs_everflow_profile_keeps_dalton_overlay(monkeypatch):
+    """In Everflow profile, agent_config_refs still sees agent_config.dalton.yaml
+    through the profile-merged loader."""
+    import src.dalton.services.model_references as mr
+
+    monkeypatch.delenv("DALTON_PROFILE", raising=False)
+    monkeypatch.setenv("APP_ENV", "dalton")
+
+    refs = mr.agent_config_refs()
+
     assert "agent_config.llm.background" in refs.get("gemini-4-neon-low-oauth", [])
-    # … and the production-merged base config still contributes its llm.
-    assert any("agent_config.llm.name" in labels for labels in refs.values())
+    assert "agent_config.llm.fallback" in refs.get("deepseek-flash", [])
 
 
-@pytest.mark.parametrize(
-    ("layout", "content"),
-    [
-        pytest.param("missing", None, id="file_missing"),
-        pytest.param("dir", None, id="unreadable_dir"),
-        pytest.param("empty", "", id="empty_file"),
-        pytest.param("empty_dict", "{}\n", id="empty_mapping"),
-    ],
-)
-@pytest.mark.asyncio
-async def test_native_model_retire_rejects_when_dalton_agent_config_file_unreadable(
-    monkeypatch, tmp_path, layout, content
-):
-    """A `agent_config.dalton.yaml` that cannot be read rejects the retire."""
-    from fastapi import HTTPException
-
+def test_dalton_settings_refs_skips_disabled_web_search_models(monkeypatch, tmp_path):
+    """web_search.x_search_model and gemini_grounding_model only count when
+    their capability/provider is enabled in this deployment."""
+    import src.dalton.data_map.builder as builder_mod
+    import src.dalton.services.model_references as mr
     import src.dalton.settings as settings_mod
+    import src.dalton.web_search_spec as web_search_spec_mod
+    from src.dalton.settings import DaltonConfig
 
-    if layout == "dir":
-        (tmp_path / "agent_config.dalton.yaml").mkdir()
-    elif content is not None:
-        (tmp_path / "agent_config.dalton.yaml").write_text(content, encoding="utf-8")
-    monkeypatch.setattr(settings_mod, "REPO_ROOT", tmp_path)
+    config = DaltonConfig()
+    config.web_search.x_search_model = "grok-4.3"
+    config.web_search.gemini_grounding_model = "gemini-3.5-flash-lite"
 
-    executed, fake_db = _make_fake_db(monkeypatch)
-    monkeypatch.setattr(na, "get_db_connection", fake_db)
     monkeypatch.setattr(
-        na,
-        "fetch_last_succeeded_native_check",
-        create_autospec(
-            na.fetch_last_succeeded_native_check,
-            return_value={
-                "run_id": "00000000-0000-0000-0000-0000000000fe",
-                "diff": {
-                    "deprecated": [
-                        {"provider": "xai-oauth", "key": "grok-4.3-oauth", "model_id": "grok-4.3"}
-                    ]
-                },
-            },
-        ),
+        settings_mod,
+        "get_dalton_config",
+        create_autospec(settings_mod.get_dalton_config, return_value=config),
     )
-    _stub_all_reference_sources(monkeypatch, keep_real=("agent_config_refs",))
+    monkeypatch.setattr(
+        settings_mod,
+        "get_assist_fallback_models",
+        create_autospec(settings_mod.get_assist_fallback_models, return_value=[]),
+    )
+    dalton_yaml = tmp_path / "dalton.yaml"
+    dalton_yaml.write_text("timezone: UTC\n", encoding="utf-8")
+    monkeypatch.setattr(settings_mod, "DALTON_YAML_PATH", dalton_yaml)
 
-    with pytest.raises(HTTPException) as exc_info:
-        await na.run_native_retire(user_id="pm-user", model_keys=["grok-4.3-oauth"])
+    x_spy = create_autospec(builder_mod._configured_x_search_enabled, return_value=False)
+    g_spy = create_autospec(web_search_spec_mod._gemini_grounding_offered, return_value=False)
+    monkeypatch.setattr(builder_mod, "_configured_x_search_enabled", x_spy)
+    monkeypatch.setattr(web_search_spec_mod, "_gemini_grounding_offered", g_spy)
 
-    assert exc_info.value.status_code == 503
-    assert exc_info.value.detail["error"] == "reference_check_failed"
-    assert exc_info.value.detail["source"] == "agent_config"
-    assert _recorded_statuses(executed) == ["failed"]
+    refs_off = mr.dalton_settings_refs()
+    assert "grok-4.3" not in refs_off
+    assert "gemini-3.5-flash-lite" not in refs_off
+
+    x_spy.return_value = True
+    g_spy.return_value = True
+    refs_on = mr.dalton_settings_refs()
+    assert "web_search.x_search_model" in refs_on.get("grok-4.3", [])
+    assert "web_search.gemini_grounding_model" in refs_on.get("gemini-3.5-flash-lite", [])
 
 
 @pytest.mark.parametrize(

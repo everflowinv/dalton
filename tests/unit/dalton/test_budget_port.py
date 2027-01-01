@@ -1086,8 +1086,8 @@ async def test_glm_coding_subscription_budget_and_provider_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify glm-5.3-plan and glm-5.3-flash-plan are classified as subscription in budget
-    (zero cash cap usage, nominal cost tracked) and provider_status renders z-ai-cn-coding
-    both with and without env credentials without ever exposing the credential value or prefix."""
+    (zero cash cap usage, nominal cost tracked) and provider_status lists z-ai-cn-coding
+    once its key is set, without ever exposing the credential value or prefix."""
     import json
     from unittest.mock import create_autospec
     import src.dalton.services.provider_status as ps_mod
@@ -1234,17 +1234,7 @@ async def test_glm_coding_subscription_budget_and_provider_status(
     # Case 1: unconfigured (no ZAI_CN_CODING_API_KEY)
     monkeypatch.delenv("ZAI_CN_CODING_API_KEY", raising=False)
     st_missing = await ps_mod.get_providers_status(user_id="u-glm")
-    row_missing = next(
-        p for p in st_missing["providers"] if p["provider"] == "z-ai-cn-coding"
-    )
-    assert row_missing["display_name"] == "智谱 GLM（Coding Plan）"
-    assert row_missing["billing"] == "subscription"
-    assert row_missing["configured"] is False
-    assert row_missing["credential"]["env_key"] == "ZAI_CN_CODING_API_KEY"
-    assert (
-        row_missing["credential"]["hint"]
-        == "在 .env 配置 ZAI_CN_CODING_API_KEY 后重建后端"
-    )
+    assert "z-ai-cn-coding" not in {p["provider"] for p in st_missing["providers"]}
 
     # Case 2: configured via .env
     sentinel = "zhipu-test-marker-98765"
@@ -1253,7 +1243,7 @@ async def test_glm_coding_subscription_budget_and_provider_status(
     row_configured = next(
         p for p in st_configured["providers"] if p["provider"] == "z-ai-cn-coding"
     )
-    assert row_configured["display_name"] == "智谱 GLM（Coding Plan）"
+    assert row_configured["display_name"] == "GLM Coding Plan"
     assert row_configured["billing"] == "subscription"
     assert row_configured["configured"] is True
     assert row_configured["credential"]["has_env"] is True

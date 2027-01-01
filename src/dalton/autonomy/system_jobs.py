@@ -814,7 +814,7 @@ async def _build_company_job_entry(
         "scope": "company",
         "title": f"{ticker} 自动跟踪",
         "description": str(tracking.get("label") or ""),
-        "schedule": "每 30 分钟盯盘 · 11:00 扫描内部资料（Core 每交易日、Watch 每周）· 涨跌 ±4% 触发",
+        "schedule": "定时盯盘 · 定期扫描资料 · 大幅涨跌时触发",
         "workspace_id": str(workspace_id),
         "ticker": ticker,
         "tier": tracking.get("tier"),

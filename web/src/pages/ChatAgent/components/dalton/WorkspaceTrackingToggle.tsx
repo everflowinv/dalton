@@ -87,7 +87,7 @@ function useWorkspaceTrackingState(workspaceId: string, readOnly: boolean) {
   const detailText =
     status === 'disabled'
       ? t('dalton:tracking.disabledDetail')
-      : t('dalton:tracking.enabledDetail');
+      : undefined;
   return {
     t,
     locale,
@@ -173,12 +173,14 @@ export function WorkspaceTrackingPopoverContent({
         />
       </div>
 
-      <p
-        className="text-[11px] leading-relaxed"
-        style={{ color: 'var(--color-text-tertiary)' }}
-      >
-        {detailText}
-      </p>
+      {detailText && (
+        <p
+          className="text-[11px] leading-relaxed"
+          style={{ color: 'var(--color-text-tertiary)' }}
+        >
+          {detailText}
+        </p>
+      )}
 
       {isIncomplete && canEdit && (
         <div className="flex items-center gap-2 pt-0.5">
@@ -317,7 +319,7 @@ export function WorkspaceTrackingToggle({
             data-compact={compact ? 'true' : undefined}
             aria-expanded={open}
             aria-label={compact ? `${shortLabel} — ${t('dalton:tracking.expandAriaLabel')}` : t('dalton:tracking.expandAriaLabel')}
-            title={detailText}
+            title={detailText ?? shortLabel}
             className={cn(
               TOOLBAR_CHIP_CLASS,
               'press cursor-pointer hover:bg-(--color-bg-subtle) tap-target',

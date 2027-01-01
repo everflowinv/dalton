@@ -2187,7 +2187,7 @@ async def _dalton_complete_impl(
                 pass
     if not effective_model and not defer_model_resolution:
         raise ValueError(
-            f"默认模型未配置（slot={slot}，请在 agent_config.dalton.yaml / dalton.yaml 中配置或显式传入 model）"
+            f"默认模型未配置（slot={slot}），请在模型设置中配置或显式传入 model"
         )
 
     if not user_id or not str(user_id).strip():
