@@ -509,14 +509,14 @@ function CreateComputerDialog({
 
         {source === 'thisMac' ? (
           <RemoteControlSetup
-            takesHome={takesHome}
+            takesHome={!!moving?.computer.is_primary}
             state={mac}
             account={thisMac.status?.account ?? ''}
             linux={thisMac.status?.supported ? thisMac.status.linux : undefined}
             busy={busy}
           />
         ) : pairs ? (
-          <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} takesHome={takesHome} />
+          <SshSetup key={source} state={ssh} busy={busy} only={source === 'pcByCommand' ? 'windows' : undefined} takesHome={!!moving?.computer.is_primary} />
         ) : hostedMachine ? null : staged && sizes ? (
           <SpecPicker
             offer={offer}
