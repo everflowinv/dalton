@@ -163,7 +163,7 @@ export interface SshReadyStep {
  * the same way. The name is the dialog's own field, the same for every
  * provider; a machine left unnamed there goes by `defaultName`.
  */
-export function useSshReadyFields(ready: SshReady | null) {
+export function useSshReadyFields(ready: SshReady | null, takesHome = false) { // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
   // The folder the user typed, or null while it shows our prefill, so a later
   // probe can replace a prefill but never what was typed.
   const [typedFolder, setTypedFolder] = useState<string | null>(null);
@@ -171,7 +171,7 @@ export function useSshReadyFields(ready: SshReady | null) {
   // On unless the user says otherwise: a folder lost on their machine can then
   // be restored.
   const [runtime, setRuntime] = useState<SshRuntimeChoice>({ runtime_profile: 'full', reuse_dependencies: false });
-  const [filesBackup, setFilesBackup] = useState(!isDaltonBuild); // DALTON-HOOK(own-computers): off until the member asks for a copy on the server
+  const [filesBackup, setFilesBackup] = useState(!isDaltonBuild || takesHome); // DALTON-HOOK(own-computers): off until the member asks for a copy on the server
 
   const folder = typedFolder ?? ready?.probe.suggested_root_dir ?? '';
   // The machine's part of the create body, or null until a supported one is in.
@@ -215,7 +215,7 @@ export type SshMethod = 'helper' | 'ssh';
  */
 export function useSshSetup(
   active: boolean,
-  { computerId = null, address: knownAddress = '', thisPc = false }: { computerId?: string | null; address?: string; thisPc?: boolean } = {},
+  { computerId = null, address: knownAddress = '', thisPc = false, takesHome = false }: { computerId?: string | null; address?: string; thisPc?: boolean; takesHome?: boolean } = {}, // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
 ) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -283,7 +283,7 @@ export function useSshSetup(
   const key = useSshKey({ enabled: active && view === 'manual' });
 
   const ready = view === 'pairing' ? pairingReady(pairing) : probed;
-  const fields = useSshReadyFields(ready);
+  const fields = useSshReadyFields(ready, takesHome); // DALTON-HOOK(own-computers): a computer that takes Home keeps its backup on
 
   // Reset, not refetched: a dialog closed and reopened meanwhile would show
   // the pairing this replaces.
