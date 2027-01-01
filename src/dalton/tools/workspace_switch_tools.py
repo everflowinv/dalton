@@ -28,8 +28,8 @@ from src.dalton.confirm_tokens import (
 )
 from src.dalton.turn_origin import is_user_started_turn
 from src.dalton.user_locale import card_locale_code, resolve_user_locale
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     decline_command,
     error_command,
     hitl_confirm,

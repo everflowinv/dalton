@@ -1,10 +1,11 @@
-"""PDF content extractor using pdfplumber with pypdf fallback."""
+"""PDF content extractor: a download with a size guard, read by ``document_text``."""
 
+import asyncio
 import logging
 import re
 from urllib.parse import unquote, urlparse
 
-from mcp_servers._pdf_parse import pdfplumber_extract, pypdf_extract  # DALTON-HOOK(heavy-compute-isolation)
+from src.utils.document_text import child as document_child, read_document  # DALTON-HOOK(heavy-compute-isolation)
 from src.utils.guarded_fetch import (
     IDENTITY_ENCODING,
     OverCap,
@@ -15,28 +16,38 @@ from src.utils.guarded_fetch import (
 
 from ..backend import CrawlOutput
 from .base import ExtractorError, ContentExtractor, _validate_url, register_extractor
-from src.dalton.heavy_compute import HeavyComputeError, HeavyComputeTimeout, run_in_heavy_subprocess
 
 logger = logging.getLogger(__name__)
 
 _MAX_PDF_SIZE = 20 * 1024 * 1024  # 20 MB
+_TEXT_CAP_BYTES = 4 * 1024 * 1024
+_CUT_NOTICE = (
+    "\n\n[The PDF's text goes on past this point. Only its first 4 MB is here. "
+    "For the rest, download the file and read the later pages with code.]"
+)
+#: Under the 60 s a whole crawl is given.
+_READ_DEADLINE_S = 30.0
+#: PDFs read at once on this worker, each in a process of its own.
+_READ_CONCURRENCY = 2
+_readers: asyncio.Semaphore | None = None
 
-# Per-parser budget. The parse runs in a killable subprocess, so hitting it
-# actually stops the work instead of abandoning a thread that keeps burning CPU.
-_PDF_PARSE_TIMEOUT_S = 30
 
-# DALTON-HOOK(heavy-compute-isolation): wording for a TERMINATED parse,
-# distinct from "no text" (a scanned PDF) — see _PDF_PARSE_TIMEOUT_MESSAGE.
-# What the model sees when the parse was TERMINATED at its budget — distinct
-# from "no text" (a scanned PDF): the caller must not fall back to the HTML
-# crawler on these bytes, and must not claim it looked like a scan.
+def _reading() -> asyncio.Semaphore:
+    # Made on first use, inside the worker's own loop.
+    global _readers
+    if _readers is None:
+        _readers = asyncio.Semaphore(_READ_CONCURRENCY)
+    return _readers
+
+# DALTON-HOOK(heavy-compute-isolation): wording for a failed or timed-out parse,
+# distinct from "no text" (a scanned PDF).
 _PDF_PARSE_TIMEOUT_MESSAGE = (
-    "PDF 解析超时：解析被终止，文件可能过大或结构复杂，未获得正文。"
+    "这份 PDF 没能读出文字：处理超时或出错，文件可能太大、已损坏，或排版太复杂。"
 )
 
 
 class PdfParseTimeout(Exception):
-    """Both parsers were terminated at their budget; no text was produced."""
+    """PDF reading failed or was terminated at its deadline; no text was produced."""
 
 
 @register_extractor
@@ -99,7 +110,7 @@ class PdfExtractor(ContentExtractor):
             return CrawlOutput(
                 title=self._title_from_url(url),
                 html="",
-                markdown=f"PDF 文本提取失败：pdfplumber 与 pypdf 均未提取出文本（可能是扫描件）；最终地址：{url}",
+                markdown=f"PDF 文本提取失败：未能提取出文本（可能是扫描件）；最终地址：{url}",
             )
         return CrawlOutput(title=self._title_from_url(url), html="", markdown=text)
 
@@ -135,49 +146,25 @@ class PdfExtractor(ContentExtractor):
             raise ExtractorError(
                 f"Failed to download PDF: answered compressed ({e.encoding})"
             ) from e
-        except ExtractorError:
-            raise
         except Exception as e:
             raise ExtractorError(f"Failed to download PDF: {e}") from e
 
     async def _extract_text(self, content: bytes) -> str | None:
-        """Extract text via pdfplumber, falling back to pypdf.
-
-        DALTON-HOOK(heavy-compute-isolation): each parse runs in a bounded
-        subprocess with a hard deadline. The old ``wait_for(to_thread(...))``
-        only stopped *waiting* — the orphaned thread kept its GIL-holding parse
-        alive, and the fallback parser then stacked a second one on top.
-        Raises :class:`PdfParseTimeout` when the parsers were killed at budget,
-        so callers can say THAT instead of guessing "scanned document".
-        """
-        timed_out = False
-        for parse, parser_name in (
-            (pdfplumber_extract, "pdfplumber"),
-            (pypdf_extract, "pypdf"),
-        ):
-            try:
-                text = await run_in_heavy_subprocess(
-                    parse,
-                    content,
-                    timeout_s=_PDF_PARSE_TIMEOUT_S,
-                    label=f"pdf-extract:{parser_name}",
-                )
-                if text and text.strip():
-                    return text
-            except HeavyComputeTimeout:
-                logger.warning(
-                    f"{parser_name} extraction terminated at {_PDF_PARSE_TIMEOUT_S}s budget"
-                )
-                timed_out = True
-            except HeavyComputeError as e:
-                logger.debug(f"{parser_name} parse failed, trying next parser: {e}")
-
-        if timed_out:
-            raise PdfParseTimeout(parser_name)
-        return None
+        """Read in a child, never on a thread here: parsing a long report holds
+        the interpreter every request on this worker shares."""
+        async with _reading():
+            status, text, truncated = await read_document(
+                "pdf", content, text_cap=_TEXT_CAP_BYTES, deadline=_READ_DEADLINE_S
+            )
+        if status == document_child.FAILED:  # DALTON-HOOK(heavy-compute-isolation)
+            raise PdfParseTimeout(status)
+        if not text or not text.strip():
+            logger.info("PDF gave no text: %s", status)
+            return None
+        return text + _CUT_NOTICE if truncated else text
 
     @staticmethod
-    def _title_from_url(url: str) -> str:  # DALTON-HOOK(heavy-compute-isolation)
+    def _title_from_url(url: str) -> str:
         path = urlparse(url).path
         filename = path.rsplit("/", 1)[-1] if "/" in path else path
         name = re.sub(r"\.pdf$", "", unquote(filename), flags=re.IGNORECASE)

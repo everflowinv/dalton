@@ -666,7 +666,7 @@ async def get_team_catalog_overview() -> dict[str, Any]:
             model_id = str(entry.get("model_id") or key)
             meta_entry = compiled.dalton_meta.get(key) or {}
             view = compiled.model_view.get(key) or {}
-            cash_card = mc.get_model_info(prov, model_id) or _find_provider_pricing_card(
+            cash_card = _get_manifest_model_info(mc, prov, model_id) or _find_provider_pricing_card(
                 mc, prov, model_id
             )
             raw_aliases = (cash_card or {}).get("alias") if isinstance(cash_card, Mapping) else None
@@ -1278,6 +1278,19 @@ async def create_catalog_model(
         "model_key": model_key,
         "revision_record": saved["revision_record"],
     }
+
+
+def _get_manifest_model_info(
+    mc: Any,
+    provider: str,
+    model_id: str,
+) -> dict[str, Any] | None:
+    """Exact manifest lookup by ``provider`` and ``model_id`` (replaces removed ``ModelConfig.get_model_info``)."""
+    models = (getattr(mc, "manifest", None) or {}).get("models", {}).get(provider, [])
+    for model in models:
+        if isinstance(model, Mapping) and model.get("id") == model_id:
+            return model
+    return None
 
 
 def _find_provider_pricing_card(
@@ -2011,7 +2024,7 @@ async def restore_factory_default_model(
                     candidate_raw_ids.add(mid)
                     candidate_norm_ids.add(norm_id(mid))
                 if p and mid:
-                    card_info = mc_obj.get_model_info(p, mid)
+                    card_info = _get_manifest_model_info(mc_obj, p, mid)
                     if isinstance(card_info, Mapping):
                         cid = str(card_info.get("id") or "").strip()
                         if cid:

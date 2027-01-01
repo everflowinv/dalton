@@ -27,7 +27,6 @@ export function FallbackModelsPicker({
   selected,
   onChange,
   models,
-  filterProviders,
   metadata,
   // DALTON-HOOK(settings-section): optional custom label and description for Dalton fallback/reviewer pickers
   label,
@@ -42,7 +41,6 @@ export function FallbackModelsPicker({
   selected: string[]
   onChange: (models: string[]) => void
   models: Record<string, ProviderModelsData>
-  filterProviders?: string[]
   /** Optional model metadata: chips and rows print its display_name */
   metadata?: Record<string, ModelMetadataEntry>
   label?: string
@@ -123,7 +121,6 @@ export function FallbackModelsPicker({
     const query = search.trim().toLowerCase()
     const groups: { provider: string; displayName: string; items: PickerItem[] }[] = []
     for (const [provider, pd] of Object.entries(models)) {
-      if (filterProviders && !filterProviders.includes(provider)) continue
       const provModels = pd.models ?? []
       const seenSeries = new Set<string>()
       const items: PickerItem[] = []
@@ -153,7 +150,7 @@ export function FallbackModelsPicker({
       }
     }
     return groups
-  }, [models, filterProviders, search, metadata, seriesOpts, selectableById])
+  }, [models, search, metadata, seriesOpts, selectableById])
 
   return (
     <div ref={containerRef} className="flex flex-col gap-1.5">

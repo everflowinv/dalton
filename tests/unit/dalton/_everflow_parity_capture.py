@@ -93,7 +93,7 @@ from harness.core.sandbox.asset_gate import AssetGate
 from harness.core.sandbox.livefs_mount import MountHandle
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.session import Session
-from src.config.core import clear_config_cache, load_infrastructure_config
+from src.config.core import clear_config_cache, get_infrastructure_config
 from src.dalton import access_tiers, sharing
 from src.dalton.data_map import (
     builder as data_map_builder,
@@ -650,7 +650,7 @@ def _collect_mcp_servers(config: AgentConfig) -> list[dict[str, Any]]:
 
 
 def _collect_infra_switches() -> dict[str, Any]:
-    infra = load_infrastructure_config(str(REPO_ROOT / "config.yaml"))
+    infra = get_infrastructure_config()
     return {
         "market_data_providers": [p.model_dump(mode="json") for p in infra.market_data.providers],
         "news_data_providers": [p.model_dump(mode="json") for p in infra.news_data.providers],

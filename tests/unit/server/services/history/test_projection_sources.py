@@ -108,15 +108,11 @@ EXCLUDED: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"resolve_token_threshold"}),
         "Its value, not its code, is in the lines key.",
     ),
-    "src/llms/pricing_utils.py": (
-        frozenset({"calculate_total_cost"}),
-        "token_counter's cost tracking; the projection calls only "
-        "extract_token_usage, which reads neither.",
-    ),
+    # DALTON-HOOK(subagent-actual-model): task_status reads the model catalog for a card's model name.
     "src/llms/llm.py": (
         frozenset({"LLM"}),
-        "token_counter's cost tracking; the projection calls only "
-        "extract_token_usage, which reads neither.",
+        "Names a run's model on its card, stamped at read time outside the "
+        "projection cache.",
     ),
 }
 

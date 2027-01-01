@@ -9,8 +9,8 @@ import logging
 import re
 from typing import Any
 
-from harness.config.file_utils import _deep_merge, _read_yaml
-from src.config.core import AGENT_CONFIG_FILE, find_config_file, load_agent_config
+from harness.config.file_utils import AGENT_CONFIG_FILE, _deep_merge, _read_yaml, find_config_file
+from src.config.core import load_agent_config
 
 logger = logging.getLogger(__name__)
 

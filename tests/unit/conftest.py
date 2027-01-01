@@ -172,7 +172,7 @@ def _config_caches_follow_the_test():
 
     if not _CACHED_LOADER:
         # The lru_cache-wrapped loader as first imported, before any test patches it.
-        _CACHED_LOADER.append(config_core.load_infrastructure_config)
+        _CACHED_LOADER.append(config_core.get_infrastructure_config)
 
     def _state() -> tuple[int, int]:
         return (_CACHED_LOADER[0].cache_info().misses, len(file_utils._config_cache))
@@ -184,7 +184,7 @@ def _config_caches_follow_the_test():
         # Reload under the restored environment, so the next test finds the caches
         # warm (some tests patch os.getenv wholesale and must not trigger a reload).
         with contextlib.suppress(Exception):
-            config_core.load_infrastructure_config()
+            config_core.get_infrastructure_config()
 
 
 _CACHED_LOADER: list = []

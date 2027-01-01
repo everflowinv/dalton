@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gzip
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -19,43 +19,14 @@ from src.tools.web.inhouse.extractors.base import (
 from src.tools.web.inhouse.extractors.pdf import PdfExtractor
 from src.tools.web.inhouse.extractors.twitter import TwitterExtractor, _parse_tweet_url
 from src.tools.web.inhouse.extractors.youtube import YouTubeExtractor, _parse_video_id
+from tests.unit.utils.pdf_files import text_pdf
 
 
-# DALTON-HOOK(heavy-compute-isolation) test seam: the PDF parse runs in a
-# killable subprocess; unit tests double run_in_heavy_subprocess inline and
-# dispatch on the parse function it was handed, with the runner's real error
-# semantics (child exceptions arrive as HeavyComputeError).
-def _pdf_runner_double(primary=None, primary_error=None, fallback=None, fallback_error=None, timeout=False):
-    from unittest.mock import create_autospec
-    from src.dalton.heavy_compute import (
-        HeavyComputeError,
-        HeavyComputeTimeout,
-        run_in_heavy_subprocess,
+def _read_as(text: str):
+    return patch(
+        "src.tools.web.inhouse.extractors.pdf.read_document",
+        AsyncMock(return_value=("ok", text, False)),
     )
-    from mcp_servers._pdf_parse import pdfplumber_extract, pypdf_extract
-
-    async def _fake(fn, /, *args, timeout_s=None, deadline=None, label="", **kwargs):
-        if timeout:
-            raise HeavyComputeTimeout(label or "pdf", timeout_s or 0.0)
-        error = None
-        if fn is pdfplumber_extract:
-            result, error = primary, primary_error
-        elif fn is pypdf_extract:
-            result, error = fallback, fallback_error
-        else:
-            raise AssertionError(f"unexpected fn {fn!r}")
-        if error is not None:
-            raise HeavyComputeError(
-                label or "pdf", type(error).__name__, str(error), ""
-            ) from error
-        return result if result is not None else ""
-
-    return create_autospec(run_in_heavy_subprocess, side_effect=_fake)
-
-
-# ---------------------------------------------------------------------------
-# PDF extractor — URL pattern matching
-# ---------------------------------------------------------------------------
 
 
 class TestPdfExtractorPatterns:
@@ -83,11 +54,6 @@ class TestPdfExtractorPatterns:
         assert self.extractor.matches("https://example.com/report.PDF")
 
 
-# ---------------------------------------------------------------------------
-# YouTube extractor — URL pattern matching
-# ---------------------------------------------------------------------------
-
-
 class TestYouTubeExtractorPatterns:
     """Verify YouTubeExtractor.matches() against various URL shapes."""
 
@@ -113,11 +79,6 @@ class TestYouTubeExtractorPatterns:
         assert not self.extractor.matches("https://vimeo.com/12345")
 
 
-# ---------------------------------------------------------------------------
-# YouTube — video ID parsing
-# ---------------------------------------------------------------------------
-
-
 class TestYouTubeVideoIdParsing:
     """Verify _parse_video_id extracts the correct ID from various URL formats."""
 
@@ -141,11 +102,6 @@ class TestYouTubeVideoIdParsing:
         assert _parse_video_id("https://vimeo.com/12345") is None
 
 
-# ---------------------------------------------------------------------------
-# Twitter extractor — URL pattern matching
-# ---------------------------------------------------------------------------
-
-
 class TestTwitterExtractorPatterns:
     """Verify TwitterExtractor.matches() against various URL shapes."""
 
@@ -165,11 +121,6 @@ class TestTwitterExtractorPatterns:
         assert not self.extractor.matches("https://mastodon.social/status/123")
 
 
-# ---------------------------------------------------------------------------
-# Twitter — URL parsing
-# ---------------------------------------------------------------------------
-
-
 class TestTwitterUrlParsing:
     """Verify _parse_tweet_url extracts (username, tweet_id)."""
 
@@ -186,11 +137,6 @@ class TestTwitterUrlParsing:
         assert _parse_tweet_url("https://mastodon.social/@user/123") is None
 
 
-# ---------------------------------------------------------------------------
-# Extractor registry
-# ---------------------------------------------------------------------------
-
-
 class TestExtractorRegistry:
     """Verify that all built-in extractors are registered on import."""
 
@@ -200,22 +146,12 @@ class TestExtractorRegistry:
         assert "youtube" in registry
         assert "twitter" in registry
 
-    def test_get_extractor_registry(self):
-        registry = get_extractor_registry()
-        assert isinstance(registry, dict)
-        assert len(registry) >= 3
-
     def test_registry_instances(self):
         registry = get_extractor_registry()
         for name, extractor in registry.items():
             assert isinstance(extractor, ContentExtractor), (
                 f"Expected ContentExtractor instance for '{name}', got {type(extractor)}"
             )
-
-
-# ---------------------------------------------------------------------------
-# SSRF validation (_validate_url)
-# ---------------------------------------------------------------------------
 
 
 class TestSSRFValidation:
@@ -268,11 +204,6 @@ class TestSSRFValidation:
             _validate_url("ftp://example.com/file")
 
 
-# ---------------------------------------------------------------------------
-# PDF extract — mock-based
-# ---------------------------------------------------------------------------
-
-
 class TestPdfExtract:
     """Test PdfExtractor.extract() with a fake transport and mocked PDF parsers."""
 
@@ -300,7 +231,7 @@ class TestPdfExtract:
 
     @pytest.mark.asyncio
     async def test_happy_path(self):
-        """Successful download + pdfplumber parse -> CrawlOutput."""
+        """Successful download + parse -> CrawlOutput."""
         fake_pdf_bytes = b"%PDF-fake-content"
         seen: list[httpx.Request] = []
 
@@ -309,18 +240,14 @@ class TestPdfExtract:
             return self._pdf(fake_pdf_bytes)
 
         self._serving(respond)
-        with patch(  # DALTON-HOOK(heavy-compute-isolation): parse runs in a killable subprocess
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(primary="Page 1 text content"),
-        ) as parse:
+        with _read_as("Page 1 text content") as parse:
             result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is not None
         assert isinstance(result, CrawlOutput)
         assert result.markdown == "Page 1 text content"
         assert result.title == "report"
-        parse.assert_awaited_once()
-        assert parse.await_args.args[1] == fake_pdf_bytes
+        assert parse.await_args.args == ("pdf", fake_pdf_bytes)
         assert seen[0].headers["accept-encoding"] == "identity"
 
     @pytest.mark.asyncio
@@ -394,14 +321,11 @@ class TestPdfExtract:
                 stream=httpx.ByteStream(body),
             )
         )
-        with patch(  # DALTON-HOOK(heavy-compute-isolation)
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(primary="text", fallback="text"),
-        ) as parse:
+        with _read_as("text") as parse:
             with pytest.raises(ExtractorError, match="answered compressed"):
                 await self.extractor.extract("https://example.com/report.pdf")
 
-        parse.assert_not_awaited()
+        parse.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_redirect_body_is_never_read(self):
@@ -423,10 +347,7 @@ class TestPdfExtract:
             return self._pdf(b"%PDF-moved")
 
         self._serving(respond)
-        with patch(  # DALTON-HOOK(heavy-compute-isolation)
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(primary="Moved text"),
-        ):
+        with _read_as("Moved text"):
             result = await self.extractor.extract("https://example.com/old.pdf")
 
         assert result is not None
@@ -434,59 +355,35 @@ class TestPdfExtract:
         assert read == []
 
     @pytest.mark.asyncio
-    async def test_pdfplumber_fails_pypdf_fallback(self):
-        """pdfplumber raises -> pypdf fallback succeeds -> CrawlOutput."""
-        self._serving(lambda request: self._pdf(b"%PDF-fake"))
-        with patch(  # DALTON-HOOK(heavy-compute-isolation)
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(
-                primary_error=RuntimeError("corrupt PDF"), fallback="Fallback text"
-            ),
-        ):
-            result = await self.extractor.extract("https://example.com/report.pdf")
+    async def test_a_pdf_is_read_in_a_child(self):
+        """The real reader over a real file, out of this process."""
+        self._serving(lambda request: self._pdf(text_pdf("Net income 23.3 8.2%")))
+        result = await self.extractor.extract("https://example.com/report.pdf")
 
         assert result is not None
-        assert result.markdown == "Fallback text"
+        assert result.markdown == "--- Page 1 ---\n\nNet income 23.3 8.2%"
 
     @pytest.mark.asyncio
-    async def test_both_parsers_fail(self):
-        """Both pdfplumber and pypdf fail -> returns None."""
+    async def test_a_pdf_cut_at_the_cap_says_so(self, monkeypatch):
+        monkeypatch.setattr("src.tools.web.inhouse.extractors.pdf._TEXT_CAP_BYTES", 40)
+        self._serving(lambda request: self._pdf(text_pdf("Net income " * 20)))
+        result = await self.extractor.extract("https://example.com/report.pdf")
+
+        assert result.markdown.startswith("--- Page 1 ---\n\nNet income")
+        assert "download the file" in result.markdown
+
+    @pytest.mark.asyncio
+    async def test_an_unreadable_pdf_answers_in_place(self):
+        # DALTON-HOOK(heavy-compute-isolation): read_document reports both corrupt
+        # and timed-out PDFs as FAILED; PdfExtractor answers in place with
+        # parse_timeout=True instead of returning None into the HTML crawler.
+        from src.tools.web.inhouse.extractors.pdf import _PDF_PARSE_TIMEOUT_MESSAGE
+
         self._serving(lambda request: self._pdf(b"%PDF-fake"))
-        with patch(  # DALTON-HOOK(heavy-compute-isolation)
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(
-                primary_error=RuntimeError("parse error"),
-                fallback_error=RuntimeError("fallback error"),
-            ),
-        ):
-            result = await self.extractor.extract("https://example.com/report.pdf")
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_both_parsers_killed_at_budget_report_failure(self):
-        """Both parses terminated at the deadline: _extract_text says so via
-        PdfParseTimeout, and extract_bytes answers with the timeout wording —
-        never the scanned-PDF guess, and extract() (not None) keeps the bytes
-        away from the plain-web crawler."""
-        from src.tools.web.inhouse.extractors.pdf import (
-            PdfParseTimeout,
-            _PDF_PARSE_TIMEOUT_MESSAGE,
-        )
-
-        with patch(  # DALTON-HOOK(heavy-compute-isolation)
-            "src.tools.web.inhouse.extractors.pdf.run_in_heavy_subprocess",
-            _pdf_runner_double(timeout=True),
-        ):
-            with pytest.raises(PdfParseTimeout):
-                await PdfExtractor()._extract_text(b"%PDF-pathological")
-
-            out = await PdfExtractor().extract_bytes(
-                b"%PDF-pathological", url="https://example.com/huge.pdf"
-            )
-        assert isinstance(out, CrawlOutput)
-        assert out.markdown == _PDF_PARSE_TIMEOUT_MESSAGE
-        assert "扫描件" not in out.markdown
+        result = await self.extractor.extract("https://example.com/report.pdf")
+        assert isinstance(result, CrawlOutput)
+        assert result.parse_timeout is True
+        assert result.markdown == _PDF_PARSE_TIMEOUT_MESSAGE
 
     @pytest.mark.asyncio
     async def test_network_error(self):
@@ -498,11 +395,6 @@ class TestPdfExtract:
         self._serving(respond)
         with pytest.raises(ExtractorError, match="Failed to download PDF"):
             await self.extractor.extract("https://example.com/report.pdf")
-
-
-# ---------------------------------------------------------------------------
-# YouTube extract — mock-based
-# ---------------------------------------------------------------------------
 
 
 class TestYouTubeExtract:
@@ -608,11 +500,6 @@ class TestYouTubeExtract:
         result = await self.extractor.extract("https://youtube.com/channel/UCxxxx")
 
         assert result is None
-
-
-# ---------------------------------------------------------------------------
-# Twitter extract — mock-based
-# ---------------------------------------------------------------------------
 
 
 class TestTwitterExtract:

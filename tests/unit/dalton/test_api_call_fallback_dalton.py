@@ -279,7 +279,6 @@ async def test_anthropic_structured_output_uses_json_schema_only_for_claude_with
     from langchain_core.runnables import Runnable
     from langchain_openai import ChatOpenAI
     from src.dalton.llm.structured_output import structured_output_kwargs
-    from src.llms.api_call import parse_structured_output
 
     parsed = _Schema(description="ok", summary="done")
 
@@ -308,17 +307,7 @@ async def test_anthropic_structured_output_uses_json_schema_only_for_claude_with
         _Schema, include_raw=True, method="json_schema"
     )
 
-    # 2. claude-sonnet-4-5 with enabled thinking -> method="json_schema"
-    thinking_llm, thinking_runnable = _make_anthropic_double(
-        model="claude-sonnet-4-5",
-        thinking={"type": "enabled", "budget_tokens": 1024},
-    )
-    thinking_runnable.ainvoke.return_value = parsed
-    res_thinking = await parse_structured_output(thinking_llm, "raw text", _Schema)
-    assert res_thinking == parsed
-    thinking_llm.with_structured_output.assert_called_once_with(_Schema, method="json_schema")
-
-    # 3. DeepSeek on ChatAnthropic with thinking enabled -> {} (no method override)
+    # 2. DeepSeek on ChatAnthropic with thinking enabled -> {} (no method override)
     deepseek_llm, _ = _make_anthropic_double(
         model="deepseek-reasoner",
         thinking={"type": "enabled", "budget_tokens": 1024},

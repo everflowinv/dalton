@@ -60,6 +60,7 @@ from src.dalton.services.team_model_catalog.legacy_import import (
     run_startup_legacy_sync_import,
 )
 from src.dalton.services.team_model_catalog.service import (
+    _get_manifest_model_info,
     assert_model_not_retired_under_lock,
     resolve_chained_side_effect_target,
     restore_catalog_model,
@@ -359,14 +360,14 @@ class TestAuthModesAndRevisionCache:
 
         cat1 = asyncio.run(confirmed_catalog())
         assert cat1.revision == 1
-        assert cat1.model_config.get_model_info("openai", "gpt-test")["pricing"]["input"] == 2.0
+        assert _get_manifest_model_info(cat1.model_config, "openai", "gpt-test")["pricing"]["input"] == 2.0
 
         # Simulate another worker committing revision 2
         rev_state["rev"] = 2
         rev_state["price"] = 9.5
         cat2 = asyncio.run(confirmed_catalog())
         assert cat2.revision == 2
-        assert cat2.model_config.get_model_info("openai", "gpt-test")["pricing"]["input"] == 9.5
+        assert _get_manifest_model_info(cat2.model_config, "openai", "gpt-test")["pricing"]["input"] == 9.5
         invalidate_compiled_catalog_cache()
 
     def test_oauth_capability_disabled_strips_all_oauth_entries(self) -> None:
@@ -956,7 +957,7 @@ class TestNotionalPricingAndMergeSemantics:
         assert gpt["context"] == 128000
         assert gpt["display_name"] == "GPT Test Promoted"
         assert gpt["plain_language"] == 5
-        gpt_card = cat.model_config.get_model_info("openai", "gpt-test")
+        gpt_card = _get_manifest_model_info(cat.model_config, "openai", "gpt-test")
         assert gpt_card["pricing"]["input"] == 4.2
         assert gpt_card["pricing"]["output"] == 8.0
 

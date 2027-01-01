@@ -72,7 +72,7 @@ class _StubClient:
 
 
 class _FakeRedis:
-    """In-memory Redis stand-in supporting ``get``, ``set``, ``delete``, and ``delete_pattern``."""
+    """In-memory Redis stand-in supporting ``get``, ``set``, ``delete``, and ``scan_iter``."""
 
     def __init__(self) -> None:
         self.enabled = True
@@ -93,11 +93,10 @@ class _FakeRedis:
                 removed += 1
         return removed
 
-    async def delete_pattern(self, pattern: str) -> int:
-        matched = [k for k in list(self.kv) if fnmatch.fnmatchcase(k, pattern)]
-        for k in matched:
-            del self.kv[k]
-        return len(matched)
+    async def scan_iter(self, match: str | None = None):
+        for k in list(self.kv):
+            if match is None or fnmatch.fnmatchcase(k, match):
+                yield k
 
 
 def _patch_oauth_store(

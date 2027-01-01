@@ -38,9 +38,6 @@ const fitsStaged = (size: number, stagedBytes: number) =>
 const stagedBytesOf = (files: readonly FileAttachment[]) =>
   files.reduce((sum, f) => (!f.uploadWorkspaceKey && !f.uploadId ? sum + f.file.size : sum), 0);
 
-// A tile still waiting stages its file again before the server lets it go, unseen.
-export { RESTAGE_AFTER_MS };
-
 interface TrackedUpload {
   controller: AbortController;
   uploadId?: string;

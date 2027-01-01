@@ -33,8 +33,8 @@ from src.dalton.tools.knowledge_tools import _extract_run_identity
 from src.dalton.turn_origin import (
     is_unattended_automation_turn as _is_unattended_automation_turn,
 )
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     hitl_confirm,
 )
 

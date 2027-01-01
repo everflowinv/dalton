@@ -130,7 +130,8 @@ from src.dalton.services.user_integrations_oauth import (
     is_calendar_write_authorized,
 )
 from src.dalton.settings import get_deployment_timezone
-from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
+from langchain_core.tools import InjectedToolCallId
+from src.tools.secretary._commands import hitl_confirm
 
 logger = logging.getLogger(__name__)
 

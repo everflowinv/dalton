@@ -2432,15 +2432,15 @@ async def clear_cooldowns_on_probe_success(
         from src.utils.cache.redis_cache import get_cache_client
 
         cache = get_cache_client()
-        if not getattr(cache, "enabled", False):
-            return 0
-        del_pat = getattr(cache, "delete_pattern", None)
-        if not callable(del_pat):
+        client = getattr(cache, "client", None)
+        if not getattr(cache, "enabled", False) or client is None:
             return 0
 
         cleared = 0
         for pat in provider_cooldown_key_patterns(owner_user_id=owner, provider=prov):
-            cleared += int(await del_pat(pat) or 0)
+            async for key in client.scan_iter(match=pat):
+                await client.delete(key)
+                cleared += 1
         return cleared
     except Exception as exc:
         logger.debug(

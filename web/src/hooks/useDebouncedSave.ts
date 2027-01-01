@@ -95,10 +95,6 @@ export function useDebouncedSave(
     syncReloadHold();
   }, [delay, execute, syncReloadHold]);
 
-  const flush = useCallback(() => {
-    execute();
-  }, [execute]);
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -113,5 +109,5 @@ export function useDebouncedSave(
     };
   }, [syncReloadHold]);
 
-  return { trigger, flush, status };
+  return { trigger, flush: execute, status };
 }

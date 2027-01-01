@@ -60,7 +60,7 @@ from src.dalton.capabilities import (
 )
 from src.dalton.profile import resolve_profile
 from src.dalton.tools.knowledge_tools import _extract_run_identity
-from src.tools.secretary._commands import InjectedToolCallId
+from langchain_core.tools import InjectedToolCallId
 
 logger = logging.getLogger(__name__)
 

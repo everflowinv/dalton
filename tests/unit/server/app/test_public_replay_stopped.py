@@ -6,15 +6,11 @@ from the response row has to reach the shared stream too.
 
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, create_autospec, patch  # DALTON-HOOK(external-share-guard)
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
-from tests.conftest import create_test_app
-from tests.unit.server.services.history.replay_builders import replay_rows
+from tests.unit.server.services.history.replay_builders import parse_sse, replay_rows
 
 pytestmark = pytest.mark.asyncio
 
@@ -39,19 +35,6 @@ def _allow_legacy_share_fixtures_for_replay_stopped():
         create_autospec(share_access.shared_thread_allows_files, return_value=True),
     ):
         yield
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.public import router
-
-    app = create_test_app(router)
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
-
-
 async def _closes(client, metadata: dict) -> list[dict]:
     thread = {
         "conversation_thread_id": _THREAD_ID,
@@ -90,19 +73,15 @@ async def _closes(client, metadata: dict) -> list[dict]:
         assert resp.status_code == 200
         body = resp.text
 
-    closes = []
-    for block in body.split("\n\n"):
-        lines = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
-        if lines.get("event") != "message_chunk":
-            continue
-        data = json.loads(lines["data"])
-        if data.get("finish_reason") == "stopped":
-            closes.append(data)
-    return closes
+    return [
+        e["data"]
+        for e in parse_sse(body)
+        if e["event"] == "message_chunk" and e["data"].get("finish_reason") == "stopped"
+    ]
 
 
-async def test_a_user_stop_is_closed_on_the_shared_stream(client):
-    closes = await _closes(client, {"cancelled_by_user": True})
+async def test_a_user_stop_is_closed_on_the_shared_stream(public_client):
+    closes = await _closes(public_client, {"cancelled_by_user": True})
 
     assert closes == [
         {
@@ -115,7 +94,7 @@ async def test_a_user_stop_is_closed_on_the_shared_stream(client):
     ]
 
 
-async def test_a_system_cancel_gets_no_close(client):
-    closes = await _closes(client, {"cancelled_by_user": False})
+async def test_a_system_cancel_gets_no_close(public_client):
+    closes = await _closes(public_client, {"cancelled_by_user": False})
 
     assert closes == []

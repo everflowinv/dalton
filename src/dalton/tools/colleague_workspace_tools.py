@@ -48,8 +48,8 @@ from src.server.database.workspace import get_workspace, get_workspaces_for_user
 from src.server.services.thread_output import extract_text_from_thread
 from src.server.utils.pg_sanitize import normalize_uuid
 from src.tools.agent_messages.target import thread_ref
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     error_command,
     success_command,
     verify_thread_owner,

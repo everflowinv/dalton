@@ -1005,9 +1005,11 @@ class TestSeriesDisplayNamePrecedence:
         assert cfg["gemini-4-neon"]["display_name"] == "Gemini Neon"
         assert cfg["gemini-4-carbon"]["display_name"] == "Gemini Carbon"
         assert cfg["gemini-4-hydrogen"]["display_name"] == "Gemini Hydrogen"
-        assert compiled.model_config.get_model_info("gemini", "gemini-4-neon")["name"] == "Gemini Neon"
-        assert compiled.model_config.get_model_info("gemini", "gemini-4-carbon")["name"] == "Gemini Carbon"
-        assert compiled.model_config.get_model_info("gemini", "gemini-4-hydrogen")["name"] == "Gemini Hydrogen"
+        from src.dalton.services.team_model_catalog.service import _get_manifest_model_info
+
+        assert _get_manifest_model_info(compiled.model_config, "gemini", "gemini-4-neon")["name"] == "Gemini Neon"
+        assert _get_manifest_model_info(compiled.model_config, "gemini", "gemini-4-carbon")["name"] == "Gemini Carbon"
+        assert _get_manifest_model_info(compiled.model_config, "gemini", "gemini-4-hydrogen")["name"] == "Gemini Hydrogen"
 
         compiled_core = compile_catalog_from_payload(
             None,

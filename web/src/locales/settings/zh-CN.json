@@ -804,7 +804,6 @@
       "builtinGroupTitle": "内置技能",
       "builtinReadonlyBadge": "只读",
       "builtinRowNote": "随系统安装的内置技能，可供所有工作区使用。",
-      "viewAria": "查看技能 {{name}} 的内容",
       "deleteButton": "移除",
       "deleteConfirmTitle": "移除“{{name}}”？",
       "deleteConfirmDesc": "移除后，所有成员的计算机会在下次同步或开机时删掉该技能。如果某台计算机改过里面的文件，改过的版本会保留为该成员的已停用个人技能。",

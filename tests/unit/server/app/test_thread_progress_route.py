@@ -6,26 +6,14 @@ not see the thread."""
 from unittest.mock import AsyncMock, patch
 
 import pytest
-import pytest_asyncio
-from httpx import ASGITransport, AsyncClient
 
 from harness.agent.host import JobAddress
 from harness.core.sandbox.jobs.protocol import ProgressRecord
 from src.server.services.job_progress import registry, snapshot
-from tests.conftest import create_test_app
 from tests.unit.server.access_stub import owned_thread
 
 THREAD_ID = "11111111-1111-1111-1111-111111111111"
 CALLER = "test-user-123"  # create_test_app's auth override
-
-
-@pytest_asyncio.fixture
-async def client():
-    from src.server.app.threads import router as threads_router
-
-    app = create_test_app(threads_router)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
-        yield c
 
 
 def _followed(command_id, agent="main"):
@@ -41,7 +29,7 @@ def _followed(command_id, agent="main"):
 
 
 @pytest.mark.asyncio
-async def test_a_threads_progress_is_every_followed_job_with_its_slots(client):
+async def test_a_threads_progress_is_every_followed_job_with_its_slots(threads_client):
     followed = [_followed("bg-1"), _followed("bg-2", agent="task:abc")]
     kept = {"bg-1": [snapshot.Kept(ProgressRecord(done=2, total=5), at=990.0, first=980.0)]}
     with (
@@ -51,7 +39,7 @@ async def test_a_threads_progress_is_every_followed_job_with_its_slots(client):
         patch.object(registry, "thread_job_ids", new=AsyncMock(return_value={"bg-1", "bg-2"})),
         patch.object(snapshot.time, "time", return_value=1000.0),
     ):
-        r = await client.get(f"/api/v1/threads/{THREAD_ID}/progress")
+        r = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/progress")
     assert r.status_code == 200
     # bg-2 is followed but has written nothing yet.
     assert r.json() == {
@@ -71,19 +59,19 @@ async def test_a_threads_progress_is_every_followed_job_with_its_slots(client):
 
 
 @pytest.mark.asyncio
-async def test_someone_elses_threads_progress_is_refused_before_anything_is_read(client):
+async def test_someone_elses_threads_progress_is_refused_before_anything_is_read(threads_client):
     with (
         owned_thread("someone-else"),
         patch.object(registry, "thread_jobs", new=AsyncMock()) as jobs,
     ):
-        r = await client.get(f"/api/v1/threads/{THREAD_ID}/progress")
+        r = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/progress")
     assert r.status_code in (403, 404)
     jobs.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("unread", ["registry", "snapshot", "registry again"])
-async def test_a_progress_read_that_fails_is_503_never_no_jobs(client, unread):
+async def test_a_progress_read_that_fails_is_503_never_no_jobs(threads_client, unread):
     # An empty answer would end every job the page shows. Only the read named
     # fails, so each failure is the one that makes the 503.
     failing = AsyncMock(side_effect=registry.ProgressUnavailable("redis down"))
@@ -100,7 +88,7 @@ async def test_a_progress_read_that_fails_is_503_never_no_jobs(client, unread):
             new=failing if unread == "registry again" else AsyncMock(return_value={"bg-1"}),
         ),
     ):
-        r = await client.get(f"/api/v1/threads/{THREAD_ID}/progress")
+        r = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/progress")
     assert r.status_code == 503
 
 
@@ -116,7 +104,7 @@ def test_the_progress_reads_schema_names_every_record_field():
 # DALTON-HOOK(colleague-dispatch): GET /threads/{id}/progress follows existing Dalton thread read permissions
 @pytest.mark.asyncio
 async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
-    client, monkeypatch: pytest.MonkeyPatch
+    threads_client, monkeypatch: pytest.MonkeyPatch
 ):
     from unittest.mock import create_autospec
 
@@ -205,7 +193,7 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
     )
     monkeypatch.setattr(snapshot.time, "time", lambda: 1000.0)
 
-    r = await client.get(f"/api/v1/threads/{THREAD_ID}/progress")
+    r = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/progress")
     assert r.status_code == 200
     assert r.json() == {
         "jobs": [
@@ -223,7 +211,7 @@ async def test_colleague_with_workspace_read_only_access_reads_threads_progress(
 
 @pytest.mark.asyncio
 async def test_unauthorized_user_is_refused_threads_progress_under_dalton_sharing(
-    client, monkeypatch: pytest.MonkeyPatch
+    threads_client, monkeypatch: pytest.MonkeyPatch
 ):
     from unittest.mock import create_autospec
 
@@ -295,6 +283,6 @@ async def test_unauthorized_user_is_refused_threads_progress_under_dalton_sharin
     )
     monkeypatch.setattr(registry, "thread_jobs", jobs_stub)
 
-    r = await client.get(f"/api/v1/threads/{THREAD_ID}/progress")
+    r = await threads_client.get(f"/api/v1/threads/{THREAD_ID}/progress")
     assert r.status_code == 404
     jobs_stub.assert_not_awaited()

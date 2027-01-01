@@ -514,11 +514,9 @@ async def _fetch_market_data_impl(
     period: str,
     limit: int,
 ) -> dict[str, Any]:
-    from src.tools.market_data.implementations import (
-        fetch_daily_prices,
-        fetch_market_overview,
-        fetch_quote,
-    )
+    from src.tools.market_data.market_overview import fetch_market_overview
+    from src.tools.market_data.prices import fetch_daily_prices
+    from src.tools.market_data.quotes import fetch_quote
 
     cfg = {"configurable": {"user_id": user_id}}
     clean_symbols = [
@@ -625,7 +623,7 @@ async def _fetch_financials_impl(
     limit: int,
 ) -> dict[str, Any]:
     from src.data_client.registry import get_financial_data_provider
-    from src.tools.market_data.implementations import fetch_company_overview_data
+    from src.tools.market_data.company import fetch_company_overview_data
 
     clean_symbol = str(symbol or "").strip().upper()
     if not clean_symbol:

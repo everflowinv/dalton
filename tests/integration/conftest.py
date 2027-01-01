@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import functools
 import os
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +29,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
 from harness.core.sandbox.runtime import SandboxHostUnavailableError
+from tests.integration.migration_support import build_db_uri, scratch  # noqa: F401 - scratch is a fixture
 
 
 # ---------------------------------------------------------------------------
@@ -323,17 +325,47 @@ async def _reset_fmp_singleton():
     await close_fmp_client()
 
 
-@pytest_asyncio.fixture(autouse=True)
-async def _reset_langalpha_data_singleton():
-    """Close and reset the LangAlpha Data httpx client after each test."""
-    yield
+# ---------------------------------------------------------------------------
+# Redis and encryption fixtures
+# ---------------------------------------------------------------------------
+
+
+async def connect_test_redis(max_connections: int = 10):
+    """A connected client on the Redis at ``REDIS_URL``; skips when there is none."""
+    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    if not redis_url.startswith("redis://"):
+        pytest.skip("REDIS_URL not set to a real Redis instance")
+
+    from src.utils.cache.redis_cache import RedisCacheClient
+
+    client = RedisCacheClient(url=redis_url, max_connections=max_connections)
     try:
-        import plugins.langalpha_market_data.price_data_mcp_server as mod
-        if hasattr(mod, "_langalpha_data_http") and mod._langalpha_data_http is not None:
-            await mod._langalpha_data_http.aclose()
-            mod._langalpha_data_http = None
-    except (ImportError, AttributeError):
-        pass
+        await client.connect()
+    except Exception as exc:
+        pytest.skip(f"Redis is not reachable at REDIS_URL: {exc}")
+    if not client.enabled or not client.client:
+        pytest.skip("Redis client did not initialize")
+    return client
+
+
+@pytest_asyncio.fixture
+async def prefixed_cache():
+    """The Redis cache and a key prefix of the test's own, deleted afterwards."""
+    client = await connect_test_redis(max_connections=4)
+    prefix = f"test-cache:{uuid.uuid4().hex}"
+    yield client, prefix
+    keys = [k async for k in client.client.scan_iter(match=f"{prefix}*")]
+    if keys:
+        await client.client.delete(*keys)
+    await client.disconnect()
+
+
+@pytest.fixture
+def byok_key():
+    """A test key for pgcrypto. ``patch.dict``, so a test's own
+    ``monkeypatch.undo()`` leaves it in place."""
+    with patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": "test-byok-encryption-key-32char!"}):
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -393,71 +425,6 @@ _ALL_TABLES = [
 _TRUNCATE_ALL = f"TRUNCATE TABLE {', '.join(_ALL_TABLES)} CASCADE"
 
 
-def _validate_test_db_dsn(dsn: str, *, source: str) -> str:
-    """Validate effective libpq dbname via conninfo_to_dict() before returning any test URI."""
-    from psycopg.conninfo import conninfo_to_dict
-
-    try:
-        conn_params = conninfo_to_dict(dsn)
-    except Exception as exc:
-        raise RuntimeError(
-            f"Refusing to run integration DB tests with invalid DSN from {source}: {exc}"
-        ) from exc
-    if conn_params.get("service"):
-        raise RuntimeError(
-            f"Refusing to run integration DB tests with libpq service={conn_params.get('service')!r} from {source}"
-        )
-    db_name = str(conn_params.get("dbname") or "").strip()
-    if not db_name or not db_name.endswith("_test"):
-        raise RuntimeError(
-            f"Refusing to run integration DB setup against non-test database: {db_name!r} "
-            f"from {source} (must end with '_test')"
-        )
-    return dsn
-
-
-def _build_db_uri() -> str:
-    """Build PostgreSQL connection string from explicit env vars.
-
-    Uses TEST_DB_* env vars (or explicit DSN) so the app's .env (which sets
-    DB_HOST to host.docker.internal for Docker networking) does not bleed into
-    tests and so integration tests never silently fall back to localhost:5432.
-    """
-    # DALTON-HOOK(budget): require explicit test DB DSN or TEST_DB_HOST/PORT/NAME; refuse localhost:5432 fallback.
-    for dsn_var in ("TEST_DB_DSN", "DALTON_TEST_DB_DSN", "TEST_DATABASE_URL"):
-        dsn_val = (os.getenv(dsn_var) or "").strip()
-        if dsn_val:
-            return _validate_test_db_dsn(dsn_val, source=dsn_var)
-
-    host = (os.getenv("TEST_DB_HOST") or "").strip()
-    port = (os.getenv("TEST_DB_PORT") or "").strip()
-    name = (os.getenv("TEST_DB_NAME") or "").strip().lstrip("/")
-    missing = [
-        k
-        for k, v in (
-            ("TEST_DB_HOST", host),
-            ("TEST_DB_PORT", port),
-            ("TEST_DB_NAME", name),
-        )
-        if not v
-    ]
-    if missing:
-        raise RuntimeError(
-            "Refusing to run integration DB tests without explicit TEST_DB_HOST / "
-            "TEST_DB_PORT / TEST_DB_NAME (or TEST_DB_DSN / DALTON_TEST_DB_DSN / "
-            f"TEST_DATABASE_URL). Missing: {', '.join(missing)}. "
-            "Falling back to localhost:5432 is disabled to protect local/production PostgreSQL."
-        )
-    user = os.getenv("TEST_DB_USER", "postgres")
-    password = os.getenv("TEST_DB_PASSWORD", "postgres")
-    # Deliberately not DB_SSLMODE — reading it would let a production-shaped .env
-    # dictate test TLS policy, which is what TEST_DB_* exists to prevent.
-    sslmode = os.getenv("TEST_DB_SSLMODE", "prefer")
-    # DALTON-HOOK(budget): validate constructed test URI via conninfo_to_dict() before returning.
-    uri = f"postgresql://{user}:{password}@{host}:{port}/{name}?sslmode={sslmode}"
-    return _validate_test_db_dsn(uri, source="TEST_DB_NAME")
-
-
 async def _run_alembic_upgrade(db_uri: str) -> None:
     """Run every migration chain against the given database URI: the base's,
     then each pack's, as ``python -m src.packs.migrate upgrade`` does, so the
@@ -484,7 +451,7 @@ async def _run_alembic_upgrade(db_uri: str) -> None:
 @pytest.fixture(scope="session")
 def test_db_uri() -> str:
     """Build and return the test database URI."""
-    return _build_db_uri()
+    return build_db_uri()
 
 
 @pytest_asyncio.fixture(scope="session")
@@ -734,6 +701,27 @@ async def seed_workspace(seed_user, patched_get_db_connection):
         status="running",
     )
     return ws
+
+
+@pytest.fixture
+def app_row_connection(patched_get_db_connection):
+    """A ``get_db_connection`` handing out tuple rows, as the app's pool does;
+    the test pool's dict rows would hide a read by name. A test patches it over
+    the module under test."""
+    from contextlib import asynccontextmanager
+
+    from psycopg.rows import tuple_row
+
+    @asynccontextmanager
+    async def connection(conn=None):
+        async with patched_get_db_connection(conn) as owned:
+            owned.row_factory = tuple_row
+            try:
+                yield owned
+            finally:
+                owned.row_factory = dict_row
+
+    return connection
 
 
 @pytest.fixture

@@ -220,5 +220,3 @@ export function useCustomProviderForm() {
     probeHint,
   };
 }
-
-export type CustomProviderFormState = ReturnType<typeof useCustomProviderForm>;

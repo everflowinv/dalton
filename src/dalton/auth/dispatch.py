@@ -985,19 +985,6 @@ async def dispatch_oss_optional_user_id(
     raise HTTPException(status_code=503, detail="Invalid DALTON_AUTH_MODE configuration")
 
 
-async def dispatch_oss_jwt_user_id(
-    credentials: HTTPAuthorizationCredentials | None,
-    *,
-    local_dev_user_id: str,
-    request: Request | None = None,
-) -> str:
-    """Resolve user_id for ``jwt_bearer.verify_jwt_token`` in ``HOST_MODE == 'oss'``."""
-    info = await dispatch_oss_auth_info(
-        credentials, local_dev_user_id=local_dev_user_id, request=request
-    )
-    return info.user_id
-
-
 async def dispatch_oss_auth_info(
     credentials: HTTPAuthorizationCredentials | None,
     *,

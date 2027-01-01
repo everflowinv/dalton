@@ -28,6 +28,7 @@ import {
 } from '@/pages/ChatAgent/utils/api';
 import { buildBulkActions } from '../../utils/bulkActions';
 import { matchesFilter } from '../../utils/groupOrigins';
+import { capitalizeFirst } from '../../utils/sentence';
 import { pluginMark } from '../../utils/pluginSurface';
 import { NEW_SUBAGENT_PARAM, withDetail } from '../../utils/detailParam';
 import { useAddIntent } from '../../hooks/useAddIntent';
@@ -52,7 +53,6 @@ import { sourceLabel } from '../pluginsPage/pluginStatus';
 import { SubagentDetail } from './SubagentDetail';
 import { SubagentNew } from './SubagentNew';
 import {
-  capitalize,
   fieldsPhrase,
   isCustom,
   isOrphan,
@@ -348,7 +348,6 @@ function SubagentListCell({
   resetFields: string | null;
 }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const orphan = isOrphan(view);
   const custom = isCustom(view);
   const on = view.enabled && !orphan;
@@ -374,8 +373,8 @@ function SubagentListCell({
     <span className="sa-meta">
       {problem ? (
         <>
-          <StatusDot tone="attn" />
-          <span className="sa-attn">{capitalize(problemText(t, problem, providerName), locale)}</span>
+          <StatusDot />
+          <span className="sa-attn">{capitalizeFirst(problemText(t, problem, providerName))}</span>
         </>
       ) : (
         <span className="pp-cell-meta">{modelParts.join(' · ')}</span>

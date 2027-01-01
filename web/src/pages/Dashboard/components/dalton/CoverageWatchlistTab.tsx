@@ -12,7 +12,7 @@ import { AnimatePresence, motion } from '@/lib/framer';
 import { TWEEN } from '@/lib/motion';
 import { TickerLabel } from '@/components/TickerLogo';
 import { ListingText } from '@/packs/finance/dalton/ListingText';
-import { ContextMenuGroup, ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
+import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useSheetSwipeHold } from '@/lib/dalton/sheetSwipeHold';
 import { useToast } from '@/components/ui/use-toast';
@@ -733,20 +733,18 @@ export function useQuickAddToCoverage(coverage: UseCoverageWatchlistDataResult) 
       if (!isDaltonBuild || !symbol) return null;
       return (
         <>
-          <ContextMenuGroup>
-            {WATCHLIST_TIERS.map((tier) => (
-              <ContextMenuItem
-                key={tier}
-                data-testid={`quick-add-coverage-${symbol.toUpperCase()}-${tier}`}
-                onSelect={() => void handleAdd(symbol, tier)}
-              >
-                <BookmarkPlus className="h-3.5 w-3.5" />
-                {t('dashboard:widgets.portfolioWatchlist.addToCoverageTier', {
-                  tier: t(TIER_I18N_KEY[tier]),
-                })}
-              </ContextMenuItem>
-            ))}
-          </ContextMenuGroup>
+          {WATCHLIST_TIERS.map((tier) => (
+            <ContextMenuItem
+              key={tier}
+              data-testid={`quick-add-coverage-${symbol.toUpperCase()}-${tier}`}
+              onSelect={() => void handleAdd(symbol, tier)}
+            >
+              <BookmarkPlus className="h-3.5 w-3.5" />
+              {t('dashboard:widgets.portfolioWatchlist.addToCoverageTier', {
+                tier: t(TIER_I18N_KEY[tier]),
+              })}
+            </ContextMenuItem>
+          ))}
           {withSeparator && <ContextMenuSeparator />}
         </>
       );

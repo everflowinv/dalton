@@ -2529,7 +2529,6 @@ dependencies = [
     { name = "html-to-markdown" },
     { name = "httpx", extra = ["http2"] },
     { name = "jinja2" },
-    { name = "json-repair" },
     { name = "jsonschema" },
     { name = "langalpha-chartkit" },
     { name = "langalpha-edgar-engine" },
@@ -2553,12 +2552,12 @@ dependencies = [
     { name = "openpyxl" },
     { name = "opentelemetry-api" },
     { name = "pandas" },
-    { name = "pdfplumber" },
     { name = "playwright" },
     { name = "plotly" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "pypdf" },
+    { name = "pypdfium2" },
     { name = "python-dotenv" },
     { name = "pywebpush" },
     { name = "quickjs-rs" },
@@ -2653,7 +2652,6 @@ requires-dist = [
     { name = "html-to-markdown", specifier = ">=3.5.0" },
     { name = "httpx", extras = ["http2"], specifier = ">=0.28.1" },
     { name = "jinja2", specifier = ">=3.1.3" },
-    { name = "json-repair", specifier = ">=0.7.0" },
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "langalpha-chartkit", editable = "libs/chartkit" },
     { name = "langalpha-edgar-engine", editable = "libs/edgar-engine" },
@@ -2685,13 +2683,13 @@ requires-dist = [
     { name = "opentelemetry-instrumentation-redis", marker = "extra == 'observability'", specifier = ">=0.62b1" },
     { name = "opentelemetry-sdk", marker = "extra == 'observability'", specifier = ">=1.41.1" },
     { name = "pandas", specifier = ">=2.2.3" },
-    { name = "pdfplumber", specifier = ">=0.10.0" },
     { name = "playwright" },
     { name = "playwright", marker = "extra == 'pdf'", specifier = ">=1.49" },
     { name = "plotly" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2.9" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.13" },
     { name = "pypdf", specifier = ">=4.0.0" },
+    { name = "pypdfium2", specifier = ">=5.8.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.0.1" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=1.3.0" },
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=4.1.0" },
@@ -4274,33 +4272,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/be/44/ed13eccdd0519eff265f44b670d46fbb0ec813e2274932dc1c0e48520f7d/patsy-1.0.2.tar.gz", hash = "sha256:cdc995455f6233e90e22de72c37fcadb344e7586fb83f06696f54d92f8ce74c0", size = 399942, upload_time = "2025-10-20T16:17:37.535Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/70/ba4b949bdc0490ab78d545459acd7702b211dfccf7eb89bbc1060f52818d/patsy-1.0.2-py2.py3-none-any.whl", hash = "sha256:37bfddbc58fcf0362febb5f54f10743f8b21dd2aa73dec7e7ef59d1b02ae668a", size = 233301, upload_time = "2025-10-20T16:17:36.563Z" },
-]
-
-[[package]]
-name = "pdfminer-six"
-version = "20251230"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "charset-normalizer" },
-    { name = "cryptography" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/46/9a/d79d8fa6d47a0338846bb558b39b9963b8eb2dfedec61867c138c1b17eeb/pdfminer_six-20251230.tar.gz", hash = "sha256:e8f68a14c57e00c2d7276d26519ea64be1b48f91db1cdc776faa80528ca06c1e", size = 8511285, upload_time = "2025-12-30T15:49:13.104Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/d7/b288ea32deb752a09aab73c75e1e7572ab2a2b56c3124a5d1eb24c62ceb3/pdfminer_six-20251230-py3-none-any.whl", hash = "sha256:9ff2e3466a7dfc6de6fd779478850b6b7c2d9e9405aa2a5869376a822771f485", size = 6591909, upload_time = "2025-12-30T15:49:10.76Z" },
-]
-
-[[package]]
-name = "pdfplumber"
-version = "0.11.9"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pdfminer-six" },
-    { name = "pillow" },
-    { name = "pypdfium2" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/38/37/9ca3519e92a8434eb93be570b131476cc0a4e840bb39c62ddb7813a39d53/pdfplumber-0.11.9.tar.gz", hash = "sha256:481224b678b2bbdbf376e2c39bf914144eef7c3d301b4a28eebf0f7f6109d6dc", size = 102768, upload_time = "2026-01-05T08:10:29.072Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/c8/cdbc975f5b634e249cfa6597e37c50f3078412474f21c015e508bfbfe3c3/pdfplumber-0.11.9-py3-none-any.whl", hash = "sha256:33ec5580959ba524e9100138746e090879504c42955df1b8a997604dd326c443", size = 60045, upload_time = "2026-01-05T08:10:27.512Z" },
 ]
 
 [[package]]

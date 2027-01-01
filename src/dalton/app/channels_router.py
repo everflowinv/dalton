@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlparse
 from uuid import UUID
 
@@ -55,7 +55,17 @@ from src.dalton.database import weixin_multi_account as wx_db
 from src.dalton.database.weixin_multi_account import StaleGatewayEpochError
 from src.dalton import channel_action_tokens as cat_svc
 from src.dalton.settings import redact_weixin_secrets
-from src.server.utils.api import CurrentUserId, ServiceUserId
+from src.server.utils.api import CurrentUserId, admit_caller, get_service_user_id_any_state
+
+
+async def _service_user_id(request: Request) -> str:
+    """Resolve service-token user ID and enforce account admission."""
+    uid = await get_service_user_id_any_state(request)
+    await admit_caller(request, uid)
+    return uid
+
+
+ServiceUserId = Annotated[str, Depends(_service_user_id)]
 
 logger = logging.getLogger(__name__)
 

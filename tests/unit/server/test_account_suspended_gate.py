@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, WebSocketException
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
 from tests.unit.packs.deployment import runs
+from tests.unit.server.test_account_suspended_work import _account as _owner
 from src.server.auth.jwt_bearer import AuthInfo, get_current_auth_info
 from src.server.dependencies.principal import ReadPrincipal, _drive_principal, get_principal
 from src.server.services.account import ACCOUNT_SUSPENDED, Standing
@@ -25,7 +26,6 @@ from src.server.utils.api import (
     CurrentUserId,
     OptionalUserId,
     PageViewer,
-    ServiceUserId,
     StampThreadAuth,
 )
 
@@ -43,13 +43,13 @@ MESSAGE = (
 def _gated() -> set:
     from src.dalton import share_media  # DALTON-HOOK(share-redaction)
     from src.dalton.app import router as dalton_router  # DALTON-HOOK(invite-signup)
+    from src.dalton.app import channels_router  # DALTON-HOOK(dalton-notify)
     from src.dalton.app import transcriptions  # DALTON-HOOK(dalton-auth)
     from src.dalton.deployment_credentials import auth as deployment_auth  # DALTON-HOOK(deployment-credentials)
     from src.server.app import drive_mount, finder, livefs
 
     return {
         api.get_current_user_id,
-        api.get_service_user_id,
         api.get_optional_user_id,
         api.get_viewer,
         api.get_stamp_auth,
@@ -66,6 +66,8 @@ def _gated() -> set:
         deployment_auth.require_deployment_admin_session,
         # DALTON-HOOK(invite-signup): delegates strictly to require_deployment_admin_session or get_current_user_id.
         dalton_router._resolve_invite_creator_user_id,
+        # DALTON-HOOK(dalton-notify): service-token routes resolve the user, then call admit_caller.
+        channels_router._service_user_id,
     }
 
 
@@ -346,10 +348,6 @@ def _app() -> FastAPI:
     async def session(user_id: CurrentUserId):
         return {"user": user_id}
 
-    @app.get("/service")
-    async def service(user_id: ServiceUserId):
-        return {"user": user_id}
-
     @app.get("/optional")
     async def optional(user_id: OptionalUserId):
         return {"user": user_id}
@@ -405,7 +403,6 @@ def _refused(resp):
     [
         ("/session", SESSION),
         ("/session", SERVICE),
-        ("/service", SERVICE),
         ("/optional", SESSION),
         ("/optional", SERVICE),
         ("/stamp", SESSION),
@@ -502,8 +499,10 @@ async def test_with_the_flag_off_the_gate_reads_nothing():
     with stack, patch(
         "src.server.services.membership.share_membership_read"
     ) as shared:
-        for path in ("/session", "/principal", "/optional", "/stamp", "/service"):
-            headers = SERVICE if path == "/service" else SESSION
+        for path, headers in (
+            ("/session", SESSION), ("/session", SERVICE), ("/principal", SESSION),
+            ("/optional", SESSION), ("/stamp", SESSION),
+        ):
             assert (await _get(path, headers)).status_code == 200
     read.assert_not_awaited()
     shared.assert_not_called()
@@ -671,8 +670,6 @@ async def test_with_teams_off_a_request_opens_no_read_scope_and_marks_nothing(do
 
 @pytest.mark.asyncio
 async def test_with_teams_off_admit_caller_touches_no_request_state():
-    from types import SimpleNamespace
-
     from src.server.utils.api import admit_caller
 
     scope: dict = {}
@@ -703,15 +700,6 @@ async def test_with_teams_off_the_gate_costs_nothing():
 
 
 # --- the owner's grants -----------------------------------------------------------
-
-
-def _owner(account, *, door=True):
-    stack = ExitStack()
-    stack.enter_context(patch("src.server.services.membership.teams_door_open", return_value=door))
-    read = stack.enter_context(
-        patch(f"{ACCOUNT}.read_standing", AsyncMock(return_value=Standing(account, account) if door else Standing(None, None)))
-    )
-    return stack, read
 
 
 @pytest.fixture

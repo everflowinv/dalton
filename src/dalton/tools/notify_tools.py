@@ -48,8 +48,8 @@ from src.dalton.tools.knowledge_tools import _extract_run_identity
 from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.llms.preferences import TuningError
 from src.server.database import automation as auto_db
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     decline_command,
     error_command,
     hitl_confirm,

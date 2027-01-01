@@ -7,6 +7,8 @@ cannot bypass URL-path checks and hit a non-test database.
 
 from __future__ import annotations
 
+import os
+
 from psycopg.conninfo import conninfo_to_dict
 
 ALL_DALTON_DSN_ENV_VARS: tuple[str, ...] = (
@@ -48,3 +50,46 @@ def extract_effective_test_db_name(dsn: str, *, source: str = "DSN") -> str:
             f"from {source} (must end with '_test')"
         )
     return db_name
+
+
+def build_guarded_test_db_uri() -> str:
+    """Build PostgreSQL connection string from explicit env vars, never falling back to localhost:5432."""
+    for dsn_var in ("TEST_DB_DSN", "DALTON_TEST_DB_DSN", "TEST_DATABASE_URL"):
+        dsn_val = (os.getenv(dsn_var) or "").strip()
+        if dsn_val:
+            try:
+                extract_effective_test_db_name(dsn_val, source=dsn_var)
+            except ValueError as exc:
+                raise RuntimeError(str(exc)) from exc
+            return dsn_val
+
+    host = (os.getenv("TEST_DB_HOST") or "").strip()
+    port = (os.getenv("TEST_DB_PORT") or "").strip()
+    name = (os.getenv("TEST_DB_NAME") or "").strip().lstrip("/")
+    missing = [
+        k
+        for k, v in (
+            ("TEST_DB_HOST", host),
+            ("TEST_DB_PORT", port),
+            ("TEST_DB_NAME", name),
+        )
+        if not v
+    ]
+    if missing:
+        raise RuntimeError(
+            "Refusing to run integration DB tests without explicit TEST_DB_HOST / "
+            "TEST_DB_PORT / TEST_DB_NAME (or TEST_DB_DSN / DALTON_TEST_DB_DSN / "
+            f"TEST_DATABASE_URL). Missing: {', '.join(missing)}. "
+            "Falling back to localhost:5432 is disabled to protect local/production PostgreSQL."
+        )
+    user = os.getenv("TEST_DB_USER", "postgres")
+    password = os.getenv("TEST_DB_PASSWORD", "postgres")
+    # Deliberately not DB_SSLMODE — reading it would let a production-shaped .env
+    # dictate test TLS policy, which is what TEST_DB_* exists to prevent.
+    sslmode = os.getenv("TEST_DB_SSLMODE", "prefer")
+    uri = f"postgresql://{user}:{password}@{host}:{port}/{name}?sslmode={sslmode}"
+    try:
+        extract_effective_test_db_name(uri, source="TEST_DB_NAME")
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    return uri

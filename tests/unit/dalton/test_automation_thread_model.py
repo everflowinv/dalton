@@ -901,7 +901,6 @@ def _make_ptc_agent_config(model_name: str):
     cfg.get_llm_client.return_value = client
     cfg.user_skill_dir = None
     cfg.disabled_skills = ()
-    cfg.llm_definition = None
     cfg.claude_code_admitted = None
     cfg.claude_code = False
     cfg.turn_cli_available = False

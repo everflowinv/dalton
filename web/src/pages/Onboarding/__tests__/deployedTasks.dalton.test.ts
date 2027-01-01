@@ -18,8 +18,9 @@ describe('Dalton getting-started tasks', () => {
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
-    const { DEPLOYED_TASKS } = await import('../registry');
-    expect(DEPLOYED_TASKS.map((t) => t.id)).toEqual([
+    const { deployedTasksFor } = await import('../registry');
+    const deployedTasks = deployedTasksFor();
+    expect(deployedTasks.map((t) => t.id)).toEqual([
       'dashboard',
       'market',
       'profile',
@@ -28,7 +29,7 @@ describe('Dalton getting-started tasks', () => {
       'models',
       'desktopApp',
     ]);
-    const task = DEPLOYED_TASKS.find((t) => t.id === 'desktopApp');
+    const task = deployedTasks.find((t) => t.id === 'desktopApp');
     expect(task).toMatchObject({ to: '/download', external: true, titleKey: 'sidebar.downloadApps' });
     expect(task?.doneWhen).toBeUndefined();
   });
@@ -39,8 +40,8 @@ describe('Dalton getting-started tasks', () => {
     vi.stubEnv('VITE_DOWNLOAD_URL', '');
     vi.resetModules();
 
-    const { DEPLOYED_TASKS } = await import('../registry');
-    expect(DEPLOYED_TASKS.some((t) => t.id === 'desktopApp')).toBe(false);
+    const { deployedTasksFor } = await import('../registry');
+    expect(deployedTasksFor().some((t) => t.id === 'desktopApp')).toBe(false);
   });
 
   it('skips rendering null-destination tasks', async () => {
@@ -83,27 +84,28 @@ describe('Dalton getting-started tasks', () => {
     vi.doMock('@/lib/desktop', () => ({ isDesktopShell: () => true }));
     vi.resetModules();
 
-    const { DEPLOYED_TASKS: daltonDeployed } = await import('../registry');
+    const { deployedTasksFor } = await import('../registry');
+    const daltonDeployed = deployedTasksFor();
     expect(daltonDeployed.some((t) => t.id === 'desktopApp')).toBe(false);
     expect(daltonDeployed.some((t) => t.id === 'remoteControl')).toBe(false);
     expect(daltonDeployed.some((t) => t.id === 'integrations')).toBe(false);
   });
 
   // DALTON-HOOK(onboarding-tasks): chat intro hides the Mac remote-control workspace step under Dalton
-  it('hides the Mac remote-control workspace step from DEPLOYED_INTROS in Dalton build', async () => {
+  it('hides the Mac remote-control workspace step from deployedIntrosFor in Dalton build', async () => {
     vi.stubEnv('VITE_HOST_MODE', 'oss');
     vi.stubEnv('VITE_BRAND_MARK', 'everflow');
     vi.resetModules();
 
-    const { DEPLOYED_INTROS: daltonIntros } = await import('../registry');
-    const chatSteps = daltonIntros.find((i) => i.id === 'chat')?.steps.map((s) => s.id) ?? [];
+    const { deployedIntrosFor: daltonIntrosFor } = await import('../registry');
+    const chatSteps = daltonIntrosFor().find((i) => i.id === 'chat')?.steps.map((s) => s.id) ?? [];
     expect(chatSteps).not.toContain('workspace');
 
     vi.stubEnv('VITE_BRAND_MARK', 'langalpha');
     vi.resetModules();
 
-    const { DEPLOYED_INTROS: upstreamIntros } = await import('../registry');
-    const upstreamChatSteps = upstreamIntros.find((i) => i.id === 'chat')?.steps.map((s) => s.id) ?? [];
+    const { deployedIntrosFor: upstreamIntrosFor } = await import('../registry');
+    const upstreamChatSteps = upstreamIntrosFor().find((i) => i.id === 'chat')?.steps.map((s) => s.id) ?? [];
     expect(upstreamChatSteps).toContain('workspace');
   });
 });

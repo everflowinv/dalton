@@ -47,8 +47,6 @@ export interface PaletteOpenOptions {
 
 interface CommandPaletteControls {
   open: (start?: PaletteStart, options?: PaletteOpenOptions) => void;
-  close: () => void;
-  isOpen: boolean;
   /** Fetches the palette's code ahead of the first open, for a pointer resting on its button. */
   preload: () => void;
 }
@@ -71,7 +69,7 @@ function opensPalette(e: KeyboardEvent, os: ClientOs): boolean {
 }
 
 /**
- * The command palette's host: the global ⌘K shortcut, and the open state any
+ * The command palette's host: the global ⌘K shortcut, and the opening any
  * surface (the sidebar's search row) can reach through `useCommandPalette`.
  * Mounted once inside the router, beside the app's shell.
  */
@@ -216,7 +214,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [close, setOpen]);
 
-  const value = useMemo(() => ({ open, close, isOpen, preload }), [open, close, isOpen, preload]);
+  const value = useMemo(() => ({ open, preload }), [open, preload]);
 
   return (
     <CommandPaletteContext.Provider value={value}>

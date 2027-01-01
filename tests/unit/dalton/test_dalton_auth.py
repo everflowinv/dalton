@@ -34,7 +34,6 @@ from src.server.auth.jwt_bearer import (
     AuthInfo,
     _decode_token,
     get_current_auth_info,
-    verify_jwt_token,
     warm_jwks,
 )
 from src.server.auth.ws_auth import authenticate_websocket
@@ -156,7 +155,6 @@ class TestSwitchOffPreservesOssBehavior:
             headers={"Host": "localhost:8000"}, client=("127.0.0.1", 54322)
         )
 
-        assert await verify_jwt_token(request=req, credentials=None) == LOCAL_DEV_USER_ID
         auth_info = await get_current_auth_info(request=req, credentials=None)
         assert auth_info.user_id == LOCAL_DEV_USER_ID
         assert await get_current_user_id(request=req, credentials=None) == LOCAL_DEV_USER_ID
@@ -171,7 +169,7 @@ class TestSwitchOffPreservesOssBehavior:
             headers={"Host": "app.example.com"}, client=("203.0.113.10", 54322)
         )
         with pytest.raises(HTTPException) as exc_remote:
-            await verify_jwt_token(request=remote_req, credentials=None)
+            await get_current_auth_info(request=remote_req, credentials=None)
         assert exc_remote.value.status_code == 401
         with pytest.raises(HTTPException) as exc_remote_uid:
             await get_current_user_id(request=remote_req, credentials=None)
@@ -289,10 +287,6 @@ class TestSwitchOnDaltonSupabaseAuth:
         with pytest.raises(HTTPException) as exc_info:
             await get_current_user_id(request=req, credentials=None)
         assert exc_info.value.status_code == 401
-
-        with pytest.raises(HTTPException) as exc_info2:
-            await verify_jwt_token(request=req, credentials=None)
-        assert exc_info2.value.status_code == 401
 
         with pytest.raises(HTTPException) as exc_info3:
             await get_current_auth_info(request=req, credentials=None)
@@ -422,7 +416,6 @@ class TestSwitchOnDaltonSupabaseAuth:
 
         assert await get_current_user_id(request=req, credentials=creds) == "user-uuid-42"
         assert await get_optional_user_id(request=req, credentials=creds) == "user-uuid-42"
-        assert await verify_jwt_token(request=req, credentials=creds) == "user-uuid-42"
         info = await get_current_auth_info(request=req, credentials=creds)
         assert info.user_id == "user-uuid-42"
         assert getattr(info, "email", None) == "analyst1@dalton.org"
@@ -723,7 +716,6 @@ class TestSwitchOnDaltonSupabaseAuth:
         for call in (
             lambda: get_current_user_id(request=req, credentials=None),
             lambda: get_optional_user_id(request=req, credentials=creds),
-            lambda: verify_jwt_token(request=req, credentials=None),
             lambda: get_current_auth_info(request=req, credentials=None),
         ):
             with pytest.raises(HTTPException) as exc_info:

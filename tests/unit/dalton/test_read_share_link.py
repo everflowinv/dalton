@@ -1090,12 +1090,12 @@ async def test_foreign_share_url_refused_by_secretary_and_pdf_uses_child_and_cap
     assert f"https://app.example.com/a/{CODE}" in text
     read_bytes_spy.assert_not_awaited()
 
-    # PDF extraction runs through drive_extract._run_child subprocess helper.
+    # PDF extraction runs through document_text.read_document subprocess helper.
     run_child_spy = create_autospec(
-        slr.drive_extract._run_child,
-        return_value=(slr.drive_extract_child.OK, "PDF extracted body", False),
+        slr.read_document,
+        return_value=(slr.document_child.OK, "PDF extracted body", False),
     )
-    monkeypatch.setattr(slr.drive_extract, "_run_child", run_child_spy)
+    monkeypatch.setattr(slr, "read_document", run_child_spy)
     pdf_text_out, pdf_kind = await slr.convert_bytes_to_text(
         file_path="reports/q4.pdf",
         content_type="application/pdf",
@@ -1104,7 +1104,12 @@ async def test_foreign_share_url_refused_by_secretary_and_pdf_uses_child_and_cap
     )
     assert pdf_kind == "pdf"
     assert pdf_text_out == "PDF extracted body"
-    run_child_spy.assert_awaited_once_with("pdf", b"%PDF-1.4 fake")
+    run_child_spy.assert_awaited_once_with(
+        "pdf",
+        b"%PDF-1.4 fake",
+        text_cap=slr.drive_extract.TEXT_CAP_BYTES,
+        deadline=slr.drive_extract.EXTRACT_DEADLINE_S,
+    )
 
 
 @pytest.mark.asyncio

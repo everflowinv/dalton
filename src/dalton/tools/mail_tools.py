@@ -79,7 +79,7 @@ from src.dalton.services.user_integrations_oauth import (
 )
 from src.dalton.settings import get_deployment_timezone
 from src.server.database.shared_workspaces import is_holder
-from src.tools.secretary._commands import InjectedToolCallId
+from langchain_core.tools import InjectedToolCallId
 
 logger = logging.getLogger(__name__)
 

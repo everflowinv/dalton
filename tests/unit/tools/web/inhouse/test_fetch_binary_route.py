@@ -44,7 +44,6 @@ def _router_with(fallback_output: CrawlOutput, pdf_extractor: PdfExtractor | Non
     router = ContentRouter()
     fallback = create_autospec(ScraplingCrawler, instance=True)
     fallback.crawl_with_metadata.return_value = fallback_output
-    fallback.shutdown.return_value = None
     router._fallback = fallback
     registry = {"pdf": pdf_extractor} if pdf_extractor is not None else {}
     return (
@@ -219,10 +218,12 @@ class TestSafeWrapperBinaryNotice:
 class TestPdfExtractBytesFailures:
     @pytest.mark.asyncio
     async def test_unparseable_bytes_report_extraction_failure(self):
+        from src.tools.web.inhouse.extractors.pdf import _PDF_PARSE_TIMEOUT_MESSAGE
+
         extractor = PdfExtractor()
         result = await extractor.extract_bytes(b"not actually a pdf", url="https://x/y")
-        assert result.markdown.startswith("PDF 文本提取失败")
-        assert "https://x/y" in result.markdown
+        assert result.markdown == _PDF_PARSE_TIMEOUT_MESSAGE
+        assert result.parse_timeout is True
 
     @pytest.mark.asyncio
     async def test_oversized_bytes_report_size_limit(self):

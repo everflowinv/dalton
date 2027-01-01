@@ -49,7 +49,7 @@ from src.dalton.workflows.contracts import (
     render_template,
 )
 from src.server.database.pool import get_db_connection
-from src.tools.secretary._commands import InjectedToolCallId
+from langchain_core.tools import InjectedToolCallId
 
 logger = structlog.get_logger(__name__)
 

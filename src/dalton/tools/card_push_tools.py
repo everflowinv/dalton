@@ -39,7 +39,8 @@ from src.dalton.services.card_push import (
 from src.dalton.turn_origin import is_unattended_automation_turn
 from src.dalton.user_locale import card_locale_code, resolve_user_locale
 from src.server.database.user import get_user
-from src.tools.secretary._commands import InjectedToolCallId, hitl_confirm
+from langchain_core.tools import InjectedToolCallId
+from src.tools.secretary._commands import hitl_confirm
 
 logger = logging.getLogger(__name__)
 

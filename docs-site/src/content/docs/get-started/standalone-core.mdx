@@ -1,7 +1,7 @@
 ---
 title: 独立核心安装与部署
 description: 在自有 Linux 服务器上安装、启动、配置 HTTPS 与本地账号，以及备份、恢复和平滑升级独立核心版。
-lastUpdated: 2026-12-27
+lastUpdated: 2027-01-01
 ---
 
 这页面向安装和运维人员，说明如何在自己的 Linux 主机上部署独立核心版（Core）。
@@ -116,6 +116,7 @@ docker compose -p <项目名> -f docker-compose.yml -f docker-compose.core.yml -
 - **远程 MCP 网关与命令行登录（默认关闭）**：先配好 HTTPS 公开地址（`DALTON_PUBLIC_URL`），在 `.env` 设 `DALTON_CAP_MCP_GATEWAY=true` 和签名私钥 `DALTON_MCP_OAUTH_PRIVATE_KEY_PEM`，然后执行 `docker compose ... up -d backend` 重建容器（`restart` 不生效）。开启后成员就能在「设置 → 个人设置 → 消息与渠道」管理外部授权和令牌，也能用 `dalton login`。详见 [用 ChatGPT、Claude 等 AI 客户端连接](/help/get-started/connect-ai-clients/)。
 - **渠道网关（飞书 / Discord / 微信，默认关闭）**：在 `.env` 取消 `COMPOSE_PROFILES=channel-gateway` 和 `CHANNEL_GATEWAY_URL=http://channel-gateway:8962` 的注释（已有其他 profile 时用逗号追加），执行 `docker compose ... up -d --build`，然后按 [集成密钥配置](/help/get-started/admin-integrations/) 填写凭据。群和运维目标在「设置 → 团队管理 → 团队渠道与运维」里管。
 - **同事共享（默认关闭）**：在「集成密钥」打开 `DALTON_CAP_COLLEAGUE_SHARING` 后，内部成员的非 Home 工作区就会出现「与同事共享」开关。
+- **连接自己的电脑（默认关闭）**：在 `.env` 设 `DALTON_CAP_OWN_COMPUTERS=true`、`SSH_GATEWAY_ADDRESS=ssh-gateway:2023` 和 `SSH_GATEWAY_PUBLIC_ADDRESS=<域名>:2022`，在防火墙开放 2022 端口。然后执行 `docker compose ... --profile ssh-gateway up -d backend ssh-gateway`。成员就能在工作区页面的「管理计算机」里添加自己的电脑。要连 Windows 电脑，或让 Linux 电脑用辅助程序连接，先按仓库里 `docs/dalton/OPERATIONS.md` 第 5.2 节准备安装文件，复制到 `backend` 容器的 `/app/var/dalton/ssh-release/`，再在 `.env` 设 `SSH_RELEASE_DIR=/app/var/dalton/ssh-release`，并重新执行上面的命令。
 - **自定义数据插件**：放进 `DALTON_EXTRA_PLUGINS_DIR` 目录，并在「设置 → 团队管理 → 数据源访问」管理外部成员可读范围。
 - **对象存储**：云盘与工作区文件共用 `STORAGE_BUCKET_NAME`（内置 MinIO 默认 `dalton-storage`，未完成分片 168 小时自动清理）。改用外部 S3 兼容存储时，配 `STORAGE_ENDPOINT_URL`、`STORAGE_ACCESS_KEY_ID`、`STORAGE_SECRET_ACCESS_KEY`、`STORAGE_BUCKET_NAME`，并给 `uploads/` 设至少 7 天的未完成分片清理规则。想让下载走直链再配 `STORAGE_BROWSER_ENDPOINT_URL`，上传直传再开 `STORAGE_BROWSER_UPLOADS`。
 - **客户端下载与内网 HTTP**：构建前端时设 `VITE_DOWNLOAD_URL` 后，网页会出现下载入口（安装包发布在 `client-core-latest`）。用内网 `http://` 部署时，在 `.env` 设 `DALTON_AUTH_COOKIE_SECURE=false` 并重建 `backend`；注意「本机推送」仅在 HTTPS 下可用。

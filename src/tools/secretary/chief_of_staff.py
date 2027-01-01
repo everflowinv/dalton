@@ -15,7 +15,7 @@ from typing import Annotated, Any  # DALTON-HOOK(cos-bot-create)
 
 from langchain.tools import InjectedState
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
+from langchain_core.tools import InjectedToolCallId, tool
 from langgraph.types import Command
 from pydantic import BaseModel, model_validator
 
@@ -27,7 +27,6 @@ from src.server.contracts.handoff_keys import BOT_HANDS_TO_CONFIG_KEY
 from src.tools.agent_messages.target import thread_ref
 from src.tools.secretary._commands import (
     HANDOFF_TOOL_NAME,
-    InjectedToolCallId,
     error_command,
     success_command,
     verify_thread_owner,

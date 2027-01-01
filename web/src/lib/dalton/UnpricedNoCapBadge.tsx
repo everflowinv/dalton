@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
 import type { ListedModel } from '@/api/model';
 import type { ModelPickerState } from '@/components/modelAccess/useModelPicker';
+import { useProviderCatalog } from '@/hooks/useProviderCatalog';
 import {
   shouldShowUnpricedNoCapForListed,
   shouldShowUnpricedNoCapForModel,
@@ -23,7 +24,10 @@ export function PersonalApiKeyPickerProvider({
   picker: ModelPickerState;
   children: ReactNode;
 }) {
-  const isPersonalApiKey = useIsPersonalApiKeyPicker(picker.provider, picker.entry, picker.isLocal);
+  const { entryFor } = useProviderCatalog();
+  const entry = entryFor(picker.provider);
+  const isLocal = entry?.dynamic_models === true;
+  const isPersonalApiKey = useIsPersonalApiKeyPicker(picker.provider, entry, isLocal);
   return (
     <PersonalApiKeyPickerContext.Provider value={isPersonalApiKey}>
       {children}

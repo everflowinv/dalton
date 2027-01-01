@@ -588,14 +588,6 @@ export default function SharedChatView({
     }
   }, [messages]);
 
-  // The route keeps this view mounted from one share to the next, and the panel
-  // and its listing belong to the share they were opened on.
-  useEffect(() => {
-    setFiles([]);
-    setFilesTruncated(false);
-    setShowFilePanel(false);
-    setFilePanelTarget(null);
-  }, [shareToken]);
 
   // The listing loads whenever the panel is showing on a share that permits
   // browsing, whichever entry opened it. A chart card opens the panel too, and

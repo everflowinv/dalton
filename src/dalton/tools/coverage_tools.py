@@ -29,8 +29,8 @@ from src.dalton.watchlist.service import (
     WatchlistScopeChangedError,
     normalize_tickers_input,
 )
+from langchain_core.tools import InjectedToolCallId
 from src.tools.secretary._commands import (
-    InjectedToolCallId,
     decline_command,
     error_command,
     hitl_confirm,

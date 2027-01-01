@@ -24,10 +24,6 @@ import { allows, RULE } from '@/lib/accountRules';
 import { isDaltonBuild } from '@/config/brand';
 import { withCredentialScopeState } from '@/lib/dalton/personalCredentials'; // DALTON-HOOK(personal-credentials)
 
-// ---------------------------------------------------------------------------
-// ProviderStep — Step 2: the provider, as Settings lists them
-// ---------------------------------------------------------------------------
-
 export default function ProviderStep() {
   const navigate = useNavigate();
   const location = useLocation();

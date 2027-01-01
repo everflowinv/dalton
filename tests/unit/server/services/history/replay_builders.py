@@ -3,10 +3,12 @@ reader, and an in-memory slice store."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field, replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from harness.agent.transcript.classify import is_run_boundary_message
@@ -19,6 +21,21 @@ from src.server.services.history.slices import SpanDelta, TurnSlice
 
 THREAD = "thread-r"
 TIP = "cp-tip"
+
+
+def parse_sse(body: str) -> list[dict]:
+    """The named frames of an SSE body, each with its data decoded."""
+    events = []
+    for block in body.split("\n\n"):
+        kind = payload = None
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                kind = line[len("event: ") :]
+            elif line.startswith("data: "):
+                payload = json.loads(line[len("data: ") :])
+        if kind:
+            events.append({"event": kind, "data": payload})
+    return events
 
 
 @dataclass
@@ -42,6 +59,32 @@ def _turn(ordinal, messages, turn_index=None, new_ui_records=None):
         messages=messages,
         new_ui_records=new_ui_records or [],
     )
+
+
+def _launch(ordinal, prompt, *, action="init", run_id=None, task_id="tsk1"):
+    """A Task call and the reply that launched it, as a turn's checkpoint holds them."""
+    artifact = {
+        "task_id": task_id,
+        "action": action,
+        "description": "d",
+        "prompt": prompt,
+    }
+    if run_id:
+        artifact["task_run_id"] = run_id
+    return [
+        AIMessage(
+            content="",
+            id=f"ai-{ordinal}",
+            tool_calls=[{"name": "Task", "args": {}, "id": f"tc-{ordinal}"}],
+        ),
+        ToolMessage(
+            content="dispatched",
+            tool_call_id=f"tc-{ordinal}",
+            name="Task",
+            id=f"tm-{ordinal}",
+            additional_kwargs={"task_artifact": artifact},
+        ),
+    ]
 
 
 def _query(turn_index, content="hello", qtype="user"):

@@ -29,8 +29,6 @@ export interface ModelSelectorProps {
   onChange: (model: string) => void
   /** Available models grouped by provider */
   models: Record<string, ProviderModelsData>
-  /** Optional: limit to specific providers (filter the models map) */
-  filterProviders?: string[]
   /** Placeholder text when nothing selected */
   placeholder?: string
   /** An option beside the placeholder that names a choice rather than a model */
@@ -70,7 +68,6 @@ export function ModelSelector({
   value,
   onChange,
   models,
-  filterProviders,
   placeholder,
   autoOption,
   required = false,
@@ -103,39 +100,28 @@ export function ModelSelector({
     [value, seriesOpts],
   )
 
-  const filteredModels = useMemo(() => {
-    if (!filterProviders || filterProviders.length === 0) return models
-    const result: Record<string, ProviderModelsData> = {}
-    for (const provider of filterProviders) {
-      if (models[provider]) {
-        result[provider] = models[provider]
-      }
-    }
-    return result
-  }, [models, filterProviders])
-
   const hasModels = useMemo(
     () =>
-      Object.values(filteredModels).some(
+      Object.values(models).some(
         (pd) => pd.models && pd.models.length > 0,
       ),
-    [filteredModels],
+    [models],
   )
 
   const selectableById = useMemo(
     () => indexSelectableSeries(
-      buildSelectableAntigravitySeries(seriesCatalog, filteredModels, {
+      buildSelectableAntigravitySeries(seriesCatalog, models, {
         rawMetadata: rawMeta,
         customModels,
       }),
     ),
-    [seriesCatalog, filteredModels, rawMeta, customModels],
+    [seriesCatalog, models, rawMeta, customModels],
   )
 
   const groups = useMemo(() => {
-    const keys = [...new Set([...Object.keys(filteredModels), ...Object.keys(disabledModels ?? {})])]
+    const keys = [...new Set([...Object.keys(models), ...Object.keys(disabledModels ?? {})])]
     return keys.map((provider) => {
-      const rawModelList = filteredModels[provider]?.models ?? []
+      const rawModelList = models[provider]?.models ?? []
       const rawLocked = (disabledModels?.[provider]?.models ?? []).filter(
         (m) => !rawModelList.includes(m),
       )
@@ -175,14 +161,14 @@ export function ModelSelector({
       return {
         provider,
         display:
-          filteredModels[provider]?.display_name ??
+          models[provider]?.display_name ??
           disabledModels?.[provider]?.display_name ??
           provider.charAt(0).toUpperCase() + provider.slice(1),
         options,
         lockedOptions,
       }
     })
-  }, [filteredModels, disabledModels, seriesOpts, selectableById, selectedHit, value, name, preferLowEffort])
+  }, [models, disabledModels, seriesOpts, selectableById, selectedHit, value, name, preferLowEffort])
 
   const listed =
     !value ||

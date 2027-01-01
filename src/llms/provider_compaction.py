@@ -37,8 +37,8 @@ from src.llms.endpoints import (
 )
 from src.llms.anthropic_betas import client_betas
 from src.llms.client_copy import copy_client
-from src.llms.operator_channel import tool_change_betas
-from src.llms.reasoning_lineage import ROUTE_ENDPOINT_SEP, lineage_for_route
+from src.llms.operator_channel import is_repointed, tool_change_betas
+from src.llms.reasoning_lineage import ROUTE_ENDPOINT_SEP, lineage_for_route  # DALTON-HOOK(native-compaction-lines)
 
 if TYPE_CHECKING:
     from langchain_anthropic import ChatAnthropic
@@ -127,7 +127,7 @@ def native_kind(model: Any) -> NativeKind | None:
         stamped = meta.get(key)
         if isinstance(stamped, str) and native_compaction_disabled(stamped):
             return None
-    if _repointed(model):
+    if is_repointed(model):
         return None
     from langchain_anthropic import ChatAnthropic
     from langchain_openai import ChatOpenAI
@@ -163,17 +163,11 @@ def token_counting_client(model: Any, *, timeout: float) -> ChatAnthropic | None
     # DALTON-HOOK(claude-oauth): subscription client carries an identity block count_tokens omits.
     from src.dalton.llm.providers.claude_oauth import is_claude_oauth_client
 
-    if _repointed(model) or is_claude_oauth_client(model) or not _on_anthropic_api(model):
+    if is_repointed(model) or is_claude_oauth_client(model) or not _on_anthropic_api(model):
         return None
     if "claude" not in (model.model or "").lower():
         return None
     return copy_client(model, max_retries=0, default_request_timeout=timeout)
-
-
-def _repointed(model: Any) -> bool:
-    """Whether a ``base_url`` override stamped ``model``'s route elsewhere."""
-    route = (getattr(model, "metadata", None) or {}).get("provider_route")
-    return isinstance(route, str) and ROUTE_ENDPOINT_SEP in route
 
 
 def _on_anthropic_api(model: Any) -> bool:

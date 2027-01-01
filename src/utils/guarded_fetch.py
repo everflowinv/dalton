@@ -32,6 +32,7 @@ from httpx._decoders import SUPPORTED_DECODERS
 
 from src.utils.egress_guard import is_public_address
 from src.utils.host_pools import HostPoolTransport
+from src.utils.hosts import is_ip_address
 from src.utils.refusals import refused
 
 logger = logging.getLogger(__name__)
@@ -88,11 +89,9 @@ async def _fake_ip_recheck(
 
 def _resolve(host: str) -> list[str]:
     """Resolve a host to its addresses; a raw-IP host resolves to itself."""
-    try:
-        ipaddress.ip_address(host)
+    if is_ip_address(host):
         return [host]
-    except ValueError:
-        return [info[4][0] for info in socket.getaddrinfo(host, None)]
+    return [info[4][0] for info in socket.getaddrinfo(host, None)]
 
 
 # DALTON-HOOK(fake-ip-allow): single public-resolution and fake-IP recheck

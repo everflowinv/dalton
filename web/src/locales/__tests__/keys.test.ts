@@ -291,14 +291,14 @@ describe('locale key parity (src-wide)', () => {
     }
   });
 
-  it('zh-CN entries are non-empty strings', () => {
-    // Keys that haven't been translated yet are flagged with the
+  it.each(['en-US', 'zh-CN'] as const)('%s entries are non-empty strings', (locale) => {
+    // zh-CN keys that haven't been translated yet are flagged with the
     // `__pending: <english>` prefix (string, not object) — translators can
     // grep for `__pending:` to find work to do. We don't enforce any keys
     // are fully translated, just that the slot is non-empty.
     const offenders: string[] = [];
     for (const key of keys) {
-      const value = lookupKey('zh-CN', key);
+      const value = lookupKey(locale, key);
       if (typeof value === 'string' && value.length === 0) offenders.push(key);
     }
     expect(offenders).toEqual([]);

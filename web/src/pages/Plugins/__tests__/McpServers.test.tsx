@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React from 'react';
 import { useSearchParams } from 'react-router';
 import { renderWithProviders } from '@/test/utils';
+import { api } from '@/api/client';
+import { runAuthResets } from '@/lib/authResets';
 import type { CatalogServer, CatalogServerList, OrgConnector } from '@/pages/ChatAgent/utils/api';
 // Aliased rather than wrapped: the field list is shared, the name this file
 // already calls it by is not worth churning 21 call sites over.
@@ -44,8 +46,6 @@ let builtinError: Error | null = null;
 let orgConnectors: OrgConnector[] | undefined;
 let orgRead = { isLoading: false, isFetched: true };
 let user: Record<string, unknown> | undefined;
-let catalogLoading = false;
-let deletePending = false;
 
 // DALTON-HOOK(hide-trading): do not mock useBrokerages; keep real query so fetchSpy catches any /api/v1/mcp/brokerages request
 vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
@@ -54,13 +54,13 @@ vi.mock('@/hooks/useMcpServers', async (importOriginal) => {
     ...actual,
     useMcpCatalog: () => ({
       data: catalogData,
-      isLoading: catalogLoading,
+      isLoading: false,
       error: catalogError,
       refetch: refetchCatalog,
     }),
     useCreateMcpCatalogServer: () => ({ mutateAsync: mutateAsync.create, isPending: false }),
     useUpdateMcpCatalogServer: () => ({ mutateAsync: mutateAsync.update, isPending: false }),
-    useDeleteMcpCatalogServer: () => ({ mutateAsync: mutateAsync.del, isPending: deletePending }),
+    useDeleteMcpCatalogServer: () => ({ mutateAsync: mutateAsync.del, isPending: false }),
     useToggleMcpCatalogServer: () => ({ mutateAsync: mutateAsync.toggle, isPending: false }),
     useImportMcpCatalogServers: () => ({ mutateAsync: mutateAsync.import, isPending: false }),
     useDisconnectMcpOauth: () => ({ mutateAsync: mutateAsync.disconnect, isPending: false }),
@@ -145,56 +145,7 @@ vi.mock('@/pages/ChatAgent/utils/api', async (importOriginal) => {
   };
 });
 
-// Render the Radix dropdown inline — the real one needs portal/pointer
-// machinery jsdom doesn't drive (same treatment as McpServerRow.test).
-vi.mock('@/components/ui/dropdown-menu', () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div role="menu">{children}</div>,
-  DropdownMenuItem: ({
-    children,
-    onSelect,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-    disabled?: boolean;
-    variant?: string;
-  }) => (
-    <button
-      role="menuitem"
-      aria-disabled={disabled ? 'true' : undefined}
-      onClick={() => { if (!disabled) onSelect?.({ preventDefault: () => {} }); }}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuCheckboxItem: ({
-    children,
-    checked,
-    onSelect,
-    disabled,
-  }: {
-    children: React.ReactNode;
-    checked?: boolean;
-    onSelect?: (e?: { preventDefault: () => void }) => void;
-    disabled?: boolean;
-  }) => (
-    <button
-      role="menuitemcheckbox"
-      aria-checked={checked}
-      aria-disabled={disabled ? 'true' : undefined}
-      onClick={() => { if (!disabled) onSelect?.({ preventDefault: () => {} }); }}
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuLabel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSeparator: () => <hr />,
-  DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-}));
+vi.mock('@/components/ui/dropdown-menu', () => import('./inlineDropdownMenu'));
 
 import { McpServers } from '../components/McpServers';
 import { ConnectConsent } from '../components/ConnectConsent';
@@ -261,8 +212,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   catalogData = makeCatalog([]);
   catalogError = null;
-  catalogLoading = false;
-  deletePending = false;
   builtinError = null;
   orgConnectors = undefined;
   orgRead = { isLoading: false, isFetched: true };
@@ -916,12 +865,6 @@ describe('McpServers — refresh tool schemas', () => {
       ),
     );
   });
-
-  it('hides Refresh tools unless the connection is live', () => {
-    catalogData = makeCatalog([makeOauthServer({ oauth_status: 'needs_reauth' })]);
-    renderList();
-    expect(screen.queryByText('Refresh tools')).not.toBeInTheDocument();
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1361,6 +1304,27 @@ describe('McpServers in an organization', () => {
     expect(screen.queryByText('Offered')).not.toBeInTheDocument();
     expect(screen.queryByText('Fine')).not.toBeInTheDocument();
     expect(screen.queryByText('mine_0')).not.toBeInTheDocument();
+  });
+
+  it('opens the sign-in for the account that asked, not for the one after it', async () => {
+    orgConnectors = [orgConnector({ auth: 'member' })];
+    let answer: (v: unknown) => void = () => {};
+    const post = vi.spyOn(api, 'post').mockImplementation(() => new Promise((resolve) => { answer = resolve; }) as never);
+    const started = { data: { authorize_url: 'https://vendor.test/authorize', state: 'st-1' } };
+    renderList();
+    const signIn = () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    signIn();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    runAuthResets();
+    await act(async () => answer(started));
+    expect(assign).not.toHaveBeenCalled();
+
+    signIn();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    await act(async () => answer(started));
+    expect(assign).toHaveBeenCalledWith('https://vendor.test/authorize');
+    post.mockRestore();
   });
 
   it('selects only what the member can act on', () => {

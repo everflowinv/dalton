@@ -37,7 +37,17 @@ export function effortLabelFor(t: (key: string) => string, level: string | null)
   return level && EFFORT_LABELS[level] ? t(EFFORT_LABELS[level]) : null;
 }
 
-/** DALTON-HOOK(antigravity-series): kept beside EFFORT_ORDER so entry code stays off modelTuning.ts */
+/**
+ * The level a model actually runs when asked for one it does not offer.
+ *
+ * Mirrors `clamp_reasoning_effort` in `src/llms/model_spec.py`: step down to
+ * the nearest level the model honors, or up to its lowest when the request is
+ * under its floor. Both the composer pill and the settings matrix name the
+ * inherited level, and a label that disagrees with what the server runs is
+ * worse than none.
+ *
+ * DALTON-HOOK(antigravity-series): kept beside EFFORT_ORDER so entry code stays off modelTuning.ts
+ */
 export function resolveEffort(requested: string, offered: readonly string[]): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(requested)) return requested;

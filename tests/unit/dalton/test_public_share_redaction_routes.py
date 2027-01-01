@@ -119,10 +119,6 @@ async def test_unkeyed_oss_unified_identity_loopback_gate(
 
     for scope in bad_scopes:
         req = _make_request(scope)
-        with pytest.raises(HTTPException) as exc1:
-            await jwt_bearer.verify_jwt_token(request=req, credentials=None)
-        assert exc1.value.status_code == 401
-
         with pytest.raises(HTTPException) as exc2:
             await jwt_bearer.get_current_auth_info(request=req, credentials=None)
         assert exc2.value.status_code == 401
@@ -156,7 +152,7 @@ async def test_unkeyed_oss_unified_identity_loopback_gate(
     # Direct loopback without forwarding headers passes
     good_req = _make_request(_make_scope(client=("127.0.0.1", 51234), host="127.0.0.1:8000"))
     assert await api_utils.get_user_id_any_state(request=good_req, credentials=None) == api_utils.LOCAL_DEV_USER_ID
-    assert await jwt_bearer.verify_jwt_token(request=good_req, credentials=None) == jwt_bearer.LOCAL_DEV_USER_ID
+    assert (await jwt_bearer.get_current_auth_info(request=good_req, credentials=None)).user_id == jwt_bearer.LOCAL_DEV_USER_ID
     assert api_utils.is_server_request(good_req) is True
 
     # deployment_setup._owner_only unconditionally refuses setup routes under Dalton (403)
@@ -1113,7 +1109,7 @@ def test_oss_upload_acl_fallback_and_s3_presigned_put_acl(
 
     share_media.reset_bucket_acl_cache_for_test()
 
-    # 1. OSS upload_bytes & upload_file ACL fallback (using create_autospec on real oss.Client)
+    # 1. OSS upload_bytes ACL fallback (using create_autospec on real oss.Client)
     put_calls: list[Any] = []
 
     class _FakeOssAclError(Exception):
@@ -1131,14 +1127,6 @@ def test_oss_upload_acl_fallback_and_s3_presigned_put_acl(
     monkeypatch.setattr(oss_uploader.OSSConfig, "BUCKET_NAME", "oss-test-bucket")
 
     assert oss_uploader.upload_bytes("private-media/t1/a.png", b"hello") is True
-    assert len(put_calls) == 2
-    assert getattr(put_calls[0], "acl", None) == "private"
-    assert getattr(put_calls[1], "acl", None) is None
-
-    put_calls.clear()
-    sample = tmp_path / "sample.txt"
-    sample.write_bytes(b"file-body")
-    assert oss_uploader.upload_file("private-media/t1/sample.txt", str(sample)) is True
     assert len(put_calls) == 2
     assert getattr(put_calls[0], "acl", None) == "private"
     assert getattr(put_calls[1], "acl", None) is None

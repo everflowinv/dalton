@@ -405,7 +405,7 @@ async def default_x_search_probe(*, timeout_s: float = DEFAULT_ITEM_TIMEOUT_S) -
 
 async def default_market_quote_probe(*, timeout_s: float = DEFAULT_ITEM_TIMEOUT_S) -> dict[str, Any]:
     """Minimal real probe for stock quotes (`get_quote`), verifying `quotes` is non-empty and has `price`."""
-    from src.tools.market_data.implementations import fetch_quote
+    from src.tools.market_data.quotes import fetch_quote
 
     content, artifact = await asyncio.wait_for(
         fetch_quote(["NVDA"], asset_type="stocks", config={}),

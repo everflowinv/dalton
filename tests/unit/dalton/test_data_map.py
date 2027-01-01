@@ -20,7 +20,7 @@ from src.dalton.web_search import formatting as web_formatting
 from src.dalton.web_search import gemini_grounding as grounding_mod
 from src.tools.web import search as _web_search_mod  # noqa: F401 -- bind real tool_settings.get_search_api before monkeypatching
 from harness.agent.prompts.loader import PromptLoader
-import src.tools.market_data.implementations as market_impl
+import src.tools.market_data.quotes as market_quotes
 from tests.unit.dalton.unit_fixtures import LOOPBACK_RESEARCH_HOST_URL
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -392,10 +392,10 @@ async def test_market_quote_probe_and_latest_date_validation(
 
     # 2) "No quote data available" -> raises RuntimeError
     mock_fetch_quote = create_autospec(
-        market_impl.fetch_quote,
+        market_quotes.fetch_quote,
         return_value=("No quote data available for NVDA.", {"type": "quote", "quotes": []}),
     )
-    monkeypatch.setattr(market_impl, "fetch_quote", mock_fetch_quote)
+    monkeypatch.setattr(market_quotes, "fetch_quote", mock_fetch_quote)
     with pytest.raises(RuntimeError, match="No quote data available"):
         await health_mod.default_market_quote_probe(timeout_s=5.0)
 

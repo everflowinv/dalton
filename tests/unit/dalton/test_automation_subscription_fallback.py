@@ -69,7 +69,6 @@ def _make_agent_config(
         cfg.get_llm_client.side_effect = ValueError("missing credentials")
     cfg.user_skill_dir = None
     cfg.disabled_skills = ()
-    cfg.llm_definition = None
     cfg.turn_cli_available = False
     cfg.claude_code_admitted = None
     cfg.claude_code = False

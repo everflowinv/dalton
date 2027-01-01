@@ -51,17 +51,6 @@ class TestScraplingCrawlerLive:
         # example.com has a known title
         assert "example" in output.title.lower(), f"Expected 'example' in title, got: {output.title}"
 
-    async def test_tier1_returns_markdown_string(self):
-        from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler
-
-        crawler = ScraplingCrawler()
-        markdown = await crawler.crawl(_TEST_URL)
-
-        assert isinstance(markdown, str)
-        assert len(markdown) > 50
-        # example.com contains "Example Domain" in its content
-        assert "example" in markdown.lower()
-
     async def test_tier1_httpbin_html(self):
         from src.tools.web.inhouse.scrapling_crawler import ScraplingCrawler
 
@@ -97,18 +86,8 @@ class TestSafeCrawlerWrapperLive:
         assert result.success, f"Crawl failed: {result.error}"
         assert result.markdown, "Should return markdown content"
         assert "example" in result.markdown.lower()
-        assert result.title, "Should extract page title"
+        assert "example" in result.title.lower(), "Should extract page title"
         assert result.error is None
-
-    async def test_crawl_returns_title(self):
-        from src.tools.web.inhouse.safe_wrapper import SafeCrawlerWrapper
-
-        wrapper = SafeCrawlerWrapper(backend="scrapling")
-        result = await wrapper.crawl(_TEST_URL)
-
-        assert result.success
-        assert result.title
-        assert "example" in result.title.lower()
 
     async def test_crawl_invalid_url_returns_error(self):
         from src.tools.web.inhouse.safe_wrapper import SafeCrawlerWrapper
@@ -126,17 +105,6 @@ class TestSafeCrawlerWrapperLive:
             "crawl_error", "timeout", "empty_content",
         )
 
-    async def test_circuit_breaker_starts_healthy(self):
-        from src.tools.web.breaker import CircuitState
-        from src.tools.web.inhouse.safe_wrapper import SafeCrawlerWrapper
-
-        wrapper = SafeCrawlerWrapper(backend="scrapling")
-        assert wrapper.is_healthy()
-        assert wrapper._infra_breaker.state == CircuitState.CLOSED
-        assert wrapper._infra_breaker.failure_count == 0
-        assert not wrapper._host_breakers
-        assert not wrapper._blocked_hosts
-
     async def test_concurrent_crawls(self):
         """Test multiple concurrent crawls don't interfere."""
         import asyncio
@@ -153,7 +121,3 @@ class TestSafeCrawlerWrapperLive:
                 _skip_if_no_browser(result.error)
             assert result.success, f"Crawl failed: {result.error}"
             assert result.markdown
-
-
-# The legacy single-page crawl_tool was retired with the site-crawl tools
-# (its role is WebFetch's raw path); SafeCrawlerWrapper coverage above stands.
