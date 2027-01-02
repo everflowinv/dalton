@@ -173,7 +173,7 @@ def test_grok_plan_reading_weekly_full_other_period_and_failure() -> None:
         plan_usage.grok_plan_reading({"ok": False, "error": "http_502"}, NOW)
 
 
-def test_antigravity_plan_reading_picks_fuller_group_clamps_and_never_limits() -> None:
+def test_antigravity_plan_reading_reports_only_gemini_clamps_and_never_limits() -> None:
     sooner = NOW + timedelta(hours=1)
     payload = {
         "groups": [
@@ -184,13 +184,19 @@ def test_antigravity_plan_reading_picks_fuller_group_clamps_and_never_limits() -
                         "bucketId": "gemini-weekly",
                         "window": "weekly",
                         "resetTime": LATER.isoformat().replace("+00:00", "Z"),
-                        "remainingFraction": 0.9,
+                        "remainingFraction": -0.1,  # clamps to 1.0 used
                     },
                     {
                         "bucketId": "gemini-5h",
                         "window": "5h",
                         "resetTime": SOON.isoformat().replace("+00:00", "Z"),
                         "remainingFraction": 1.2,  # clamps to 0.0 used
+                    },
+                    {
+                        "bucketId": "gemini-5h",
+                        "window": "5h",
+                        "resetTime": PAST.isoformat().replace("+00:00", "Z"),
+                        "remainingFraction": 0.0,  # expired, ignored
                     },
                 ],
             },
@@ -201,13 +207,13 @@ def test_antigravity_plan_reading_picks_fuller_group_clamps_and_never_limits() -
                         "bucketId": "3p-weekly",
                         "window": "weekly",
                         "resetTime": sooner.isoformat().replace("+00:00", "Z"),
-                        "remainingFraction": -0.1,  # clamps to 1.0 used
+                        "remainingFraction": 0.0,  # other group, ignored
                     },
                     {
                         "bucketId": "3p-5h",
                         "window": "5h",
-                        "resetTime": PAST.isoformat().replace("+00:00", "Z"),
-                        "remainingFraction": 0.0,  # expired, ignored
+                        "resetTime": sooner.isoformat().replace("+00:00", "Z"),
+                        "remainingFraction": 0.0,  # other group, ignored
                     },
                 ],
             },
@@ -215,7 +221,7 @@ def test_antigravity_plan_reading_picks_fuller_group_clamps_and_never_limits() -
     }
     reading = plan_usage.antigravity_plan_reading(payload, NOW)
     assert reading.five_hour == PlanUse(used=0.0, resets_at=SOON)
-    assert reading.seven_day == PlanUse(used=1.0, resets_at=sooner)
+    assert reading.seven_day == PlanUse(used=1.0, resets_at=LATER)
     assert reading.limits == []
 
 

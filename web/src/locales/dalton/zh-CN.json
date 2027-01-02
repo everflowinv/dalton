@@ -401,7 +401,7 @@
     "unconfirmedWriteResult": "日程请求已发出，但结果还没确认。请去日历里核对，不要重复操作。"
   },
   "planUsage": {
-    "asOfAntigravity": "截至{{ago}}，来自 Google Antigravity。Gemini 和 Claude 的额度分开算，每个时段显示用得较多的一组。",
+    "asOfAntigravity": "截至{{ago}}，来自 Google Antigravity，显示 Gemini 模型的额度。",
     "asOfClaude": "截至{{ago}}，来自 Claude。在 claude.ai 和 Claude Code 中的使用也计入。",
     "asOfGrok": "截至{{ago}}，来自 Grok。",
     "asOfProvider": "截至{{ago}}，来自 {{name}}。",
