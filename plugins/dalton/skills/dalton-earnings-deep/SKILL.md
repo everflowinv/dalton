@@ -15,7 +15,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 独立八节点评模式（用户明确只要八节点评）
 
-用户明确要求“只写八节深度点评报告、不跑完整 workflow”时，不调用 `RunWorkflow`（与 `RunWorkflow` 是否可用、`workflow.enabled` 是否开启无关）：主智能体在当前会话内按下述 Step 2 的四个阶段顺序直接执行，并逐阶段核对产物。其余情况一律走下面的深度链 workflow。
+用户明确要求“只写八节深度点评报告、不跑完整 workflow”时，不调用 `RunWorkflow`（与 `RunWorkflow` 是否可用、`workflow.enabled` 是否开启无关）：主智能体在当前会话内按下述 Step 2 的三个阶段顺序直接执行，并逐阶段核对产物。其余情况一律走下面的深度链 workflow。
 
 ---
 
@@ -23,9 +23,9 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 1. **必读 `run-workflow`**：执行任何操作前，先用 Read 工具读 `.agents/skills/run-workflow/SKILL.md` 了解 workflow 规范（workflow 启用时，加载本 skill 会自动解锁 `RunWorkflow`）。
 2. **深度链 workflow**：
-   - **默认（`earnings-deep-update` workflow）**：当由 PS.7 创建的 `tp1` 自动任务触发（T+1 交易日 20:00，此时卖方财报后报告已基本到齐）或用户要求完整财报后更新时，调用 `RunWorkflow(workflow="earnings-deep-update", params={...})`。
+   - **默认（`earnings-deep-update` workflow）**：当`tp1` 自动任务触发（T+1 交易日 20:00，此时卖方财报后报告已基本到齐）或用户要求完整财报后更新时，调用 `RunWorkflow(workflow="earnings-deep-update", params={...})`。
    - **Workflow 不可用时**：
-     - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按本 skill 下述四个阶段的顺序手动执行，并逐阶段核对产物。成稿和每次修订后，先按 `.agents/skills/dalton-conventions/references/writing.md` §3 通读全文完成跨章节去重。阶段 3 派 `dalton-reviewer` 审稿按三步执行：（1）主智能体先计算草稿的 sha256（`sha256sum drafts/<D>-deep-<quarter>.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-deep-<quarter>/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入该 JSON 的 `draft_sha256` 字段（多轮复审时保存最后一轮；改稿后必须重新计算哈希、重新审稿并覆盖）。收尾调用 `dalton_check_done(workflow="earnings-deep-update", params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>", "manual": true})`（不传 `run_id`；`model_path` 原样沿用启动时的取值，如 `"model/<TICKER>-model-v01.xlsx"` 或 `null`），审稿据此文件核对。语言审查两轮（按顺序执行，与 workflow 相同；完整细则见 `.agents/skills/dalton-language/SKILL.md`）：成稿后先调用 `check_language(draft_path=<草稿>, round=1)` 并按 `<草稿>.language.md` 清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），再派 `dalton-reviewer` 首次审稿；修订循环结束、终稿内容定稿后调用 `check_language(round=2)` 按清单完成终稿语言修改，草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核，然后做最后一次审稿（pass 的 JSON 存 review.json）与 `check_draft`；第一次审稿就 pass 时：第 2 轮照常执行；改了稿就补一次终稿审稿（pass 的 JSON 覆盖存 review.json），哈希未变则无需重审。本次产出中其他给人读的 .md 笔记（research/ 支线、背景、快讯、异动、公告点评、专题章节等）同样各审两轮：第 1 轮审完按清单改，第 2 轮复核，改过就再跑一次 round=2 确认；json/xlsx 等机器文件、bg_data/、data/、lenses_work/、model_dump/、知识层渲染文件与 .audit/.annotated/.language 附属文件免审。
+     - **`workflow.enabled` 已关闭**（工具列表里没有 `RunWorkflow`）：主智能体按下述三个阶段的顺序手动执行并逐阶段核对产物；审稿按阶段 3 第 1 项的手动路径做，完成检查按 Step 3 第 4 项做，语言审查按 `.agents/skills/dalton-language/SKILL.md` 做。
      - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 ---
@@ -55,7 +55,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ---
 
-## Step 2：四阶段执行内容（Workflow 内部支线 / 独立回退顺序）
+## Step 2：三阶段执行内容（Workflow 内部支线 / 独立回退顺序）
 
 > 以下阶段由 `earnings-deep-update` workflow 执行。仅当 `workflow.enabled` 已关闭，或处于上面的独立八节点评模式时，才由主智能体按这些阶段手动执行。
 
@@ -76,7 +76,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - 调用共享建模流水线（`dalton-model` 规范与 `rollforward.md`、`sanity-check.md`）：先运行 `model_fingerprint.py` 提取起点模型指纹并输出财报披露行项与模型行项的映射表到 `research/<D>-deep-<quarter>/mapping.md`。
    - 保持原件与历史版本只读，按单公司递增 `vNN` 或行业整本沿原文件名递增版本的规则，通过 `model_edit.py apply` 受控原地编辑当季实际值与远期驱动假设（落盘前先恢复母本缓存，再在临时副本用 LibreOffice 复算并仅合并非错误值），更新变更记录（`README & Changelog` 或原表既有 `Change Log`）。
    - 先独立完成本方预测，再用 `model_consensus.py write-snapshot` 与 `diff` 在免语言审查目录 `research/<D>-deep-<quarter>/model_dump/` 生成一致预期差异表 `consensus-diff.md/.json`（超阈值项拆源复核一次并写明理由）。
-   - 首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round 0` 只检查本轮改动范围，输出 `model_dump/model-check.md`、`model_dump/model-verification.json` 与（存在未决项时）`model_dump/remaining-issues.md`；仅「本轮可修」条目交回建模方修改（最多两轮），每轮修改后用同一组完整参数执行复查（递增 `--fix-round`）：`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round <1|2>`；若检查、复算或变动拆解超时，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --kind modeling --failed-stages <失败阶段列表，如 check,consensus> --workflow earnings-deep-update --mode update` 写入降级账本并以「带问题交付」继续推进（手动路径省略 `--run-id`）。
+   - 首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round 0` 只检查本轮改动范围，输出 `model_dump/model-check.md`、`model_dump/model-verification.json` 与（存在未决项时）`model_dump/remaining-issues.md`；仅「本轮可修」条目交回建模方修改（最多两轮），每轮修改后用同一条命令复查，只把 `--fix-round` 依次改为 1、2；若检查、复算或变动拆解超时，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --kind modeling --failed-stages <失败阶段列表，如 check,consensus> --workflow earnings-deep-update --mode update` 写入降级账本并以「带问题交付」继续推进（手动路径省略 `--run-id`）。
    - 流水线同时生成模型预测对账 `research/<D>-deep-<quarter>/model_dump/forecast-vs-actual.json/.md`：上一版模型对本季的预测、上一版建模时的一致预期与本季实际值逐项对照（手动路径运行 `python3 .agents/skills/dalton-model/scripts/model_forecast_check.py check --workspace-dir . --baseline <起点模型> --model <当前候选路径> --period <quarter> --research-dir research/<D>-deep-<quarter>`；返回 `skipped`（跳过：没有上一版登记、没有本轮实际值记录或没有可比单元格）时照常继续）。
    - 输出新旧版本每股收益（`EPS`）变动拆解（`EPS walk`）与估值对比至 `research/<D>-deep-<quarter>/model-delta.md`（已生成的 `mapping.md` 与 `model-delta.md` 照常执行两轮语言审查，`model_dump/` 下机器报告免语言审查）。
 
@@ -102,7 +102,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### 阶段 3：草稿期审稿与生成 `knowledge-revision.json`
 
 1. **草稿期审稿（`dalton-reviewer`）**：审阅 `drafts/<D>-deep-<quarter>.md` 及 `research/<D>-deep-<quarter>/` 下的对账与校准文件（核查超预期/低于预期〔beat/miss〕口径、摘要与各节是否有独立判断、核心论点〔thesis〕信号是否被股价涨跌替代、对账是否诚实面对错判、正文「投资逻辑的验证」节是否已各用一两句话准确写入 reconcile.md、thesis-calibration.md、management-delta.md 的结论〔逐条表格留在内部文件〕，以及“`## 引用` 节存在且每个 `[引用N]` 都能在其中找到”）。手动路径下先计算被审草稿的 `sha256` 写进审稿提示词（审稿人不回填任何哈希），将返回的 JSON 原样保存（含 `verdict` / `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix` / `nice_to_have`，若有 `files` 随回复保存）为 `research/<D>-deep-<quarter>/review.json`，并把这个被审草稿的 `sha256` 写入其 `draft_sha256` 字段；改稿后重新计算哈希、重新审稿并覆盖该文件。修订时若需联动改动模型，统一经由共享报告改模入口（`model_edit.py` 按版本链另存下一版并保缓存复算、`model_consensus.py diff` 刷新差异表、`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <新候选路径> --baseline <上一版本路径> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-rev-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --kind report_revision --append-revision` 单遍检查并在账本追加 `report_revision` 轮次；超时则运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <上一版本路径> --kind report_revision --failed-stages <失败阶段列表，如 report_revision> --workflow earnings-deep-update --mode update` 补写降级账本），同步更新 `research/<D>-deep-<quarter>/model-delta.md`（若已生成）与草稿中的模型引用及受影响数字，重新计算草稿哈希并送审，再生成 `knowledge-revision.json`。
-2. **生成知识层修订草案**：汇总全部产出与审稿意见，按 PK.2 Schema 生成 `research/<D>-deep-<quarter>/knowledge-revision.json`。
+2. **生成知识层修订草案**：汇总全部产出与审稿意见，生成 `research/<D>-deep-<quarter>/knowledge-revision.json`。
 
 ---
 
@@ -122,7 +122,7 @@ Workflow 结束后（或独立模式完成后），由当前主智能体读取 `
 2. **调用 `knowledge_append_verdict` 写入事件五词终判与议程**：
    - 写入财报终判（`NO_CHANGE` / `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `NEW_THESIS`，`trigger.kind="earnings"`，`trigger.ref` 填 `tp1` 信号 id 或 `"manual"`）；
    - 在 `agenda_ops` 中读取工作区 `data/agenda.json` 既有验证项 ID，仅对本季已有明确证据的 `next_validations` / `open_questions` 按 ID 结案、跨季或本季尚无法验证的条目保持未结案并按需改期，并写入下一季需要跟踪验证的新事项（工作流与手动路径共用此条）；
-   - **重大异常升级（PM Escalation）**：若终判为 `THESIS_BROKEN` 或任一核心支柱状态变为 `impaired` / `broken`，必须立即通过通知渠道推送 PM，并在 `agenda_ops` 中写入一条 `pm_handoffs`（PK.14）。
+   - **重大异常升级（PM Escalation）**：若终判为 `THESIS_BROKEN` 或任一核心支柱状态变为 `impaired` / `broken`，必须立即通过通知渠道推送 PM，并在 `agenda_ops` 中写入一条 `pm_handoffs`。
 3. **数字核验（`check_draft`）与推送稿审查**：
    - 末尾合并为单一 `## 引用` 节：按 `.agents/skills/dalton-conventions/references/writing.md` §6 核对报告末尾 `## 引用` 表，确认表存在且每个 `[引用N]` 都能在表里找到；
    - 调用 `check_draft` 生成数字核验报告 `drafts/<D>-deep-<quarter>.audit.md`；
@@ -130,7 +130,7 @@ Workflow 结束后（或独立模式完成后），由当前主智能体读取 `
 4. **汇报完成前必须过完成契约（`dalton_check_done`）**：
    - 调用 `dalton_check_done(workflow="earnings-deep-update", run_id=<`model_path` 非空取 research/<D>-deep-<quarter>/.progress.json 里的 run_id；`model_path` 为 `null` 取 research/<D>-deep-<quarter>/.progress.no-model.json 里的 run_id>, params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>"})`（`model_path` 原样沿用启动时的取值，如 `"model/<TICKER>-model-v01.xlsx"` 或 `null`）；
    - 走手动降级路径（`workflow.enabled` 已关闭、没有 run）时不传 `run_id`，调用 `dalton_check_done(workflow="earnings-deep-update", params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>", "manual": true})`（`model_path` 原样沿用启动时的取值），审稿结论按 `research/<D>-deep-<quarter>/review.json` 核对；
-   - `done=false` 时按 `missing` 先补齐再查（缺文件补文件、知识层缺 source=tool 新版本就 `knowledge_update`、check_draft 用了旧草稿就对最终稿重跑），补不了的缺项只能汇报"未完成"并列出缺项与原因，不得汇报"完成"。
+   - `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 5. **发布/推送（完成契约通过后）**：
    - 当 PM 要求正式发布时，调用 `publish_report(draft_path="drafts/<D>-deep-<quarter>.md", title="<公司名>（<TICKER>）<quarter> 财报深度点评", kind="earnings_review", slug="<ticker-lower>-deep-<quarter-lower>-<D>", attachments=[{"path": "<模型路径>", "role": "model"}])`（按启动参数取模型路径：`model_path` 非空时用本次登记的新版本 `model/<TICKER>-model-v<NN>.xlsx`；`model_path` 为 `null` 而传了 `current_model_path` 时用这份当前模型；两者都没有时 `attachments` 传 `[]`）；
    - 将深度报告核心结论、前瞻对账得分、模型变动及 thesis 校准摘要推送给 PM。

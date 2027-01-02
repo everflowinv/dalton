@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 EXTRA_PLUGINS_DIR = REPO_ROOT / "scripts" / "dalton" / "research_runtime" / "extra_plugins"
 
 TARGET_MARKDOWN_FILES: tuple[str, ...] = (
-    "plugins/dalton/skills/dalton-topic-research/SKILL.md",
+    "plugins/dalton/skills/dalton-topic-research/references/workflow-stages.md",
     "plugins/dalton/skills/dalton-topic-research/references/clusters-investment.md",
     "plugins/dalton/skills/dalton-bullbear/SKILL.md",
     "plugins/dalton/skills/dalton-bullbear/references/v42-structure.md",
@@ -189,14 +189,14 @@ def test_only_wechat_mp_preserves_public_branches_and_does_not_enable_topic_inte
     assert "dalton_wechat_mp" not in checklist_line
 
     # 2. 选题研究 SKILL.md: keeps public industry reports branch and does NOT require internal-memory.md
-    tr_path = REPO_ROOT / "plugins/dalton/skills/dalton-topic-research/SKILL.md"
+    tr_path = REPO_ROOT / "plugins/dalton/skills/dalton-topic-research/references/workflow-stages.md"
     tr_rendered = assemble_markdown_text(
         tr_path.read_text(encoding="utf-8"),
         path=tr_path,
         capabilities=no_internal_caps,
         runtime_flags={"research_all": False},
     )
-    assert "及权威行业研究报告（`WebSearch` / `web_fetch`）。可按需补充检索公众号文章库（`dalton_wechat_mp.search`）" in tr_rendered
+    assert "及权威行业研究报告（`WebSearch` / `WebFetch`）。可按需补充检索公众号文章库（`dalton_wechat_mp.search`）" in tr_rendered
     assert "公开一线访谈与社区情绪/线索层" in tr_rendered
     assert "internal-memory.md" not in tr_rendered
 

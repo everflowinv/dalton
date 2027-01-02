@@ -36,7 +36,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 2：一手披露先行（含上一季同比与上次指引）
 - **美股（含 ADR）**：通过 `dalton_sec`（`list_filings`、`get_filing_attachments`、`read_filing_item`）及公司 IR 页面获取当季财报新闻稿（Earnings Release）、财务补充表（Financial Supplement）和演示稿（Investor Presentation）。
 <!-- DALTON_CAP:cn_hk -->- **港股与 A 股（`dalton_cnhk`）**：
-  1. 在 PTC 中调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），获取当季及上一季的定期报告、业绩公告、业绩快报/预告原文与 `pdf_link`；若港股披露易（HKEXnews）公告未被 `dalton_cnhk.filings` 覆盖，必须使用 `WebSearch` 检索披露易（`site:hkexnews.hk`）及公司 IR 页面并核对公告原文链接。
+  1. 在代码执行里调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），获取当季及上一季的定期报告、业绩公告、业绩快报/预告原文与 `pdf_link`；若港股披露易（HKEXnews）公告未被 `dalton_cnhk.filings` 覆盖，必须使用 `WebSearch` 检索披露易（`site:hkexnews.hk`）及公司 IR 页面并核对公告原文链接。
   2. 可按单一意图分别调用 `dalton_cnhk.ask(query=f"{code_or_name} 利润表", limit=20)`（港股查 `f"{code_or_name} 港股利润表"`）或 `query=f"{code_or_name} 业绩快报"` 提取平台财务摘要作为初值线索，但**所有核心财务数字与分部/KPI 数据必须回法定公告原文核实**，并严格核对报表币种（`CNY`/`HKD`/`USD`）与会计准则口径（IFRS / CAS / Non-IFRS；完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §12）。返回的摘要与实际来源按同一节核对。<!-- DALTON_CAP_ELSE -->- **港股与 A 股**：
   1. 通过 `WebSearch` 检索港交所披露易（`site:hkexnews.hk`）、巨潮资讯（cninfo）及公司 IR 页面，获取当季及上一季的定期报告、业绩公告或业绩快报原文链接。
   2. **所有核心财务数字与分部/KPI 数据必须回法定公告原文核实**，并严格核对报表币种（`CNY`/`HKD`/`USD`）与会计准则口径（IFRS / CAS / Non-IFRS；完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §12）。<!-- /DALTON_CAP -->
@@ -50,7 +50,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 4：卖方初评与独立研究点评（事后材料只进“反应分解”）
 <!-- DALTON_CAP:alphaengine -->- 调用 `dalton_alphaengine.search_library(...)` 按公司名和 ticker 检索财报后报告（类别：`sell_side`、`sell_side_comment`、`sell_side_report`、`domestic_report`、`foreign_report`）。<!-- DALTON_CAP_ELSE -->- 使用 `WebSearch` 按公司名和 ticker 检索财报后主流卖方初评、大行观点摘要与权威财经报道。<!-- /DALTON_CAP -->
 - **时间窗严格限定为 `[官方发布时刻 T0, 触发时刻]`**，**严格排除财报前瞻（preview）**；记录每份采用报告的机构名、标题、发布日期与 `doc_id`。
-- **事后材料隔离铁律**：所有 `published_at >= t0` 或 `acquired_at >= t0` 的事后材料（卖方初评、sales 盘后反馈、独立研究点评）**只能进入“反应分解”（卖方初评与市场反应分解），严禁用来重构或冒充财报前的买方 bogey / 事前预期门槛**。
 <!-- DALTON_CAP:funda_ai|tmtb -->- 同时间窗检索 <!-- DALTON_CAP:funda_ai -->`FUNDA AI`（`dalton_funda_ai.search`）<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai,tmtb -->与 <!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`TMTB`（`dalton_tmtb.search`）<!-- /DALTON_CAP -->：若有信息增量，在**卖方初评（反应分解）**下单独列为“**独立研究点评（仅有增量时）**”，标明来源身份，**绝不计入卖方一致预期或券商预测修正区间/中位数**。<!-- DALTON_CAP_ELSE -->- 同时间窗通过 `WebSearch` 检索高质量公开独立研究点评：若有信息增量，在**卖方初评（反应分解）**下单独列为“**独立研究点评（仅有增量时）**”，标明来源身份，**绝不计入卖方一致预期或券商预测修正区间/中位数**。<!-- /DALTON_CAP -->
 
 ### Step 5：Sales 与投资者反馈（严格时间窗与匿名纪律）
@@ -96,8 +95,8 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - 调用 `knowledge_append_verdict` 写入本轮结论（`trigger.kind="earnings"`，`trigger.ref` 填 `<dalton_wake>` 的 `t0` 信号 id 或 `"manual"`，附上 `payoff_assessment`），并在 `agenda_ops` 中保留次日深度链与前瞻完整对账待办。
 
 ### Step 11：确认或补建 T+1 深度链自动任务
-- 检查本工作区 `.agents/user/automations/dalton-<t>-earn-<period>-tp1.json`（T+1 交易日 20:00 当地市场时区）是否已由 `dalton-earnings-calendar` 建立、处于激活状态（`"active"`）且时间正确。
-- 若该文件不存在或时间有误（针对 Core 公司或 PM 要求深度跟踪的公司），立即按 `.agents/skills/dalton-earnings-calendar/SKILL.md` 里的 `tp1` 模板在本工作区直接写文件补建（分析师对本工作区 `dalton-*` 自动任务有常设授权，无需询问 PM）。
+- 检查本工作区的 `dalton-<t>-earn-<period>-tp1` 自动任务（T+1 交易日 20:00，当地市场时区）是否存在、处于激活状态且时间正确。
+- 不存在或时间有误时（Core 公司或 PM 要求深度跟踪的公司），调用 `dalton_schedule_automation(action="upsert", name="dalton-<t>-earn-<period>-tp1", trigger_type="once", next_run_at=..., timezone_name=..., instruction=..., ticker=...)` 补建，`instruction` 按 `.agents/skills/dalton-earnings-calendar/SKILL.md` 的 `tp1` 模板填写，无需询问 PM。
 - Step 1 的 `lagging` 为 `true`、而本工作区最终没有次日深度链任务时，按 `.agents/skills/dalton-model/SKILL.md`「运行开头看模型是否落后」写一条模型待办。
 
 ### Step 12：交付前 14 项数据质量门自检（Data-Quality Gate）
@@ -122,12 +121,12 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
 - **推送稿两轮语言审查与原样回复**：写作前先读 `.agents/skills/dalton-conventions/SKILL.md` §8 与 `.agents/skills/dalton-conventions/references/writing.md` §2 第 5 条并按其执行（个人推送卡片写作要求、用词对照表与缺口披露位置，其中 `## 结论` 用一两句话说清业绩与指引结果及对我们看法的影响），将推送正文写入 `research/push/<D>-earnings-flash-<季度>.md` 并完成两轮 `check_language`，最后回复与该推送稿逐字相同。
-- 快讯落盘 `research/<D>-flash-<季度>.md`、写完 verdict 与推送稿两轮语言审查之后、推送 PM 之前，调用 `dalton_check_done(workflow="dalton-earnings-flash", params={"ticker": ..., "quarter": ..., "as_of": "<本稿 D>"})`（`<D>` 统一用财报发布的美东业务日，与快讯文件名一致；新近度按本轮运行开始时间核对，跨美东零点的自动唤醒不会因此误判）。
+- 快讯落盘 `research/<D>-flash-<季度>.md`、写完 verdict 与推送稿两轮语言审查之后、推送 PM 之前，调用 `dalton_check_done(workflow="dalton-earnings-flash", params={"ticker": ..., "quarter": ..., "as_of": "<本稿 D>"})`（`<D>` 统一用财报发布的美东业务日，与快讯文件名一致）。
 - **用户指定文件名时传 `note_path`**：用户点名了交付文件名（如 `research/2026-10-30-update-FY26Q4.md` 一类的 update 稿）时，`params` 加 `"note_path": "<实际文件名>"`（必须是当前工作区 `research/` 下的 `.md`），完成契约改按该实际路径核对；不传则默认核对 `research/<D>-flash-<季度>.md`。既不要为过检查另写一份默认名文件，也不要改掉用户指定的文件名。
-- `done=false` 时按 `missing` 先补齐再查（快讯文件缺失或过小就补齐、verdict 未写或 `trigger.kind` 不是 `earnings` 就 `knowledge_append_verdict`、推送稿语言审查缺轮次或第 2 轮哈希对不上就补跑 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 ---
 
 ## 输出模板
 
-按 [`templates/flash.md`](templates/flash.md) 写入 `research/<D>-flash-<季度>.md`，并在当前对话输出相同正文（外部通知由 Dalton 通知模块按用户的<!-- DALTON_CAP:channel_feishu -->飞书<!-- DALTON_CAP_ELSE -->通知<!-- /DALTON_CAP -->开关统一处理）。
+按 [`templates/flash.md`](templates/flash.md) 写入 `research/<D>-flash-<季度>.md`，并在当前对话输出相同正文。

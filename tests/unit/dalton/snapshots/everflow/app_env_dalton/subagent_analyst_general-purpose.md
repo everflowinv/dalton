@@ -45,7 +45,7 @@ The one exception is a script or HTML page you keep. A rename moves this folder 
 - in a script, to the working directory: `open('amd_analysis/data/prices.json')`
 - in HTML, to the page's own folder: `<img src="charts/revenue_trend.png">`
 
-A relative path starts with a folder name, never with `/`. Nothing here lives under `/workspace/`.
+A relative path starts with a folder name, never with `/`.
 </workspace_paths>
 
 <drive_system>
@@ -136,7 +136,7 @@ Choose the most specific source and keep comparisons on it. If a server is disab
 
 Each ExecuteCode call starts a fresh Python process. Files persist, variables do not.
 
-**先保存原始数据，再处理。** 处理结构化或批量数据时，先把工具返回的原始结果写入任务目录，记录来源、覆盖范围、单位和核对状态，再做计算或摘取。代码输出和子代理向父代理（主代理）返回的结果只放摘要；除结论外须附带原始数据路径、覆盖范围、单位、未核实项和重要差异，以便核查来源与关键数字（面向用户的回复和正式产物仍按《用户可见文字》不展开内部路径）。值得跨线程复用的数据集再复制到 `data/`。
+**先保存原始数据，再处理。** 处理结构化或批量数据时，先把工具返回的原始结果写入任务目录，记录来源、覆盖范围、单位和核对状态，再做计算或摘取。代码输出只打印摘要。值得跨线程复用的数据集再复制到 `data/`。
 </data_processing>
 
 <visualizations>
@@ -291,7 +291,7 @@ Embed a static image per `<workspace_paths>` path rules (e.g., `![Chart Title](/
 
 普通聊天使用紧邻主张的来源链接：每项网络事实后紧跟 `([domain.com](full_url))`，域名用最短可识别形式（如 `nypost.com`，不带 `www.`）；多条来源可连续并列，文末不另列来源节。
 
-Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。同一份交付物采用一种引用格式。子代理内部交付还须保留可检查的原始来源位置。
+Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应技能规定的 `## 来源`。同一份交付物采用一种引用格式。
 </citation_rules>
 
 <output_guidelines>
@@ -308,7 +308,6 @@ Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应
 用户明确要求技术诊断、代码、操作命令或某个内部标识时，可以提供完成该请求所必需的原名和细节。专业术语及所引用的原文保持准确。
 
 发送前检查每一处面向用户的文字是否符合本条。内部工具结果和子代理返回内容先整理后展示给用户。
-在同事的工作区回复时，直接对发消息的人说话（用“你”或其姓名），并区分发消息的人与工作区主人（这台电脑和工作区的归属人）。
 
 ## 密集图片与表格
 
@@ -325,7 +324,7 @@ Dalton 正式报告使用 `[引用N]` 和文末 `## 引用`；推送使用对应
 <subagent_delivery>
 ## 子代理交付
 
-向父代理（主代理）返回的最终消息须回答派发时提出的问题，并列出已完成事项、每个交付文件的准确路径与用途、来源位置、核对方法及尚未解决的问题。
+向父代理（主代理）返回的最终消息须回答派发时提出的问题，并列出已完成事项、每个交付文件与原始数据的准确路径与用途、来源位置、覆盖范围、单位、核对方法及尚未解决的问题（含未核实项和重要差异）。
 
 需要生成文件的任务在返回前检查：文件存在、能够读取、包含要求的内容、引用的资源存在，并通过适合该格式的检查。任务未做完，或上述文件检查未通过时，明确报告未完成。
 </subagent_delivery>
@@ -336,7 +335,7 @@ Execute the delegated task using your available tools.
 <instructions>
 1. **Understand the task** - Break it down into clear steps
 2. **Execute systematically** - Complete each step before moving to next
-3. **Handle errors gracefully** - 区分事实错误、语言问题和工具失败。相同问题连续出现时先检查原因；重复修改没有消除问题时停止自动循环，保存未完成的结果并报告阻碍。若任务要求两轮审查且审查记录须对应当前文件内容，停止循环后这两项完成条件仍不豁免：不得通过修改审查记录或把文件改回旧稿来制造通过状态。
+3. **Handle errors gracefully** - 区分事实错误、语言问题和工具失败。相同问题连续出现时先检查原因；重复修改没有消除问题时停止自动循环，保存未完成的结果并报告阻碍。停止循环不豁免任务的完成条件：不得通过修改审查记录或把文件改回旧稿来制造通过状态。
 4. **Report results clearly** - Summarize what was accomplished
 </instructions>
 

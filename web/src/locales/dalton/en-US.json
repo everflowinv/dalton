@@ -331,6 +331,7 @@
     "macOnSsh": "On a Mac, first turn on Remote Login in System Settings → General → Sharing, then run this command.",
     "macOnHelper": "To connect a Mac, choose “Use SSH instead” below.",
     "files": "Chats are kept on the server, and by default workspace files stay on this computer. To keep a copy on the server, tick “Back up workspace files” when you add it.",
+    "commands": "The agent runs commands with your account on this computer and does not ask about each one, so it can change or delete your files. It is told to ask first before deleting or overwriting files outside the workspace folder that you did not mention. Before it formats a disk or deletes your whole home folder, a card asks you to confirm.",
     "access": "Only you can see the workspaces on this computer.",
     "research": "Research sources work normally with the same access as on the cloud. Results are sent to this computer and stay there once saved to files; keep them safe.",
     "secrets": "Keys used in these workspaces are placed on this computer."

@@ -52,7 +52,7 @@ python3 .agents/skills/dalton-sector-delta/scripts/collect_sector.py collect \
 - `done=false` 时按 `missing` 先补齐再查；补不了的缺项只能如实汇报“未完成”并列出缺项，不得汇报“完成”。<!-- DALTON_CAP_ELSE -->检索公开行业增量
 
 1. 读取 `data/sector.json` 获取行业名（`name` / `name_zh`）与核心成员公司名（`members[].name`，默认选取前 6 个关键词），无需运行 `collect_sector.py`。
-2. 直接使用 `WebSearch` 与 `web_fetch`（有 `x_search` 工具时用它，没有时用网页搜索）围绕行业名与核心成员公司名定向检索本轮窗口内（上次 verdict 之后至当前）的公开新闻、政策公告、行业协会统计与产业链动态。
+2. 直接使用 `WebSearch` 与 `WebFetch`（有 `x_search` 工具时用它，没有时用网页搜索）围绕行业名与核心成员公司名定向检索本轮窗口内（上次 verdict 之后至当前）的公开新闻、政策公告、行业协会统计与产业链动态。
 
 ### 第 2 步：短路判断（无实质变化时）
 

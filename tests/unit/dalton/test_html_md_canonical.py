@@ -17,7 +17,7 @@ from harness.agent.prompts import get_loader, reset_loader
 
 USER_VISIBLE = "所有直接面向用户的文字使用用户当前要求的语言"
 
-NARROWING = "This preference is narrowed for Dalton work"
+NARROWING = "Dalton work narrows the user's output_format ranking"
 
 # Same call shape as test_role_prompt: the static system prompt does not read
 # the user profile. subagent_summary is rendered with no default.

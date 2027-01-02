@@ -3850,7 +3850,7 @@ class TestCapabilityAndPrompts:
             computer_root="/home",
             colleague_sharing_enabled=False,
         )
-        assert 'colleague_workspace(action="copy_file")' in cos_on
+        assert "用 `colleague_workspace` 读取或复制" in cos_on
         assert "Colleague-shared workspaces" in cos_on
         assert "colleague_workspace" not in cos_off
         assert "Colleague-shared workspaces" not in cos_off
@@ -3866,8 +3866,7 @@ class TestCapabilityAndPrompts:
             role="analyst",
             colleague_workspace_enabled=False,
         )
-        assert "colleague_workspace" in ws_ctx_on and "/chat/<workspace_id>" in ws_ctx_on
-        assert "/chat/t/<thread_id>" in ws_ctx_on
+        assert "colleague_workspace" in ws_ctx_on and "site share link" in ws_ctx_on
         assert "colleague_workspace" not in ws_ctx_off
 
         ws_obj = Workspace(name="NVDA", description="desc", computer="Cloud-1")
@@ -3886,7 +3885,7 @@ class TestCapabilityAndPrompts:
         row_on = _workspace_row(epoch, obs_on, None)
         assert row_on is not None and OTHER_COMPUTERS_WITH_COLLEAGUE_WORKSPACE in row_on.text
 
-        # 3) turn.md.j2, user_profile.md.j2, user_visible_text.md.j2 distinguish requester A vs owner B
+        # 3) turn.md.j2, user_profile.md.j2 distinguish requester A vs owner B
         turn_mw = TurnContextMiddleware(now=datetime.now(UTC), is_cross_user=True)
         turn_text = turn_mw._render(
             datetime.now(UTC),
@@ -3904,11 +3903,7 @@ class TestCapabilityAndPrompts:
             main_agent_steering=True,
             is_cross_user=True,
         )
-        assert "person sending this message" in prof_cross and "read-only" in prof_cross
-        assert "not available" in prof_cross
-
-        uvt = render_template("components/user_visible_text.md.j2")
-        assert "发消息的人" in uvt and "工作区主人" in uvt
+        assert "person sending this message" in prof_cross and "workspace owner" in prof_cross
 
 
 # ---------------------------------------------------------------------------

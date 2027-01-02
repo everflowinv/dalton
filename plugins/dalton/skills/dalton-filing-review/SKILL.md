@@ -13,7 +13,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ## 目标与触发方式
 
 覆盖公司披露新监管公告时，分析师读取公告原文、核对数字与措辞变化、判断对 thesis 与 debate 的影响并给出事件五词结论：
-- **自动唤醒（美股 SEC 与 A 股、港股巨潮公告）**：由 `dalton-<t>-watch.json` 配合后端 PK.16 注入 `<dalton_wake>`——美股由 `sec` 探针发现（含 `kind="filing"`、信号 `id`、表单类型与 `accession` 号）；A 股和港股公告都由 cnhk 探针经巨潮发现（payload 带上 `title`、`date`、`pdf_link`、`source="cninfo"`）。
+- **自动唤醒（美股 SEC 与 A 股、港股巨潮公告）**：由 `dalton-<t>-watch.json` 配合后端注入 `<dalton_wake>`——美股由 `sec` 探针发现（含 `kind="filing"`、信号 `id`、表单类型与 `accession` 号）；A 股和港股公告都由 cnhk 探针经巨潮发现（payload 带上 `title`、`date`、`pdf_link`、`source="cninfo"`）。
 - **手动或研究任务调用**：`/dalton-filing-review {TICKER} {FORM} {ACCESSION}`（美股若未传 accession，先调 `dalton_sec.list_filings` 取最新一份该表单；港股与 A 股<!-- DALTON_CAP:cn_hk -->调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)` 取最新法定公告，`end` 不得晚于当天 `TODAY`；查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 检索港交所披露易（`site:hkexnews.hk`）、巨潮资讯或交易所官网获取最新法定公告原文<!-- /DALTON_CAP -->）。
 - **来源阶梯**：严格遵循 `定期报告（10-Q/10-K/20-F/年报/中报/季报） > 临时重大事项公告（8-K/6-K/业绩公告） > 新闻稿` 的一手权威优先级；<!-- DALTON_CAP:cn_hk -->`dalton_cnhk.ask(...)` 平台数据仅作二手初值线索，<!-- /DALTON_CAP -->核心财务数字一律以法定公告原文为准。
 - **Watch 表单配置初始化**：若读取 `agenda.md`（`data/agenda.json`）发现 `watch.filings.forms` 尚未设置，按 `.agents/skills/dalton-filing-review/references/watch-forms.md` 的推荐配置调用 `knowledge_update(doc="agenda", ...)` 写入。
@@ -83,7 +83,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 1. **追加事件结论（必做）**：调用 `knowledge_append_verdict`：
    - `verdict.verdict`：五词正式词形；
    - `verdict.trigger.kind`：`"filing"`（手动无信号时填 `"manual"`）；
-   - `verdict.trigger.ref`：**自动唤醒时必须与 `<dalton_wake>` 里的信号 `id` 严格一致**（用于 PK 验收与防重核对）；手动审阅美股 SEC 公告时可填本次公告的 `accession` 号；
+   - `verdict.trigger.ref`：**自动唤醒时必须与 `<dalton_wake>` 里的信号 `id` 严格一致**（用于防重核对）；手动审阅美股 SEC 公告时可填本次公告的 `accession` 号；
    - `verdict.event` / `verdict.rationale`：美股 SEC 公告必须在 `event` 或 `rationale` 中写明本次公告的表单类型、提交日期与 `accession` 号；`source=cninfo` 的公告写明 `date`、`title`、`pdf_link`（注意：`verdict.schema.json` 不允许 `verdict.evidence` 字段，引用知识层证据条目用 `verdict.evidence_ids: ["E-..."]`）；
    - `verdict.next_validation`：下一项验证的 `{what, due}`；
    - `verdict.progress`：`"none"` | `"some"` | `"resolved"`；
@@ -96,6 +96,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
-- 向 PM 汇报“完成”（或例行文件记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-filing-review", params={"ticker": ..., "as_of": "<笔记日期>", "form": "<表单，巨潮公告填 cninfo>", "accession": "<accession 短号；巨潮公告填 title 简称>"})`，参数与第 4 步笔记文件名一致（`as_of`/笔记日期统一用公告提交的美东业务日；新近度按本轮运行开始时间核对，跨美东零点的自动唤醒不会因此误判）。
+- 向 PM 汇报“完成”（或例行文件记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-filing-review", params={"ticker": ..., "as_of": "<笔记日期>", "form": "<表单，巨潮公告填 cninfo>", "accession": "<accession 短号；巨潮公告填 title 简称>"})`，参数与第 4 步笔记文件名一致（`as_of`/笔记日期统一用公告提交的美东业务日）。
 - 契约要求：第 4 步审阅笔记、本轮 `trigger.kind` 为 `filing` 或 `manual` 的 verdict；verdict 不是 `NO_CHANGE` 时，`thesis`/`debate`/`drivers`/`management` 至少一份须有本轮 `knowledge_update` 写入的新版本。
-- `done=false` 时按 `missing` 先补齐再查（审阅笔记缺失就补写、verdict 未写就 `knowledge_append_verdict`、非 `NO_CHANGE` 却没有知识更新就按第 5 步第 2 项 `knowledge_update`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。

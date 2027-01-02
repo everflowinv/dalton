@@ -64,7 +64,9 @@ describe("a member's own computer in a Dalton build", () => {
 
   it('says what is different before the computer is connected', async () => {
     await openConnectPage();
-    expect(await screen.findByTestId('own-computer-notice')).toBeVisible();
+    const notice = await screen.findByTestId('own-computer-notice');
+    expect(notice).toBeVisible();
+    expect(notice).toHaveTextContent('does not ask about each one');
   });
 
   it('shows no notice in other builds', async () => {

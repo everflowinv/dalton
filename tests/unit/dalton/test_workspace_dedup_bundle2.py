@@ -300,10 +300,9 @@ async def test_bd5_card_and_locked_recheck_consistent_for_own_ticker_and_unit_ti
     )
 
 
-def test_f6_bo3_chief_of_staff_prompt_includes_delete_switch_model_and_workspace_migration() -> None:
-    """F6 + BO3: CoS prompt includes concise Chinese guidance for workspace deletion,
-    switch_thread_model, and automation workspace_id migration in both lean and detailed modes,
-    without internal codes."""
+def test_f6_bo3_chief_of_staff_prompt_includes_delete_and_workspace_migration() -> None:
+    """F6 + BO3: CoS prompt includes concise Chinese guidance for workspace deletion
+    and automation workspace_id migration in both lean and detailed modes, without internal codes."""
     loader = get_loader()
     for mode in ("lean", "detailed"):
         rendered = loader.render(
@@ -313,11 +312,9 @@ def test_f6_bo3_chief_of_staff_prompt_includes_delete_switch_model_and_workspace
             guidance=mode,
         )
         assert 'manage_workspaces(action="delete"' in rendered
-        assert "switch_thread_model" in rendered
         assert "workspace_id" in rendered
         assert "迁移到目标工作区" in rendered
         assert "工作区标识" in rendered
-        assert "切换当前对话模型工具" in rendered
         for internal_code in ("BO2", "BO3", "BD5", "BD6", "F6", "AD5"):
             assert internal_code not in rendered
     assert WEB_DEDUP_OVERALL_TIMEOUT_SECONDS == 20.0

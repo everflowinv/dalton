@@ -126,7 +126,7 @@ dalton_estimates.consensus(ticker="<TICKER>")
 
 1. **监管披露与公司 IR（`dalton_sec` / `WebSearch`）**：美股使用 `dalton_sec.list_filings` 与 `dalton_sec.get_company_facts` 读取上季财报与最新指引原文；港股与 A 股使用 `WebSearch` 查披露易（`site:hkexnews.hk`）、巨潮资讯及公司 IR 官网。
 2. **卖方一致预期与历史财报反应（`estimates`）**：使用公开行情与一致预期工具（如 `yf_fundamentals`、`get_earnings_history`）获取一致预期快照并落盘到 `data/consensus/`。
-3. **卖方前瞻、行业前瞻与高频跟踪（`WebSearch` / `web_fetch`）**：按“公司名（含常用中英文别名）”与“Ticker”分别检索主流卖方前瞻摘要、行业前瞻、公开电话会纪要及高频行业跟踪数据，优先回溯原始正文核实。<!-- DALTON_CAP:wechat_mp -->
+3. **卖方前瞻、行业前瞻与高频跟踪（`WebSearch` / `WebFetch`）**：按“公司名（含常用中英文别名）”与“Ticker”分别检索主流卖方前瞻摘要、行业前瞻、公开电话会纪要及高频行业跟踪数据，优先回溯原始正文核实。<!-- DALTON_CAP:wechat_mp -->
 4. **公众号文章库（`dalton_wechat_mp`，按需补充）**：可调用 `dalton_wechat_mp.search` / `dalton_wechat_mp.read` 补充检索，引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。<!-- /DALTON_CAP --><!-- /DALTON_CAP -->
 
 ---
@@ -157,7 +157,7 @@ dalton_estimates.consensus(ticker="<TICKER>")
    - **所有来自图片、PDF 演示稿或图表中的数字，必须查看原图逐项核对：正负号、小数点、单位（百万/十亿/bps/%）、期间标签（FY/CY、Q/YTD）**；
    - **严禁直接采信未经核对的自动识图文字描述作为数字证据**；若原图模糊或附件缺失，必须标注缺口，不得盲信二手摘要数字。
 2. **正文完整读取**：
-   - 使用 `web_fetch` 或文件读取工具读完目标报告与公告原文，仅看到标题或搜索摘要出现公司名，绝不等于已读过该机构的观点。<!-- /DALTON_CAP -->
+   - 使用 `WebFetch` 或文件读取工具读完目标报告与公告原文，仅看到标题或搜索摘要出现公司名，绝不等于已读过该机构的观点。<!-- /DALTON_CAP -->
 
 ---
 

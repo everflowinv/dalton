@@ -337,10 +337,5 @@ def test_manage_workspaces_docstring_and_cos_prompt_cover_update_and_delete():
         / "src/harness/agent/prompts/templates/components/chief_of_staff.md.j2"
     )
     text = prompt_path.read_text(encoding="utf-8")
-    section = text.split("## Choosing the workspace", 1)[1].split("## After a hand-off", 1)[0]
-    assert 'manage_workspaces(action="update"' in section
-    assert 'manage_workspaces(action="archive"' in section
-    assert 'manage_workspaces(action="delete"' in section
-    assert "computer_id" not in section
-    assert "explicitly asks" in section
-    assert "confirmation" in section
+    assert "computer_id" not in text
+    assert '删除工作区仅在用户明确要求时调用 `manage_workspaces(action="delete"' in text

@@ -91,19 +91,7 @@ python3 .agents/skills/dalton-thesis-delta/scripts/collect.py collect \
 <!-- /DALTON_CAP --><!-- /DALTON_CAP -->   - 公开新闻与公开披露：用当前可用的公开来源，复用本轮已查结果，核查<!-- DALTON_CAP:internal_research -->采集包窗口（`since` / `until`）<!-- DALTON_CAP_ELSE -->本轮窗口<!-- /DALTON_CAP -->内的公开新闻、公司动态与公开卖方评级/目标价调整，挑带新数字的关键报道读取全文；
    - SEC / 港股与 A 股新公告：若当日 `dalton-filing-review` 或 `dalton-earnings-flash` 已经在 `verdicts.md` 写过同一份公告的结论，直接引用，不重复拆解；否则美股读取对应 SEC Item 或附件，港股与 A 股<!-- DALTON_CAP:cn_hk -->调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=..., end=..., limit=20)` 读取巨潮法定公告原文（港股未覆盖时用 `WebSearch` 查披露易 `site:hkexnews.hk` 原文链接），并可调用 `dalton_cnhk.ask(query=..., limit=20)` 辅助核查资金流、两融、回购或股东变动（平台财务表仅作初值，核心数字回公告核实）<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与公开网页读取检索港交所披露易 `site:hkexnews.hk`、巨潮资讯网及公司 IR 官网法定公告原文核实核心数字与回购/股东变动<!-- /DALTON_CAP -->。<!-- DALTON_CAP:wechat_mp -->
    - 公众号文章库（可选来源 `wechat-mp`，按需补充）：完成以上原有来源核查后，若增量含 `wechat-mp` 条目，可按需调用 `dalton_wechat_mp.read`<!-- DALTON_CAP:research_all -->（或 `dalton_research_all.read`）<!-- /DALTON_CAP -->读全文，引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。<!-- /DALTON_CAP -->
-3. 严格按 `.agents/skills/dalton-thesis-delta/references/materiality.md` 的十条标准判定本轮是否为**重要变化（`material=yes`）**：
-   - **重要（任一命中即 `material=yes`）**：
-     1. 自动提示命中下一财年 EPS、下一财年/下一季收入或目标价均值变化阈值，且经核查非单纯口径噪音；
-     2. 主要券商评级变化、目标价变动 ≥10%，或下一财年 EPS / 费用 / capex 预测发生实质调整，且不在已有观点池中；
-     3. 公司事实变化：业绩、指引、8-K 重大事项、融资（股权/可转债/大额发债）、管理层新表态、金额重大的法律或监管事项或时间表变化；
-     4. 某条 `debate` 的当前倾向或置信度发生改变，或浮现新分歧；
-     5. 某个核心 KPI 越过 `data/thesis.json`（`thesis.md`）中的确认、警告或证伪阈值；
-     6. 买方持仓、拥挤度或 whisper 发生明显变化<!-- DALTON_CAP:sales_notes|tmtb -->（来自 `dalton_sales_notes` 或 `dalton_tmtb`）<!-- DALTON_CAP_ELSE -->（来自主流公开机构点评或市场共识报道）<!-- /DALTON_CAP -->；
-     7. 催化剂新增、改期或取消；
-     8. 两个互不相关的专业 X 账号提出同一个新基本面论据，或 X 上的新数据点被第二个独立来源证实；
-     9. 价格自动提示命中（单日 ≥4% 或 5 日 ≥8%）并找到基本面/事件原因（若价格触发任务已跑过 `/dalton-stock-move`，直接引用其结论，不重复归因）；
-     10. 财报 8-K（Item 2.02）首次出现总是重要（若 `/dalton-earnings-flash` 已跑，引用其结论并聚焦卖方修正）。
-   - **不重要（`material=no`）**：已有观点的重复转述、单条孤立 X 帖、泛泛的常规财报前瞻、小券商微调目标价且无新论据。
+3. 严格按 `.agents/skills/dalton-thesis-delta/references/materiality.md` 的十条标准判定本轮是否为**重要变化（`material=yes`）**（先读该文件；其中同时列了不算重要的情形）。
 
 ### 第 3 步：分支处理（更新知识层 / 写增量笔记 / 决定是否推送）
 

@@ -25,19 +25,18 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 当由每日定时任务（`dalton-director-daily`）或用户手动唤醒时，按以下 6 步顺序执行：
 
 ### Step 1：拉取全覆盖看板（`dalton_coverage_board`）
-调用 `dalton_coverage_board()` 获取全覆盖公司实时状态与服务端已算好的优先级候选列表，返回结构包括：
-- `companies`：各公司的 `workspace_id`、`ticker`、`company_name`、`tier`（小写 `"core"` / `"watch"`）、`sector`、`aggregate_status`、`house_view`（`{stance, conviction}`）、`stance`、`conviction`、`one_liner`、`thesis_version`、`official_version`、`last_verdict`（`{id, verdict_id, word, verdict, at, event_date, summary, thread_id}`）、`open_questions`（每项 `{id, question, value, urgency, backoff_until, waiting_pm, decision_impact}`）、`open_signals`（每项 `{id, kind, summary}`）、`next_events`（每项 `{type, title, date, date_status}`）、`next_catalyst`、`waiting_pm`（每项 `{id, what, since}`）、`publish_awaiting_pm`（每项 `{request_id, title}`）、`last_publication`（`{publication_id, title, report_type, published_at}`）、`last_scan_at`（最近扫描）、`last_revaluation_at`（最近投资重估）、`scan_staleness`（最近扫描权重）、`revaluation_staleness`（最近投资重估权重）、`scan_only_stale`（仅扫描而长期未投资重估；已用最近扫描与最近投资重估替代旧版混在一起的 `last_research_at`）、`pending_signals`、`sec_probe_degraded`、`model`（本方模型状态，见下）。
-  - **本方模型（`model`）**：`{has_model, version, actuals_through, lagging, age_days}`。`has_model` 表示知识层登记了当前模型版本；`version` 是当前模型版本号（如 `v02`）；`actuals_through` 是模型里实际值已到的期间；`lagging=true` 表示模型实际值落后于财报日历里最新已披露的季度，`null` 表示无法判断；`age_days` 是当前版本登记距今天数。`model` 为 `null` 时表示这次没读到模型登记，按其他字段照常排期。
-  - **最近扫描（`last_scan_at`）**：该公司最近一次有任何研究运行落下 `verdict`（含 `NO_CHANGE`）或 `thesis` 的 `underwriting.scenario_version` 递增的时间（`dalton-thesis-delta` 每条分支都会写 `verdict`，已覆盖在内）。
-  - **最近投资重估（`last_revaluation_at`）**：最近一次 `thesis` 的 `underwriting.scenario_version` 递增的时间，或者最近一次五词结论不是 `NO_CHANGE`（`NEW_THESIS`、`THESIS_STRENGTHENED`、`THESIS_WEAKENED`、`THESIS_BROKEN`）的时间，取两者较晚的；不含 `underwriting` 块的旧版 `thesis` 只看五词结论。
-  - **仅扫描而长期未投资重估（`scan_only_stale`）**：看板和排期都分别使用最近扫描（`last_scan_at`）与最近投资重估（`last_revaluation_at`），不再用一个混在一起的“最近更新”；只做扫描（连续 `NO_CHANGE`）、长期未投资重估的公司（`scan_only_stale=true`）会被单独标出并抬高最近投资重估权重（`revaluation_staleness`）。
-- `candidates`：服务端已按紧迫度与两种新鲜度权重算好并排好序的候选任务列表，每项包含 `rank`、`workspace_id`、`ticker`、`task`、`kind`（候选任务来源类型，仅允许 `"open_question"`、`"validation_check"`、`"event_note"` 三种）、`score`、`est_usd`、`decision_impact`（这个问题解决后会改变哪个决定）、`last_scan_at`、`last_revaluation_at`、`scan_staleness`、`revaluation_staleness`、`scan_only_stale`、`why`。
+调用 `dalton_coverage_board()` 获取全覆盖公司实时状态与服务端已算好的优先级候选列表。返回的键名见工具说明，下面只写需要解释的几项：
+- `companies[].model`（本方模型）：`lagging=true` 表示模型实际值落后于财报日历里最新已披露的季度，`null` 表示无法判断；`model` 为 `null` 表示这次没读到模型登记，按其他字段照常排期。
+- `last_scan_at`（最近扫描）：最近一次研究运行落下 `verdict`（含 `NO_CHANGE`）或 `underwriting.scenario_version` 递增的时间。
+- `last_revaluation_at`（最近投资重估）：最近一次 `underwriting.scenario_version` 递增，或五词结论不是 `NO_CHANGE` 的时间，取较晚者。
+- `scan_only_stale=true`：只做扫描、长期未投资重估的公司，排期时已被抬高权重。
+- `candidates`：服务端已算好并排好序的候选任务；`kind` 只有 `open_question`、`validation_check`、`event_note` 三种；`decision_impact` 是这个问题解决后会改变哪个决定。
 - `units`（启用 `colleague_sharing` 能力的部署向内部成员和管理员返回此键）：已登记覆盖单元视图，行业与公司各一条，每项 `{unit_id, kind(company|sector), slug, display_name, owner_user_id, workspace_id, readable, delegatable, auto_tracked}`；行业单元另有 `members`：每项 `{member_id, name, ticker, company_unit_id, workspace_created, workspace_id, scope, reason, valid_until}`。三态含义：`readable`=可读（按共享权限可见）；`delegatable`=可派发（本人工作区，或部署已启用同事派发且共享权限为 `rw`〔读写〕的同事工作区，以工具返回的当前状态为准）；`auto_tracked`=纳入本人自动调度（本人有 `dalton-*` 自动化挂在该工作区）。**同事共享的行业/公司可以是资料来源（readable），但不会因为可见就成为本人调度对象**；`workspace_created=false` 的成员表示尚未建公司工作区，是否建由用户决定，不要擅自初始化。
-- `budget`：今日额度与剩余可分配预算（`cap_usd`、`spent_usd`、`open_reserved_usd`、`remaining_usd`、`reserve_for_events_usd`、`allocatable_usd`）。
-- `est_cost_by_kind`、`pending_approvals`（每项 `{request_id, publish_request_id, workspace_id, thread_id, kind, title, draft_path, review, created_at}`，通过 `workspace_id` 去 `companies` 里对应到公司）、`pm_handoffs`（每项 `{ticker, workspace_id, id, what, since}`）。
+- `budget.allocatable_usd`：本轮可分配预算。
+- `pending_approvals`、`pm_handoffs`：通过 `workspace_id` 到 `companies` 里对应公司。
 
 ### Step 2：按 `candidates` 的 `score` / `rank` 与“这个问题解决后会改变哪个决定”选择任务
-直接使用 `dalton_coverage_board()` 返回的 `candidates` 列表（已综合未消费信号 `event_note`、到期验证节点 `validation_check`、待验证问题 `open_question` 与最近扫描权重 `scan_staleness` / 最近投资重估权重 `revaluation_staleness` 算出 `score` 并按 `rank` 排序；无需也不应自行手算 `days_since_last_verdict` 等不存在的字段）：
+直接使用 `dalton_coverage_board()` 返回的 `candidates` 列表（已综合未消费信号 `event_note`、到期验证节点 `validation_check`、待验证问题 `open_question` 与最近扫描权重 `scan_staleness` / 最近投资重估权重 `revaluation_staleness` 算出 `score` 并按 `rank` 排序）：
 - 按 `candidates` 的 `rank`（`score` 从高到低）依次评估，重点关注 `scan_only_stale=true`（最近扫描新、但最近投资重估旧）的公司。
 - `companies[].model.lagging=true` 的公司也要在同一轮考虑：更新模型实际值的任务不在 `candidates` 里，也没有 `rank`，与 `candidates` 的优先级和预算规则对照取舍，同样写明「这个问题解决后会改变哪个决定」；`open_questions` 里以「【模型】」开头的模型待办按普通待验证问题排期。巡检摘要里列出没有模型（`has_model=false`）和模型落后（`lagging=true`）的公司。
 - **排期里每个待办必须写明“这个问题解决后会改变哪个决定”**（`decision_impact`，例如会不会改变方向 `stance`、可执行度 `actionability` 或仓位）；未写明“这个问题解决后会改变哪个决定”的待办不排入计划。
@@ -109,7 +108,7 @@ python3 .agents/skills/dalton-research-director/scripts/render_coverage.py \
    - 每周末（`dalton-director-weekly`）调用 `dalton-weekly-review` 技能及 `weekly-coverage-review` 工作流。
    - 对周报筛出的异动标的（Movers）与 Watch 命中项，生成下周研究提案（Proposals），并在配额内通过 `delegate_to_analyst` 下发或通过 `dalton_agenda_note` 写入各公司 `agenda.md`。
 2. **跨公司专题研究（Topic Research）**：
-   - 当识别到影响 $\ge 2$ 家覆盖公司的行业级变化（如供应链涨价、监管新规、技术路线切换），选定与该专题最核心相关的一家覆盖公司工作空间，调用 `delegate_to_analyst(question=..., workspace_id=..., report_back=True)` 把专题交给该公司工作区的分析师运行 `dalton-topic-research`（在 `question` 中写明专题名称、`slug`、关联公司 `related_tickers` 与核心可证伪问题）。
+   - 当识别到影响 2 家及以上覆盖公司的行业级变化（如供应链涨价、监管新规、技术路线切换），选定与该专题最核心相关的一家覆盖公司工作空间，调用 `delegate_to_analyst(question=..., workspace_id=..., report_back=True)` 把专题交给该公司工作区的分析师运行 `dalton-topic-research`（在 `question` 中写明专题名称、`slug`、关联公司 `related_tickers` 与核心可证伪问题）。
    - 专题完成后，将《对覆盖公司的含义》章节中涉及其他覆盖公司的验证点通过 `dalton_agenda_note` 或 `delegate_to_analyst` 分发至对应公司工作空间。
 
 ## 3b. 行业层跨层研究协调（Cross-Layer Coordination）
@@ -141,8 +140,8 @@ python3 .agents/skills/dalton-research-director/scripts/render_coverage.py \
 ## 4. Home 空间 PM 问答路由规则（Home PM QA Routing，对齐 `dalton-pm-qa`）
 
 当 PM 在 **Dalton Home** 空间直接向你提问时：
-1. **单公司问题**：先读取该公司工作空间的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md`（只读）。若现有知识账本足以回答，直接按 `dalton-pm-qa` 五段式结构作答；若需要拉取新财报/新数据并更新该公司知识层，调用 `delegate_to_analyst` 交由该公司分析师核实并更新知识库后再汇总回答。
-2. **跨公司对比 / 组合层问题**（如“比较 NVDA 与 AVGO 的 AI ASIC 竞争与股东回报”）：在 Home 空间横向读取多家公司的 `thesis.md`、`drivers.md` 与财务透镜数据，在同一张对比表中对齐口径（币种、财年期间、GAAP/Non-GAAP）后按 `dalton-pm-qa` 五段式结构作答；若暴露某家公司存在未覆盖的证据缺口，调用 `dalton_agenda_note` 记入该公司 `agenda.md`。
+1. **单公司问题**：先读取该公司工作空间的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md`（只读）。若现有知识账本足以回答，直接按 `dalton-pm-qa` 作答；若需要拉取新财报/新数据并更新该公司知识层，调用 `delegate_to_analyst` 交由该公司分析师核实并更新知识库后再汇总回答。
+2. **跨公司对比 / 组合层问题**（如“比较 NVDA 与 AVGO 的 AI ASIC 竞争与股东回报”）：在 Home 空间横向读取多家公司的 `thesis.md`、`drivers.md` 与财务透镜数据，在同一张对比表中对齐口径（币种、财年期间、GAAP/Non-GAAP）后按 `dalton-pm-qa` 作答；若暴露某家公司存在未覆盖的证据缺口，调用 `dalton_agenda_note` 记入该公司 `agenda.md`。
 3. **覆盖名单与财报日历维护（`dalton_coverage`）**：
    - 当用户说“把 X 加进覆盖或财报日历”“把某类股票加进来”“把 X 调成 Core/Watch”“不再跟踪 X”或“查看我的覆盖名单”时，调用 `dalton_coverage` 工具维护当前用户独立的覆盖名单与规则组。
    - 用户点名具体股票时，直接调用 `dalton_coverage(action="add", tickers=[...], tier=...)`；用户说的是一类股票（如“美股半导体大票”）时，必须先调用 `dalton_coverage(action="preview_group", label=..., criteria=...)` 把解析出的公司名单展示给用户确认，确认后再调用 `add_group`。

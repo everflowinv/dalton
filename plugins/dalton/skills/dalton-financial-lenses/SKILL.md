@@ -42,7 +42,7 @@ python3 .agents/skills/dalton-financial-lenses/scripts/anchors.py \
 
 <!-- DALTON_CAP:cn_hk -->#### 3.2 港股与 A 股（`dalton_cnhk`：平台初值 + 法定公告核实）
 1. **平台三表与分红回购初值提取（`dalton_cnhk.ask`，仅作二手初值线索）**：
-   - 在 PTC（程序化工具调用，`execute_code`）中按单一意图分别调用 `dalton_cnhk.ask(...)`（港股传 **5 位纯数字代码**如 `"00700"` 或中文简称，A 股传 **6 位纯数字代码**如 `"600519"` 或中文简称）：
+   - 在代码执行里按单一意图分别调用 `dalton_cnhk.ask(...)`（港股传 **5 位纯数字代码**如 `"00700"` 或中文简称，A 股传 **6 位纯数字代码**如 `"600519"` 或中文简称）：
    ```python
    # 1) 资产负债表、利润表、现金流量表初值（各自单独调用一条 ask；港股加“港股”前缀，A 股直接传代码/名称）
    dalton_cnhk.ask(query=f"{code_or_name} 港股资产负债表", limit=50)

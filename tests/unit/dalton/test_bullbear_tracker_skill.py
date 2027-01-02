@@ -73,8 +73,15 @@ def _review(card: str = CARD_REL, **extra: object) -> dict:
     return body
 
 
+def _skill_text() -> str:
+    """The daily procedure together with the recovery rules it sends the agent to."""
+    return "\n".join(
+        (SKILL / name).read_text(encoding="utf-8") for name in ("SKILL.md", "references/recovery.md")
+    )
+
+
 def test_skill_matches_report_tool_and_keeps_targets_out() -> None:
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    skill = _skill_text()
     rules = (
         (SKILL / "references/common-rules.md").read_text(encoding="utf-8")
         + "\n"
@@ -1410,7 +1417,7 @@ def test_config_driven_supported_tickers_and_workspace_rules_priority(
             collect_mod._use_ticker(bad)
         assert collect_exc.value.status == "unsupported_ticker"
 
-    skill_md = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    skill_md = _skill_text()
     assert "common-rules.md" in skill_md
     assert "state.py rules-path" in skill_md
     assert "rules_path" in skill_md
@@ -2815,7 +2822,7 @@ def test_bullbear_presubmit_card_rejection_and_skipped_target_rules() -> None:
     assert STATE.next_step(review, only_skipped, committed=False, card_present=True)["action"] == "retry_same_cards"
 
     # SKILL.md documents direct submit rejection handling & not counting unsaved submits
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    skill = _skill_text()
     assert "不必再查 `status`" in skill
     assert "服务端未保存报告" in skill
 

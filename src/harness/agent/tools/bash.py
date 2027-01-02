@@ -42,6 +42,7 @@ from harness.core.sandbox.jobs.runner import (
     JobNotLaunched,
     JobOutcome,
 )
+from src.dalton.own_computer_commands import confirm_on_own_machine  # DALTON-HOOK(own-computers)
 from src.observability import (
     TOOL_CHANNEL,
     TOOL_PROVIDER,
@@ -293,6 +294,10 @@ def create_execute_bash_tool(
     ) -> tuple[str, dict[str, Any]]:
         if run_in_background and hand_off is not None and not hand_off.background:
             return command_handoff.FOREGROUND_ONLY, {"mcp_trace": []}
+        # DALTON-HOOK(own-computers): formatting a disk or deleting a whole home waits for the user
+        answers = hand_off.user_id if hand_off is not None and hand_off.background else None
+        if stopped := await confirm_on_own_machine(command, backend.provider, config, user_id=answers):
+            return stopped
         call = CommandCall("Bash", command, description, config, tool_call_id, session)
         return await _guarded(
             command,
@@ -333,6 +338,9 @@ def create_execute_bash_tool(
         except Exception as e:
             return _raised(e)
         assert command is not None
+        # DALTON-HOOK(own-computers): formatting a disk or deleting a whole home waits for the user
+        if stopped := await confirm_on_own_machine(command, backend.provider, config, user_id=None):
+            return stopped
         call = CommandCall("Bash", command, description, config, tool_call_id, session)
         return await _guarded(
             command, working_dir, config, lambda call_id: _run(call, working_dir, call_id)

@@ -28,7 +28,7 @@
    - 当某类相关结果少于 3 条时，换用另一种语言的公司名补查 1 次；
    - 挑出解释本周股价或基本面变化最关键的文档调 `get_document` 读取正文；
    - **配额保护**：若接口返回“无查看权限或额度已达上限”或 `E_DESKTOP_NOT_RUNNING`，**立即停止重试**，在输出文件及“口径与缺口”中如实写明**“AlphaEngine 额度用尽 / 未登录，未覆盖”**，**严禁写成“本周无更新”**。<!-- DALTON_CAP_ELSE -->### 1. 公开卖方观点、评级变动与会议纪要
-- 使用 `WebSearch`（带窗口 `start_date = base - 1d`、`end_date = end + 1d`）与 `web_fetch` 检索主流券商与外资行本周发布的评级调整、目标价变动、盈利预测修正及公开业绩会/行业会议纪要。
+- 使用 `WebSearch`（带窗口 `start_date = base - 1d`、`end_date = end + 1d`）与 `WebFetch` 检索主流券商与外资行本周发布的评级调整、目标价变动、盈利预测修正及公开业绩会/行业会议纪要。
 - 挑出解释本周股价或基本面变化最关键的 2–3 篇报道或公告原文精读正文，不凭标题或简短摘要下结论。<!-- /DALTON_CAP -->
 
 <!-- DALTON_CAP:company_wiki|sales_notes|tmtb|funda_ai|research_all -->### 2. 研究库（<!-- DALTON_CAP:sales_notes -->`dalton_sales_notes`<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes,tmtb|sales_notes,funda_ai|sales_notes,company_wiki -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb`<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb,funda_ai|tmtb,company_wiki -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai`<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai,company_wiki -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:company_wiki -->`dalton_company_wiki`<!-- /DALTON_CAP --><!-- DALTON_CAP:!sales_notes,!tmtb,!funda_ai,!company_wiki,research_all -->`dalton_research_all`<!-- /DALTON_CAP -->）
@@ -46,14 +46,14 @@
 <!-- DALTON_CAP:cn_hk -->3. **港股与 A 股必加 `dalton_cnhk` 深度检索（公告 + 资金面/交易结构）**：
    - **一手公告核查（`dalton_cnhk.filings`）**：调用 `dalton_cnhk.filings(ticker=code_5_or_6, start=base_minus_1d, end=min(end_plus_1d, TODAY), limit=20)`（`filings` 的 `end` 不得晚于当天 `TODAY`，否则整次调用失败；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），检索窗口内巨潮资讯（cninfo）发布的业绩、回购、股东增减持、重大合同或监管公告及 `pdf_link`；查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`。
    - **资金流、两融、龙虎榜、股东/回购与 AH 溢价（`dalton_cnhk.ask`）**：每次调用只查**单一意图**（不要把多个意图拼成一条 query）：资金流类查询必须带具体异动日或窗口日期（如 `query="宁德时代 300750 2026-10-21 主力资金净流入和成交额"`）；两融（`query=f"{code_or_name} {event_date} 两融"`）、龙虎榜（`query=f"{code_or_name} {event_date} 龙虎榜"`）、大宗交易（`query=f"{code_or_name} {event_date} 大宗交易"`）、回购（`query=f"{code_or_name} 回购"`）、分红（`query=f"{code_or_name} 分红"`）、AH 溢价（`query="AH溢价"`）各自单独调用一条 `ask`。必须检查返回的 `summary` 与实际来源：若东财接口失败回退到同花顺当日即时口径，成稿必须标明口径；拿不到指定历史日的数据就写明缺口，不得把即时/最新值当作窗口内日终数。若涉及财务报表数字，平台数据仅作二手初值线索，核心数字必须回法定公告原文核实；核对周度与区间回报时须核实复权口径（A 股默认前复权 `qfq`、港股默认不复权，跨源回退核查 `plan.source`）、分红、拆股与币种。<!-- DALTON_CAP_ELSE -->3. **港股与 A 股法定公告与交易面检索**：
-   - 使用 `WebSearch` 与 `web_fetch` 检索港交所披露易（`site:hkexnews.hk`）、巨潮资讯网及公司 IR 官网在 `[base - 1d, end + 1d]` 窗口内的业绩、回购、股东增减持、重大合同与监管公告原文；核心财务数字必须回法定公告原文核实，核对周度与区间回报时须核实复权口径、分红、拆股与币种。<!-- /DALTON_CAP -->
+   - 使用 `WebSearch` 与 `WebFetch` 检索港交所披露易（`site:hkexnews.hk`）、巨潮资讯网及公司 IR 官网在 `[base - 1d, end + 1d]` 窗口内的业绩、回购、股东增减持、重大合同与监管公告原文；核心财务数字必须回法定公告原文核实，核对周度与区间回报时须核实复权口径、分红、拆股与币种。<!-- /DALTON_CAP -->
 
 ### 4. 社交媒体 X
 - 检索带 `since:{base}` 的帖子，优先按浏览量与点赞数排序阅读；
 - 只采纳有实质数据或基本面拆解的观点，且**必须能与行情走势或其他独立来源相互印证；对不上的内容直接弃用并在文末说明**。
 
 ### 5. 雪球讨论<!-- DALTON_CAP:community_sources -->（`dalton_community.xueqiu`）<!-- /DALTON_CAP -->
-- 对港股、A 股、中概股及中文社区关注度高的核心标的，<!-- DALTON_CAP:community_sources -->调用 `dalton_community.xueqiu(operation="posts", ticker=..., pages=2)`（港股传 5 位代码如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`）或 `dalton_community.xueqiu(operation="search", query=f"{公司名/TICKER}", pages=1)` 获取窗口内讨论；对高价值长帖调用 `operation="post"` 读取全文；<!-- DALTON_CAP_ELSE -->使用 `WebSearch` 与 `web_fetch` 检索雪球及中文投资社区在窗口内的深度分析帖与财报拆解，并读取高价值长帖正文；<!-- /DALTON_CAP -->
+- 对港股、A 股、中概股及中文社区关注度高的核心标的，<!-- DALTON_CAP:community_sources -->调用 `dalton_community.xueqiu(operation="posts", ticker=..., pages=2)`（港股传 5 位代码如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`）或 `dalton_community.xueqiu(operation="search", query=f"{公司名/TICKER}", pages=1)` 获取窗口内讨论；对高价值长帖调用 `operation="post"` 读取全文；<!-- DALTON_CAP_ELSE -->使用 `WebSearch` 与 `WebFetch` 检索雪球及中文投资社区在窗口内的深度分析帖与财报拆解，并读取高价值长帖正文；<!-- /DALTON_CAP -->
 - 区分中文 KOL 基本面分析与散户情绪，只引用带发帖日期（`created_at`）和原帖链接（`url`）的帖子，且必须能与公告、行情或其他独立来源相互印证。
 <!-- DALTON_CAP:wechat_mp -->
 ### 可选来源：公众号文章库（`dalton_wechat_mp`，按需补充）

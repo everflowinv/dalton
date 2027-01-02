@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 
-const POINTS = ['files', 'access', 'research', 'secrets'] as const;
+const POINTS = ['commands', 'files', 'access', 'research', 'secrets'] as const;
 
 /** What this deployment does differently with a member's own machine, said before it is connected. */
 export default function OwnComputerNotice() {

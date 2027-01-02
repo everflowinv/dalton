@@ -5,7 +5,7 @@ command: dalton-company-background
 depends_on_skills: [dalton-conventions]
 ---
 
-# dalton-company-background — 公司背景速览（PS.3）
+# dalton-company-background — 公司背景速览
 
 Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
 公司认知按 `.agents/skills/dalton-knowledge/SKILL.md` 的读序读（`agent.md` 托管块 → `thesis.md` → `debate.md` → 按需 `drivers.md`、`management.md`、`verdicts.md`、`agenda.md`）；收尾按 `.agents/skills/dalton-agenda/SKILL.md` 的三步。
@@ -16,7 +16,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - **定位**：一页看清公司“是什么、靠什么赚钱、财务体量、市场给什么价、核心看点与风险”。
 - **硬边界**：前 6 节（定位、分部、年度、季度、资产负债表、市场数据）**只写事实，不写观点判断**；第 7 节（商业模式与竞争）写结构化特征；观点与待验证问题集中放在第 8 节（核心看点）与第 9 节（核心风险）。
-- **与 `dalton-initial-coverage` 的关系**：本技能是单次快速背景扫描（不启动多分支 `RunWorkflow`），产出写入公司空间 `drafts/<YYYY-MM-DD>-background.md`。若后续升级为初次覆盖，本技能产出可直接作为 Stage 0 输入。
+- **与 `dalton-initial-coverage` 的关系**：本技能是单次快速背景扫描（不启动多分支 `RunWorkflow`），产出写入公司空间 `drafts/<YYYY-MM-DD>-background.md`。若后续升级为初次覆盖，本技能产出可直接作为初次覆盖阶段 0 的输入。
 
 ---
 

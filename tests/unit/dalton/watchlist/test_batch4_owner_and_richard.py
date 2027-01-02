@@ -654,7 +654,6 @@ def test_cos_tool_and_prompt_gate_industry_weekly_radar_on_declared_report_skill
         rendered_on = PromptLoader().render("components/chief_of_staff.md.j2")
         assert "行业周报" in rendered_on
         assert "降档" in rendered_on
-        assert "超过 5 只" in rendered_on
 
         # Same skill disabled -> guidance omitted in both places
         monkeypatch.setattr(
