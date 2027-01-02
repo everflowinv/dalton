@@ -192,6 +192,12 @@ def test_antigravity_plan_reading_reports_only_gemini_clamps_and_never_limits() 
                         "resetTime": SOON.isoformat().replace("+00:00", "Z"),
                         "remainingFraction": 1.2,  # clamps to 0.0 used
                     },
+                    {
+                        "bucketId": "gemini-5h",
+                        "window": "5h",
+                        "resetTime": PAST.isoformat().replace("+00:00", "Z"),
+                        "remainingFraction": 0.0,  # expired, ignored
+                    },
                 ],
             },
             {
@@ -206,8 +212,8 @@ def test_antigravity_plan_reading_reports_only_gemini_clamps_and_never_limits() 
                     {
                         "bucketId": "3p-5h",
                         "window": "5h",
-                        "resetTime": PAST.isoformat().replace("+00:00", "Z"),
-                        "remainingFraction": 0.0,  # expired, ignored
+                        "resetTime": sooner.isoformat().replace("+00:00", "Z"),
+                        "remainingFraction": 0.0,  # other group, ignored
                     },
                 ],
             },
