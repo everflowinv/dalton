@@ -3,7 +3,7 @@
 {# DALTON-HOOK(prompt-compaction): a short query is answered directly and does not get a task directory. A checkpoint note is created only when needed, and only when the scratchpad is on. #}
 Never write task files loose at the root: the root holds `agent.md`, the shared `data/` and the task directories.
 
-需要保存交付物时创建任务目录。简短查询直接回答，不建目录。{% if scratchpad_enabled | default(false) %}任务记录（checkpoint note）按实际需要创建。{% endif %}
+简短查询直接回答，不建任务目录{% if scratchpad_enabled | default(false) %}，也不写任务记录（checkpoint note）{% endif %}。
 
 {% if scratchpad_enabled | default(false) %}
 1. **When a record or a deliverable is needed**:

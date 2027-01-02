@@ -85,7 +85,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 4. **本轮范围检查与最多两轮修改回路**：
    - 运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir <R> --candidate <当前候选路径> --baseline <起点模型> --fingerprint <fingerprint.json> --coord-map <R>/model_dump/coord_map.json --workflow company-model --mode <build|update> --fix-round <0|1|2>`，在免语言审查目录 `<R>/model_dump/` 输出 `model-check.md`、`model-review-pack.md`、`model-verification.json` 与（存在未决项时）`remaining-issues.md`：
      - **基线参数**：新建模型尚无起点原模型时，省略 `--baseline` 与 `--fingerprint`（按全量新模型检查）；有起点原模型时，首查与各轮复查的 `--baseline` 与 `--fingerprint` 始终指向本轮开始前的起点原模型及其初次指纹（定点修改时生成的 `<TICKER>-fix<N>-fingerprint.json` 仅供 `model_edit.py apply --in-place` 使用）。
-     - **从多公司整本拆出单家**：在 `model_check.py check` 的首查与各轮复查命令末尾均补充 `--extract-single`（目标即 `--ticker`，复查保持与首查同一组参数），归属其他公司的被移除工作表汇总为一条说明，保留工作表照常检查；目标公司工作表与共享工作表被移除时照常按缺失工作表报告。
+     - **从多公司整本拆出单家**：首查与各轮复查都带 `--extract-single`（见第一节）；目标公司工作表或共享工作表被移除时仍按缺失工作表报告。
    - 检查只对本轮改动单元格、转实际值列、新增期间列与预测区做判定，结果分为「本轮可修 / 基线遗留 / 缺证据 / 不适用」四类，仅「本轮可修」交回建模方定点修改，最多两轮。定点修改必须以当前候选为基础应用增量（切勿把增量计划重新应用到起点原模型）：
      1) 对当前候选重提指纹：`python3 .agents/skills/dalton-model/scripts/model_fingerprint.py <当前候选路径> --ticker <TICKER> --out <R>/model_dump/<TICKER>-fix<N>-fingerprint.json`；
      2) 以当前候选同时作为 `--baseline` 与 `--out` 执行增量修改：`python3 .agents/skills/dalton-model/scripts/model_edit.py apply --baseline <当前候选路径> --ticker <TICKER> --plan <fix_plan.json> --out <当前候选路径> --in-place --workspace-dir . --fingerprint <R>/model_dump/<TICKER>-fix<N>-fingerprint.json --prior-coord-map <R>/model_dump/coord_map.json --coord-map-out <R>/model_dump/coord_map.json --expected-baseline-sha256 <当前候选64位SHA-256> --mode <build|update>`；
@@ -102,7 +102,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - **已有工作流运行的续做路径（本线程存在工作流运行记录，`<R>/.progress.json` 记有 `run_id`）**：
   - 优先用 `RunWorkflow(..., resume="<run_id>")` 续跑至 `completed`；续跑会生成新的已完成运行，收尾传入该已完成运行的 `run_id` 调用 `dalton_check_done`（不加 `"manual": true`）。
   - 若该工作流运行已在本线程终止（`failed` / `cancelled` / `timed_out`）且无法续跑、改由主智能体手动补跑脚本与账本：执行 `model_check.py check` 或 `write-ledger` 时以该已终止运行的 `run_id` 为准（可显式传 `--run-id`，脚本亦优先读取当前 `<R>/.progress.json`），收尾调用 `dalton_check_done` 时**同时传 `run_id="<该已终止运行的 run_id>"` 与 `params` 中的 `"manual": true`**，由核对器核实该 `run_id` 属本线程已终止的同名工作流并核验全部产物。
-- 若 `workflow.enabled` 开启但工具列表暂未出现 `RunWorkflow`，先用 Read 工具读取 `.agents/skills/run-workflow/SKILL.md` 后重试。
 - 生成候选文件后，先对候选运行一次 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <候选文件> --ticker <TICKER> --coord-map <R>/model_dump/coord_map.json --in-place`（或用 `--out <新候选路径>` 输出后以它继续），再执行首次检查。
 
 ### 运行开头看模型是否落后
@@ -176,7 +175,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **纯手动路径（工作流关闭且本线程未启动过工作流运行）**：不传 `run_id`，在 `params` 中加 `"manual": true`。
    - `<R>/model_dump/` 下的机器报告免语言审查，核对器直接按终态账本核验模型可读性、哈希与阶段证据。
 3. **回复用户的固定顺序**：
-   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」；回报里不写「独立审查通过」这类说法。**
+   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」。**
    - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并列出待定清单（最多列 20 条，其余给出总条数与填充报告路径，覆盖待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
    - **折叠附于回复末尾的检查报告摘要**：四类问题统计表、复算引擎说明（注明单引擎复算）与扩展条件格式变动提示（如有）。
 

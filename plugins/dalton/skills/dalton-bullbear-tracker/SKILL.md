@@ -61,10 +61,10 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
    - 只有返回 `ok` 为 `true` 时才算查到结果：`found` 为 `true` 记为**已登记**，`found` 为 `false` 记为**未登记**；返回错误（如 `report_unavailable` 或缺少 `found` 字段）时再查一次，仍查不到则记为**状态未知**。
    - 若出现任意一条**状态未知**，按上方首次提交规则，仅完成第 3 步中不涉及首次提交的操作后立即结束本轮。
 3. 逐条处理所有**已登记**（`ok` 为 `true` 且 `found` 为 `true`）的 `check_status` 记录，数量不限：
-   - `content_kind` 为 `cards`（详见下方「卡片文件已经存在时」与「卡片格式或内容被拒时的恢复」）：已确认送达的保留原卡片字节，按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；仍为 `pending`、`unknown` 或 `failed` 的用当前有效的报告标识与对应卡片重新提交（`submit`）并用 `status` 核查，确认送达后再本地提交。重发仍失败时，按下方「卡片格式或内容被拒时的恢复」区分明确卡片拒收与可重试失败；若触发新的重生成报告（`-rebuild`）提交，严格遵守上方首次提交规则。
-   - `content_kind` 为 `failure_text`（详见下方「`failure_text` 恢复说明」与「## 7. 采集失败」）：**绝不读取 `card.json`，绝不执行 `commit --material yes`**；已确认送达的只用 `state.py save-review --send-status sent --content-kind failure_text` 更新本地发送状态，未送达的用原 `report_run_id` 重新提交失败文本，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达，再更新 `send_status`，仍未送达则保留原状。
+   - `content_kind` 为 `cards`（详见恢复细则「卡片文件已经存在时」与「卡片格式或内容被拒时的恢复」）：已确认送达的保留原卡片字节，按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；仍为 `pending`、`unknown` 或 `failed` 的用当前有效的报告标识与对应卡片重新提交（`submit`）并用 `status` 核查，确认送达后再本地提交。重发仍失败时，按恢复细则「卡片格式或内容被拒时的恢复」区分明确卡片拒收与可重试失败；若触发新的重生成报告（`-rebuild`）提交，严格遵守上方首次提交规则。
+   - `content_kind` 为 `failure_text`（详见恢复细则「`failure_text` 恢复说明」与「## 7. 采集失败」）：**绝不读取 `card.json`，绝不执行 `commit --material yes`**；已确认送达的只用 `state.py save-review --send-status sent --content-kind failure_text` 更新本地发送状态，未送达的用原 `report_run_id` 重新提交失败文本，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达，再更新 `send_status`，仍未送达则保留原状。
 4. 处理**未登记**（`ok` 为 `true` 且 `found` 为 `false`）的 `check_status` 记录：按上方首次提交规则，仅当本轮尚未首次保存过新报告且没有**状态未知**记录时，取 `run_id` **最新的一条**首次提交，其余留给下一轮：
-   - `cards`：读取对应卡片文件（已有 `rebuild_card_json`（重生成卡片路径）时读重生成卡片，否则读 `card_json`），用当前有效的报告标识提交（`submit`）。先看 `submit` 返回：若直接返回下方「卡片格式或内容被拒时的恢复」定义的明确拒收证据，不必再查 `status`，直接按该节处理；仅当 `submit` 未给出明确送达或拒收结果时，再用 `status` 核查。确认送达后按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；核查后仍未送达时按该节处理。
+   - `cards`：读取对应卡片文件（已有 `rebuild_card_json`（重生成卡片路径）时读重生成卡片，否则读 `card_json`），用当前有效的报告标识提交（`submit`）。先看 `submit` 返回：若直接返回恢复细则「卡片格式或内容被拒时的恢复」定义的明确拒收证据，不必再查 `status`，直接按该节处理；仅当 `submit` 未给出明确送达或拒收结果时，再用 `status` 核查。确认送达后按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；核查后仍未送达时按该节处理。
    - `failure_text`：绝不读取 `card.json`，按「## 7. 采集失败」用原 `report_run_id` 提交 `failure_text`，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达；确认送达后只更新 `send_status` 为 `sent`，不执行 `commit --material yes`。
    - **首次提交完成后立即结束本轮，不进入第 5 步。**
 5. 仅当满足上方首次提交规则（本轮未首次保存新报告、无**状态未知**、无**未登记**记录），且第 1、3 步的运行均已处理完成（没有仍未确认送达或核查异常的阻塞运行）时，才继续下一步：
@@ -80,70 +80,9 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
 
 `material` 为 `no`：不调用报告工具，直接按第 6 节本地提交（`commit --material no`）。
 
-### `failure_text` 恢复说明
+### 恢复细则
 
-`review.json` 的 `content_kind` 为 `failure_text` 时，**绝不读取 `card.json`**，也不要本地提交（`commit --material yes`）。这条记录可以没有 `packet.json`；没有数据包时不要补造。确认送达的条件：返回里的 `report_run_id` 必须与 `review.json` 完全一致，`content_kind` 明确为 `failure_text`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。确认送达后，只把 `review.json` 的 `send_status` 更新为 `sent`（`seen.json` 保持原状）；此时该记录不再阻挡后续研究或采集，但也不表示原研究轮已完成。尚未确认送达时，用同一个 `report_run_id` 重新提交（`submit`）一次失败文本，`submit` 的返回满足上述条件即为送达，不必再查 `status`；标识不一致或缺字段时保持原状，不更新为 `sent`。
-
-### 卡片文件已经存在时
-
-卡片文件已经存在（`content_kind` 为 `cards`）时，保持原卡片文件字节。结合第 2 步 `automation_report` `status` 的查询结果，按 `review.json` 重新提交或本地提交：
-
-- 卡片文件已在，但这一份报告的 `delivery_confirmed` 不为 `true`，或 `status` 为 `pending`、`unknown`、`failed`：保留数据包、工作底稿和原卡片字节，用当前有效的报告标识（已有 `rebuild_report_run_id` 时用它，否则用 `report_run_id`）和对应卡片重新提交（`submit`）一次，并用 `status` 核查。
-- 接受卡片确认的条件：返回里的 `report_run_id` 必须与当前有效的报告标识完全一致，`content_kind` 明确为 `cards`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。满足后保留原卡片字节并本地提交（`commit --material yes`）；缺 `report_run_id`、标识不一致或 `content_kind` 不是 `cards` 时，保持原状，留待下一轮核查，`seen.json` 不变。
-- 本地把 `send_status` 记为 `sent`，但尚未取得上述同一份报告的确认结果时，只调用 `status`，暂缓本地提交。
-- 工具返回的 `code` 为 `not_automation_run`：本次是手动运行。保持本地文件原状，最终回复说明本次不是自动化运行并结束本轮，不附卡片正文。
-
-### 卡片格式或内容被拒时的恢复
-
-重发原卡片仍失败时，仅依据 `status`（或 `submit`）返回里已有的错误字段（`results` 中各目标的 `platform_error_code`（平台错误码）、`error_message`（错误原文）、`error_code`（错误码）以及顶层错误字段）区分两类失败。判断时**先看 `platform_error_code` 和 `error_message` 原文，再看 `error_code` 中的 `unavailable`**（服务暂不可用；网关会把飞书 `200621` 归类为 `unavailable`，并在平台错误码或错误原文里保留详情）：
-
-- **明确的卡片格式或内容被拒（永久被拒）**：仅当所有未送达目标都出现以下明确拒收证据之一时生效：`card_invalid`（卡片校验未通过）、`card_limit_exceeded`（卡片超过字节或元素上限）、飞书错误码 `200621`，或错误原文包含 `parse card json err`（卡片 JSON 解析错误）。
-- **可重试失败**：除上述明确拒收证据外的其余情况一律按可重试处理，包括网络超时、连接失败、只有 `unavailable`、缺少错误详情、`invalid_request`（请求无效）、单独的 `http_400`、`230001`（权限不足）、`pending`、`unknown`、`delivery_uncertain`（投递结果不确定）、`http_429`、`http_5xx` 等。遇到可重试失败时保持原状，留给下一轮继续重试。
-
-确认属于明确的卡片格式或内容被拒后，按以下顺序处理：
-
-1. 若尚未重生成过卡片（`review.json` 里没有 `rebuild_report_run_id`）：用当前渲染器从本轮已保存的 `research/tracker/<run_id>/card.md` 重新生成一份卡片到新文件 `research/tracker/<run_id>/card-rebuild.json`（保留原 `card.json` 字节），并以新报告标识 `<原report_run_id>-rebuild` 登记：
-   ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --file research/tracker/<run_id>/card.md \
-     --output research/tracker/<run_id>/card-rebuild.json
-
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --material yes \
-     --summary "<一句话>" \
-     --report-run-id <原report_run_id> \
-     --card-json research/tracker/<run_id>/card.json \
-     --send-status pending \
-     --content-kind cards \
-     --rebuild-report-run-id <原report_run_id>-rebuild \
-     --rebuild-card-json research/tracker/<run_id>/card-rebuild.json
-   ```
-   按第 1 节「首次提交规则」提交新卡片：
-   - 若本轮已保存原报告、存在状态未知记录，或提交返回 `execution_batch_conflict`，保留 `rebuild_report_run_id` 与新卡片文件，留给下一轮首次提交。
-   - 否则读出 `card-rebuild.json`（单个对象包成列表 `[CARD]`，数组直接传入），调用 `automation_report(action="submit", report_run_id="<原report_run_id>-rebuild", material="yes", cards=...)`。
-   - `submit` 直接返回明确拒收证据时，不必再查 `status`，直接按第 2 条处理；未给出明确送达或拒收结果时再用 `status` 核查。
-   - 确认送达后，把 `send_status` 更新为 `sent`，用原 `run_id` 执行 `commit --material yes` 并结束本轮；核查后再次返回明确拒收证据按第 2 条处理，其余未送达情况按第 3 条处理。
-2. 仅当重生成后的新卡片**再次返回上述明确拒收证据**，或缺少 `card.md` / 渲染器报错导致**无法重新生成**时：本地记录未送达说明（`send_status=failed`，命令参数 `--send-status failed --send-error "<原因>"`），随后按 `material=yes`、使用原 `run_id` 正常执行「## 6. 提交」（`collect.py commit --material yes`），让这一轮正常结束并写入 `updates.log`，保证后续每天的采集继续推进：
-   ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --material yes \
-     --summary "<一句话>" \
-     --report-run-id <原report_run_id> \
-     --card-json research/tracker/<run_id>/card.json \
-     --send-status failed \
-     --send-error "<卡片被拒原因>" \
-     --content-kind cards
-   ```
-3. 重生成后的新卡片若属于可重试失败（未返回明确拒收证据），保留原状，下一轮继续查询并重试 `<原report_run_id>-rebuild`。
+有 `check_status` 记录时，处理前先读 [恢复细则](references/recovery.md)：确认送达的条件、卡片文件已经存在时的处理、卡片被拒后的重新生成与登记。
 
 已确认送达的 `failure_text` 不恢复成卡片，也不本地提交。按上述第 1 至 5 步及首次提交规则处理完毕后进入后续研究或采集，或直接结束本轮。
 
@@ -239,7 +178,7 @@ automation_report(action="status", report_run_id=RUN_ID)
 
 返回是 JSON 字符串。只有返回里的 `report_run_id` 与当前有效的报告标识（有 `rebuild_report_run_id` 时比对它，否则比对 `review.json` 的 `report_run_id`）完全一致，`content_kind` 明确为 `cards`，并且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`，才可以按原 `run_id` 本地提交（`commit --material yes`）。缺字段或标识不一致时保持原状，留待下一轮核查，`seen.json` 不变。`ok` 或 `created` 只说明报告已保存。`status` 只读取，不发送。
 
-同一 `report_run_id` 的已保存正文保持不变。不同正文返回 `report_conflict`。同一次执行只有一份报告。卡片已经保存后，保持 `cards` 类型，不用 `failure_text` 替代。若 `submit` 在保存前直接返回 `card_invalid` 或 `card_limit_exceeded`，服务端未保存报告（不计入「首次提交」额度），直接依据本次 `submit` 返回按第 1 节「卡片格式或内容被拒时的恢复」处理，不必再查 `status`。其余发送未确认情况，用当前有效的报告标识和对应 `cards` 再提交报告（submit），并复查 `status`；若复查后未返回第 1 节定义的明确拒收证据，保留数据包、工作底稿和原卡片，下一轮先恢复；若返回明确拒收证据，按第 1 节「卡片格式或内容被拒时的恢复」与「首次提交规则」处理（本次执行若已保存原报告，重生成报告（`-rebuild`）留到下一轮再提交）。
+同一 `report_run_id` 的已保存正文保持不变。不同正文返回 `report_conflict`。同一次执行只有一份报告。卡片已经保存后，保持 `cards` 类型，不用 `failure_text` 替代。若 `submit` 在保存前直接返回 `card_invalid` 或 `card_limit_exceeded`，服务端未保存报告（不计入「首次提交」额度），直接依据本次 `submit` 返回按恢复细则「卡片格式或内容被拒时的恢复」处理，不必再查 `status`。其余发送未确认情况，用当前有效的报告标识和对应 `cards` 再提交报告（submit），并复查 `status`；若复查后未返回恢复细则「卡片格式或内容被拒时的恢复」定义的明确拒收证据，保留数据包、工作底稿和原卡片，下一轮先恢复；若返回明确拒收证据，按恢复细则「卡片格式或内容被拒时的恢复」与「首次提交规则」处理（本次执行若已保存原报告，重生成报告（`-rebuild`）留到下一轮再提交）。
 
 报告已经 `sent` 时，只复查 `status`，保留原卡片。全部接收方确认后，用同一个原 `run_id`、原 `report_run_id` 和原 `card_json` 把 `review.json` 的 `send_status` 更新为 `sent`，`content_kind` 仍为 `cards`，再用原 `run_id` 本地提交（commit）。最终回复只写 `NO_REPLY`，不重复卡片正文。
 
@@ -285,7 +224,7 @@ automation_report(
 )
 ```
 
-`RUN_ID` 用已经产生的 `run_id`；采集还没有 `run_id` 时，用当天美东日期组成稳定标识 `<ticker小写>-collect-YYYYMMDD`。失败文本的确认要求返回里的 `report_run_id` 与这条记录完全一致，并且 `content_kind` 明确为 `failure_text`。对上之后，用同一个 `run_id`、`report_run_id` 和 `--content-kind failure_text` 把 `send_status` 写成 `sent`。这不表示本轮研究已经处理完成，不要因此本地提交（`commit --material yes`），`seen.json` 保持原状。标识不一致或缺字段时保持原状。失败文本已确认发出后，最终回复只写 `NO_REPLY`。失败文本未能保存时，最终回复只留这一行失败说明，不附卡片正文。工具返回的 `code` 为 `not_automation_run` 时，按第 1 节处理，不要把 `status` 字段当成这个结果。
+`RUN_ID` 用已经产生的 `run_id`；采集还没有 `run_id` 时，用当天美东日期组成稳定标识 `<ticker小写>-collect-YYYYMMDD`。失败文本的确认要求返回里的 `report_run_id` 与这条记录完全一致，并且 `content_kind` 明确为 `failure_text`。对上之后，用同一个 `run_id`、`report_run_id` 和 `--content-kind failure_text` 把 `send_status` 写成 `sent`。这不表示本轮研究已经处理完成，不要因此本地提交（`commit --material yes`），`seen.json` 保持原状。标识不一致或缺字段时保持原状。失败文本已确认发出后，最终回复只写 `NO_REPLY`。失败文本未能保存时，最终回复只留这一行失败说明，不附卡片正文。工具返回的 `code` 为 `not_automation_run` 时，按恢复细则「卡片文件已经存在时」处理，不要把 `status` 字段当成这个结果。
 
 ## 8. 通用 Markdown 转卡片工具
 

@@ -15,7 +15,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 目标与硬约束
 
-每周六 09:00（北京时间，即美东周五收盘后）或按需对 `Home/dalton/coverage.yaml` 覆盖名单逐家核查下一次财报的**公司官方**披露日期，维护 `pending / confirmed / reported` 三态台账（`Home/dalton/earnings-calendar.json`）。
+每周六上午（系统自动任务）或按需对 `Home/dalton/coverage.yaml` 覆盖名单逐家核查下一次财报的**公司官方**披露日期，维护 `pending / confirmed / reported` 三态台账（`Home/dalton/earnings-calendar.json`）。
 
 - **只认公司官方来源**：仅公司 IR 新闻稿、IR Events 页面、美股 SEC 8-K/6-K 或港股/A 股交易所法定排期公告（通过 <!-- DALTON_CAP:cn_hk -->`dalton_cnhk.filings(...)` 或披露易 HKEXnews <!-- DALTON_CAP_ELSE -->披露易 HKEXnews 或巨潮资讯 <!-- /DALTON_CAP -->原文核实的董事会会议召期通告、定期报告预约披露时间表）明确披露未来发布日期时，才标为 `confirmed`（`date_status: confirmed`）并创建财报链自动任务。
 - **聚合日历一律标“待确认”**：FMP、yfinance、Nasdaq、Zacks、Earnings Whispers、WSJ、MarketWatch、`get_earnings_calendar` 等给出的日期只记为 `pending`（附 `tentative_date`、`tentative_sources`），`date_status: estimated`，界面与总结显示“待确认”，**在官方公布前绝不建 `tm3/t0/tp1` 自动任务**（若 `tentative_date` 在 10 天内，只建一条 T-5 的 `once` 日期复查任务，仅复查日期不做研究）。详见 [`references/classification.md`](references/classification.md)。
@@ -132,7 +132,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
    - `recorded: true` 且日期未变 → 跳过建任务，仅确认议程已同步。
    - `date_changed: true`（已确认日期发生变更）：
      - 先按本次 `check` 返回的 `allowed_stages` 核对当前允许阶段；
-     - 对仍在 `allowed_stages` 内且尚未执行的 `once` 自动任务，调用 `dalton_schedule_automation(action="upsert", name=..., trigger_type="once", next_run_at=..., workspace_id=..., ticker=...)` **原地更新** `next_run_at`，并在台账 `history` 记录改期原因；
+     - 对仍在 `allowed_stages` 内且尚未执行的 `once` 自动任务，调用 `dalton_schedule_automation`（同名 `upsert`）**原地更新** `next_run_at`，并在台账 `history` 记录改期原因；
      - 若某条 `once` 已经执行完毕，只为 `allowed_stages` 内尚未执行的剩余窗口调用 `dalton_schedule_automation` 补建新任务（不要直接写自动化文件）。
 2. **计算触发时间（官方 `confirmed` 且 `workspace.status=active`）**：
    - **前瞻（`tm3`）**：用 `trading_days.py` 计算发布日前 3 个交易日，设为当天市场时区 `08:00`（带 UTC 偏移）：
@@ -194,7 +194,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 
 在台账写完并通过对账后，**先完成两个收尾动作**——它们都在写推送稿、跑语言审查之前，这样总结里写下的结果不会再变：
 
-1. **发布台账镜像（`dalton_publish_earnings_calendar`）**：调用**服务端工具** `dalton_publish_earnings_calendar`（无参数），把 `Home/dalton/earnings-calendar.json` 发布到服务端镜像（最大 1 MB）。沙箱里连不上后端，不要再跑 `calendar_state.py publish`——该子命令只在宿主机明确配置了后端地址（`--api-url` 或 `DALTON_API_URL` 等）时可用。
+1. **发布台账镜像（`dalton_publish_earnings_calendar`）**：调用**服务端工具** `dalton_publish_earnings_calendar`（无参数），把 `Home/dalton/earnings-calendar.json` 发布到服务端镜像（最大 1 MB）。
    - 确认返回 `ok=true`（含 `entries_count`、`published_at`、`ledger_sha256`）才算发布成功；
    - `ok=false` 时按返回的 `error` 与 `message` 修复后重试一次：`ledger_not_found`＝台账尚未写出（回到 Step 5），`invalid_json` / `invalid_ledger`＝按 message 修文件再发；仍失败就在总结里如实写明“**台账镜像未发布**”及原因，**不得说已发布**；
    - 发布之后再改台账（任何 `mark` / `roll`），必须重新调用本工具，否则完成契约会记为“镜像与当前台账不一致”。
@@ -218,30 +218,15 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
   1. 本轮扫描文件 `dalton/research/earnings-scan-<YYYY-MM-DD>.jsonl` 必须已写入且非空（本轮 `list` 为 0 家时，接受脚本写入的 `status` 为 `"empty_scan"` 空扫描结果），每条带日期的记录要么已官方确认（`status` 为 `"confirmed"`），要么标为“待确认”（`status` 为 `"pending"`，且 `confidence` 为 `"estimated"` 或 `notes` 含“待确认”），或属于本期已发布、下季未公布（`status` 为 `"already_reported"`）；
   2. 台账 `dalton/earnings-calendar.json` 中每个带日期的条目要么已官方确认（`status` 为 `"confirmed"` 且 `date_status="confirmed"`），要么标为“待确认”（`status` 为 `"pending"` 且 `date_status="estimated"`），且本轮已调用 `dalton_publish_earnings_calendar` 发布服务端镜像、调用 `dalton_resolve_signals` 关闭本周日历唤醒信号；
   3. 推送稿 `research/push/<YYYY-MM-DD>-earnings-calendar.md` 已完成两轮 `check_language`。
-- `done=false` 时按 `missing` 先补齐再查（扫描文件未写入或日期状态未标明、推送稿缺失或语言审查缺轮次、第 2 轮哈希对不上就补跑 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 ---
 
 ## 自动任务 JSON 模板
 
-> 推送由 Dalton 通知模块按用户的<!-- DALTON_CAP:channel_feishu -->飞书<!-- DALTON_CAP_ELSE -->通知<!-- /DALTON_CAP -->开关统一处理，自动任务模板中不写 `"delivery"` 字段；公司价格触发任务在自动维护时统一由 `dalton_coverage_tracking(action="enable", source="coverage_finish", ticker=..., workspace_id=...)` 管理（仅在用户明确要求恢复跟踪时 `source` 传 `"user"`）。
+> 推送由 Dalton 通知模块按用户的<!-- DALTON_CAP:channel_feishu -->飞书<!-- DALTON_CAP_ELSE -->通知<!-- /DALTON_CAP -->开关统一处理，自动任务模板中不写 `"delivery"` 字段。
 
-### 1. 每周日历维护（`dalton-earnings-calendar.json`，Home 工作区）
-
-```json
-{
-  "name": "财报日历每周维护",
-  "status": "active",
-  "trigger_type": "cron",
-  "cron_expression": "0 9 * * 6",
-  "timezone": "Asia/Shanghai",
-  "instruction": "/dalton-earnings-calendar 全名单 —— 按 skill 流程滚动、扫描（只认官方来源，候选日期标待确认）、用 dalton_schedule_automation(action=\"upsert\", ...) 建/改 tm3/t0/tp1 自动任务、用 dalton_watch_event 同步各公司 watch.events、对账；收尾先调用 dalton_publish_earnings_calendar 发布台账镜像，再调用 dalton_resolve_signals(probe=\"calendar\", ...) 关闭本周唤醒信号，然后写推送稿完成两轮 check_language，最后用 dalton_check_done(workflow=\"dalton-earnings-calendar\", ...) 核对通过后汇报完成。",
-  "workspace_id": "home",
-  "thread": "new"
-}
-```
-
-### 2. T-3 财报前瞻（`dalton-<t>-earn-<period>-tm3.json`）
+### 1. T-3 财报前瞻（`dalton-<t>-earn-<period>-tm3.json`）
 
 ```json
 {
@@ -256,7 +241,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 }
 ```
 
-### 3. T0 财报快讯（`dalton-<t>-earn-<period>-t0.json`）
+### 2. T0 财报快讯（`dalton-<t>-earn-<period>-t0.json`）
 
 ```json
 {
@@ -271,7 +256,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 }
 ```
 
-### 4. T+1 财报深度链（`dalton-<t>-earn-<period>-tp1.json`）
+### 3. T+1 财报深度链（`dalton-<t>-earn-<period>-tp1.json`）
 
 ```json
 {

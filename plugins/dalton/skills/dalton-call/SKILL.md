@@ -26,18 +26,7 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
 3. `published/` 下最近一次首次覆盖报告、多空辩论（Bull/Bear）及最新季报复盘（Earnings Review）。
 
 ### Step 2：六条证据门禁硬检（6 Hard Evidence Gates）
-先把三情景赔率卡、三层保护、方向与行动分类拟入 `thesis`（完整结构化字段与 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`），调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要（含本论点使用的门槛、三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期），再逐条对照 [references/evidence-gate.md](references/evidence-gate.md) 检查 Gate 1 至 Gate 6：
-- **Gate 3 双轨检查**：
-  - **路径 A（盈利预期差）**：在至少 1 个核心经营驱动变量（Driver）上，House Case 与 Street Consensus 存在明确的数字化差异，并能解释错误定价存续原因；
-  - **路径 B（倍数 regime 切换，五条条件必须全部满足）**：① 点名是**增长持续期、资本强度 / 现金转化、资本配置、尾部折价**四类中的哪一类发生变化，并给出可观测的领先指标；② 给出**同一份盈利预测下**新旧估值倍数的价格桥，盈利变动贡献与估值倍数变动贡献分开列示；③ 给出**历史或同业估值倍数锚，并说明为什么适用于当前环境**；④ 存在 **1–4 个季度内**可观测的证伪或去折价催化剂节点与量化阈值；⑤ **同一原因不能在 EPS 和估值倍数里各算一次**（此外当估值倍数变动对目标回报贡献超过 50% 时，除非重估机制已在当期或近期现金流中实际兑现〔`underwriting.rerating_observed=true` 且附 `rerating_sources`〕，否则 `conviction` 最高只能标 `medium`）。**“估值终将回到历史均值”仍判 `FAIL`**。
-- **Gate 5 赔率与高确信路径检查（直接取 `knowledge_update(doc="thesis", dry_run=True)` 返回的赔率计算摘要，严禁心算）**：
-  - **判定看哪一行**：做多一律看摘要里「做多高确信推荐」那一行（所需胜率、达标终值、价格区间下端是否无需 bull 即达标、全部权重组合是否都过）；摘要没有这一行时，说明做多高确信推荐门槛与看多门槛相同，看「盈亏平衡所需概率」里的看多结果。做空看「盈亏平衡所需概率」里的看空结果。本门禁的每一条判断都以这一行为准，无论 `conviction`（确信度）填 `high` 还是 `medium`；
-  - 按上面那一行，所主张方向两行测试权重的胜率裁决都显著高于门槛（`underwriting.breakeven_verdict` 中每条 `verdict` 填 `"clearly_above"`），且不利方向价带端点相对基准股价的亏损幅度不超过摘要里的立即行动不利波动上限（空头须同时具备逼空压力情景 `underwriting.stress` 且借券成本 `underwriting.borrow_cost_annual` 已知）；
-  - 若拟给 `conviction="high"`（高确信），必须满足两条路径之一（完整细则见 `.agents/skills/dalton-conventions/references/risk-reward.md` §6）：① **有来源支撑的权重区间整体达标**（`weight_bounds` 有历史基率或二元事件来源支撑、`rationale` 不得为风险中性期权口径，且上面那一行显示全部权重组合都过，包括对所主张方向最不利的那组权重）；或 ② **不需要乐观情景兑现即可达标**（在 `b=25%` 与 `b=50%` 两行测试权重下，上面那一行显示价格区间下端〔多头〕或上端〔空头〕也无需 bull/bear 即可达标，且满足立即行动的不利波动上限）；并且若估值倍数变动占目标回报比例 > 50%，重估机制必须已在现金流中兑现（`underwriting.rerating_observed=true` 且附 `rerating_sources`）；
-  - **融资型增长前置核查**：若投资逻辑依赖尚未落地的外部融资，须在 Gate 5 同步执行 `.agents/skills/dalton-conventions/references/risk-reward.md` §6 的五项核查；五项缺任一项即判 Gate 5 为 `FAIL`，走下方 `passed=false` 门禁未通过分支（写明缺失项、交付赔率卡与议程验证项并按门禁未过分支过完成检查，不进入正式高确信推荐与发布审批）。
-- **Gate 6 支柱健康度检查**：
-  - 近 30 天的 `verdicts.md` 中无未处理的 `THESIS_BROKEN`；
-  - **主驱动支柱不得为 `impaired`（受损）或 `broken`（证伪）**；其他非主驱动支柱若处于 `impaired` 状态，仅在**已在三情景估值中全额扣减其受损影响、且在过去 30 天内已经重估过**时允许通过。
+先把三情景赔率卡、三层保护、方向与行动分类拟入 `thesis`（完整结构化字段与 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`），调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要（含本论点使用的门槛、三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期），再逐条对照 [references/evidence-gate.md](references/evidence-gate.md) 检查 Gate 1 至 Gate 6，其中 Gate 3（双轨）、Gate 5（赔率与高确信路径、融资型增长前置核查）、Gate 6（支柱健康度）的判定细则以该文件为准。
 - **若任意一条 Gate 为 `FAIL`**：
   1. 停止生成正式高确信推荐草稿，改用 [templates/call.md](templates/call.md) 底部的 **《门禁未通过声明模板》**，写明未通过的具体 Gate（门禁）、缺失证据及预计补齐时间/事件，并**附上已完成的赔率卡与三层保护**（三情景价格带、所需胜率与裁决、三层保护与失效条件、降级后的行动分类与限制变量、双向改判条件，数字与 `thesis` 完全一致）。
   2. 写**门禁结果文件** `research/<YYYY-MM-DD>-call.gates.json`：`{"passed": false, "failed_gates": [{"gate": <1–6>, "reason": "<缺哪块证据、为什么不过>"}], "actionability_after": "<wait_evidence | wait_price | pass>", "as_of": "<YYYY-MM-DD>"}`——至少一条失败项、每条都有原因，并用 `actionability_after` 记录降级后的行动建议（取值限 `thesis` 的 `actionability` 降级枚举 `wait_evidence` / `wait_price` / `pass`）；这是完成契约核对门禁未过分支的依据，没有它或 `failed_gates` 为空都不算完成。
@@ -64,7 +53,7 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
    - **悲观情景生存检查（`protection.survival`）**：核验低谷流动性、债务契约（covenant）余量与持有期内债务到期墙（依赖尚未落地外部融资的标的须已在 Step 2 Gate 5 通过 `.agents/skills/dalton-conventions/references/risk-reward.md` §6 的五项核查，此处将核查结论写入生存层）。
    - **情景权重区间可选**（`weight_bounds`；完整细则见 `.agents/skills/dalton-conventions/references/risk-reward.md` §2、§6）：仅在有客观依据（历史基率或二元事件，填 `bear`、`base`、`bull` 区间与 `rationale`、`sources`；若为风险中性期权隐含概率，必须在 `rationale` 中写明“风险中性”且仅作展示参考，不能支撑 `high` 确信）时填写，严禁编造无来源的概率点值。
 2. **先调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要**（严禁心算）：
-   - 直接读取返回摘要中的：本论点使用的门槛、三情景价格区间与含现金终值、达标终值、两行固定测试权重（`base` 权重占 25% 与 50%）下的盈亏平衡所需概率（中点与自洽端点展示区间）、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例及标签、基准股价是否过期。
+   - 直接读取返回的赔率计算摘要（各项同 Step 2）。
    - 将上述计算结果填入 `thesis.underwriting.breakeven_verdict` 与报告正文的赔率卡：做多时，所需胜率、达标终值和裁决都引用「做多高确信推荐」那一行（摘要没有这一行时引用看多结果），与 Gate 5 用同一行；确认无误后在收尾传 `dry_run=False` 正式写入 `thesis`（正文数字与 `thesis.underwriting` 严格一致，不另算一套）。
 
 ### Step 6：仓位级别建议（Sizing Tier）
@@ -98,4 +87,4 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
   - 本轮的 `research/<日期>-call.gates.json` 为 `passed=false`＝**门禁未过分支**，要求：`failed_gates` 至少一条且各带原因、本轮调用 `knowledge_append_verdict` 追加了五词结论之一（`NO_CHANGE` / `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `NEW_THESIS`，按论点实际变化选择，上一轮的记录不算数）、且当工作区 `thesis` 为 v2（或结论非 `NO_CHANGE`）时本轮已用 `knowledge_update(doc="thesis", ...)` 更新 `thesis`（v2 工作区写入降级后的 `house_view.actionability` 与已完成的 `underwriting` 赔率卡；若工作区 `thesis` 仍为 v1，不单独加 v2 字段，在门禁结果文件写明 `actionability_after` 并把降级结论与赔率卡写在报告正文里，结论非 `NO_CHANGE` 时只更新 `thesis` 的 v1 字段）；这一支不要求草稿和语言审查。
   - 门禁结果为 `passed=true` 或本轮没有门禁未过的记录＝**门禁全过分支**，要求：`drafts/<日期>-call-<TICKER>.md` 是本轮新写的完整草稿、`check_draft` 附属文件哈希与当前稿一致、且 `<草稿>.language.json` 含两轮语言审查（第 2 轮哈希与终稿一致）。
   - 两支的条件都不满足＝无法判定门禁结果，记为 `missing`。
-- `done=false` 时按 `missing` 先补齐再查（有草稿但 check_draft 用了旧草稿就对最终稿重跑 `check_draft`；语言审查缺轮次或第 2 轮哈希对不上就补跑对应轮次的 `check_language`；门禁未过就补写 `research/<日期>-call.gates.json`〔含 `actionability_after`〕、先补记本轮的五词结论 `verdict` 与 `agenda` 待验证项，再按 v2/v1 规则用 `knowledge_update` 更新 `thesis`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。门禁未过时先补 `verdict` 与 `agenda` 待验证项，再更新 `thesis`。

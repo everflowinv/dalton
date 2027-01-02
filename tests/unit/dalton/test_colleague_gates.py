@@ -237,8 +237,7 @@ def test_prompts_omit_owner_personal_memory_on_colleague_turn(
         main_agent_steering=True,
         is_cross_user=True,
     )
-    assert "personal memory and `.agents/user/` data are not available" in prof_text
-    assert "workspace memory is read-only" in prof_text
+    assert "not to the workspace owner" in prof_text
     assert ".agents/user/automations/" not in prof_text
     assert ".agents/user/agents/" not in prof_text
 

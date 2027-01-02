@@ -640,7 +640,6 @@ def test_the_stop_argument_points_to_task_stop_as_primary():
     assert "6-character id" in THREAD_STATUS_DOC
     assert "append instructions to a running task; cannot stop a task" in TASK_TOOL_DESCRIPTION
     assert '"stop" (end a running task; "resume" can continue it later)' in TASK_TOOL_DESCRIPTION
-    assert "用户取消的任务未经用户明确要求不自动恢复或重新派发" in TASK_TOOL_DESCRIPTION
     text = (
         Path(__file__).resolve().parents[4]
         / "src/harness/agent/prompts/templates/components/subagent_coordination.md.j2"

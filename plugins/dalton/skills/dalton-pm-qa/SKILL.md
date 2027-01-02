@@ -76,7 +76,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ## 5. Home（研究总监）路由规则
 
 当投资经理在 **Home 工作区**向研究总监提问时：
-1. **单公司已有结论查询**：直接只读读取 `../<TICKER>/` 下的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md` 作答，说明依据哪一天更新的既有研究，必要时给出报告链接。知识文件名、知识文件版本号和模型单元格位置不在正文出现，仅用于知识层写入及文末 ## 引用。
+1. **单公司已有结论查询**：直接只读读取 `../<TICKER>/` 下的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md` 作答，说明依据哪一天更新的既有研究，必要时给出报告链接。
 2. **跨公司横向对比 / 组合层面提问**：先调用 `dalton_coverage_board` 获取全覆盖面板，再按需读取相关公司的知识层文件做横向对比表。
 3. **需要单公司新分析或更新知识层**：先基于现有知识层给出初步回答，随后调用 `delegate_to_analyst` 将深挖任务或知识层修改提案派发给对应 `<TICKER>` 分析师工作区，并在【下一步】中告知投资经理已交办。
 4. **投资经理下达研究优先级变更**：调用 `dalton_agenda_note` 写入对应公司的议程。

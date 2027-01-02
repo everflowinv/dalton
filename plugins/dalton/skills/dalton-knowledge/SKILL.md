@@ -46,14 +46,14 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - **关联议程**：写入模型共用假设的待复核问题时，`agenda.open_questions[].origin` 填 `model`（拥有方模型改版后，本模型复核是否继续采用）。
 - **`prior_forecast_check`**：业绩更新时的事后对账，核对上一版模型对刚披露期间的预测与实际值，结构为 `{period, prior_version, items[]}`（三项均必填，`prior_version` 填上一版本的 id，如 v1）。`items[]` 每项必填 `name`、`forecast`（上一版预测）、`actual`；按需填写 `consensus`（财报前一致预期）、`unit`，以及 `closer`（位置 `models.versions[].prior_forecast_check.items[].closer`）：`house` 表示本方模型更接近实际，`consensus` 表示一致预期更接近，`tie` 表示一样接近。
 
-## 1b. 行业工作区（sector profile，P1）
+## 1b. 行业工作区（sector profile）
 
 启用 `colleague_sharing` 的部署向内部成员和管理员开放覆盖单元；工作区绑定了 **active 的 sector 覆盖单元**时，知识层切换为**行业 profile**，否则一律按公司处理（§1 的公司文件地图）。判定特征：`knowledge_read(doc="sector")` 可读，写 `management`/`company` 会被工具拒绝并说明"行业覆盖单元（sector profile）"。
 
 | 路径 | 角色 | 与公司的差异 |
 |---|---|---|
 | `sector.md` / `data/sector.json` | 单元画像：定义、研究边界、地区/市场范围、产业链、wiki 标识、研究时区、覆盖阶段、**成员公司清单** | 替代 `company.json`；字段速查见 `.agents/skills/dalton-init-sector/references/sector-fields.md` |
-| `thesis.md` / `data/thesis.json` | 行业核心假设、周期位置、预期差、确认/证伪阈值、只追加证据台账 | 结构与不变量同公司；**不强制公司目标价等公司专属字段**（`house_view.target` 不写，首期不做行业 House View） |
+| `thesis.md` / `data/thesis.json` | 行业核心假设、周期位置、预期差、确认/证伪阈值、只追加证据台账 | 结构与不变量同公司；**不强制公司目标价等公司专属字段**（`house_view.target` 不写，行业层没有目标价） |
 | `drivers.md` / `data/drivers.json` | 行业供需/量价/产能/资本开支驱动与指标读数 | 行业指标看板从 drivers 生成，不另建指标账本 |
 | `debate` / `lessons` / `agenda` / `models` / `verdicts.md` | 同公司 | 行业议程用宏观/政策/数据发布语义；结论沿用五词结论 |
 | ~~`management.md` / `data/management.json`~~ | 公司专属，**行业工作区不创建**（调用即被拒） | — |
@@ -61,12 +61,12 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 成员清单维护规则：
 
-- **唯一权威来源是 `data/sector.json` 的 `members`**（P2 的行业—公司关联表 `dalton_sector_members` 是它在同一事务内的查询投影）；不要在别处另抄一份名单。
+- **唯一权威来源是 `data/sector.json` 的 `members`**（行业—公司关联表 `dalton_sector_members` 是它在同一事务内的查询投影）；不要在别处另抄一份名单。
 - 成员只登记 `name`（必填）、可选 `ticker` / `unit_id` / `note` / `scope`（关联范围，如"只计 AI 加速卡收入"）/ `reason`（为什么关联）/ `valid_until`（有效期）与 `workspace_created`；**登记成员不自动创建公司工作区**——由 Home 决定是否建，建好后把该成员 `workspace_created` 改为 true。一家公司可以出现在多个行业的成员清单里（各关系可标不同 scope），但公司知识和自动化只有一套。
 - **不得给行业编 ticker**：`ticker` 只用于确有证券代码的成员公司；行业单元本身永远没有 ticker，也不会被证券类跟踪/探针当成公司（身份由覆盖单元注册表决定，不是名字）。
 - 初始化一个行业工作区用 `.agents/skills/dalton-init-sector/`。
 
-### 跨知识引用（行业层 P2，可选字段）
+### 跨知识引用（可选字段）
 
 `thesis` 的支柱和证据条目可带 `knowledge_refs` 数组，每项指向另一覆盖单元/工作区某个知识版本里的条目：`{unit_id?, workspace_id, doc_key, version_no, entry_id, relation}`，`relation` ∈ `supports` / `contradicts` / `assumes` / `derived_from`（目标未登记覆盖单元时省略 `unit_id`）。引用是带版本的稳定锚点：被引方后续改版不改动已写的引用。规则：
 
@@ -101,7 +101,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 4. `knowledge_update` 操作语言（Ops）示例
 
-调用前先调用 `knowledge_read(doc=...)`，取返回的 `latest_version_no` 作为 `base_version`（返回 `null`＝库里没有该文档，就传 `null`）；**不猜、不复用旧值，也不要去读 `data/<doc>.json` 找版本号（那个文件里没有版本号）**。对于 `thesis`（含 `underwriting` 赔率卡）或批量更新草案，**必须先传 `dry_run=True` 查看赔率计算摘要与校验结果**（不保存版本、不渲染文件；当 `doc="thesis"` 且含 `underwriting` 时，工具会直接返回赔率计算摘要，含三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期；`knowledge_read(doc="thesis")` 也会在 `underwriting_summary` 字段返回同一份摘要），核对 `breakeven_verdict` 与 `conviction` 上限无误后再传 `dry_run=False` 正式提交。注意：**一旦往 `thesis` 写任何一个 v2 字段（`market_view`、`underwriting` 或 `house_view` 的 `actionability` / `horizon_months` / `binding_constraint` / `flip_conditions`），整份 `thesis` 就会按 v2 规则校验，必须把 `market_view`、`house_view`、`underwriting` 的必填字段一次写齐**；完整字段路径、枚举值与过检 JSON 样例统一见 `references/structured-write-example.md`。**不要用"试一次看报什么错"来探测 schema**（2026-10-30 复盘：NOW 给 `lessons` 根级多传 `as_of` 被拒、GOOGL 直接改 append-only 记录后又猜版本号、DASH 一次 16 条校验错误）：每个 doc 的根级字段是封闭集合（`additionalProperties=false`），校验错误里的 `Expected structure` 就是 schema，按它改，不要换字段名再猜；只追加的记录（如 `thesis.evidence`）不能原地修改，更正走 `append` + `supersedes`。所有列表元素按 `id` 寻址；新增元素省略 `id` 时由服务端自动分配（如 `P1`、`E-20261018-01`、`D1`、`K1`、`G-001`、`L-001`、`Q-001`、`V-001`）。
+调用前先调用 `knowledge_read(doc=...)`，取返回的 `latest_version_no` 作为 `base_version`（返回 `null`＝库里没有该文档，就传 `null`）；**不猜、不复用旧值，也不要去读 `data/<doc>.json` 找版本号（那个文件里没有版本号）**。对于 `thesis`（含 `underwriting` 赔率卡）或批量更新草案，**必须先传 `dry_run=True` 查看赔率计算摘要与校验结果**（不保存版本、不渲染文件；当 `doc="thesis"` 且含 `underwriting` 时，工具会直接返回赔率计算摘要，含三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期；`knowledge_read(doc="thesis")` 也会在 `underwriting_summary` 字段返回同一份摘要），核对 `breakeven_verdict` 与 `conviction` 上限无误后再传 `dry_run=False` 正式提交。注意：**一旦往 `thesis` 写任何一个 v2 字段（`market_view`、`underwriting` 或 `house_view` 的 `actionability` / `horizon_months` / `binding_constraint` / `flip_conditions`），整份 `thesis` 就会按 v2 规则校验，必须把 `market_view`、`house_view`、`underwriting` 的必填字段一次写齐**；完整字段路径、枚举值与过检 JSON 样例统一见 `references/structured-write-example.md`。**不要用"试一次看报什么错"来探测 schema**：每个 doc 的根级字段是封闭集合（`additionalProperties=false`），校验错误里的 `Expected structure` 就是 schema，按它改，不要换字段名再猜；只追加的记录（如 `thesis.evidence`）不能原地修改，更正走 `append` + `supersedes`。所有列表元素按 `id` 寻址；新增元素省略 `id` 时由服务端自动分配（如 `P1`、`E-20261018-01`、`D1`、`K1`、`G-001`、`L-001`、`Q-001`、`V-001`）。
 
 ```json
 [

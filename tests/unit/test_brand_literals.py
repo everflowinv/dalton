@@ -198,7 +198,7 @@ _DALTON_BRAND_KEEPS: dict[str, tuple[tuple[str, ...], str]] = {
     "plugins/dalton/skills/dalton-init-company/SKILL.md": (
         (
             "| `agent.md` 恰好为 LangAlpha 默认种子模板内容 | 视为未修改，直接覆盖为 Dalton 模板 | `written` |",
-            "├── agent.md                     # 注入上下文（含 PK.6 托管块标记与 LangAlpha 种子小节）",
+            "├── agent.md                     # 注入上下文（含托管块标记与 LangAlpha 种子小节）",
         ),
         "Dalton skill doc describing upstream seed template",
     ),

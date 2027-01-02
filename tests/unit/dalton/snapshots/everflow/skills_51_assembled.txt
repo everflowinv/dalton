@@ -6,7 +6,7 @@ description: "完成每次研究会话的收尾三步：追加事件五词判断
 depends_on_skills: [dalton-conventions]
 ---
 
-# dalton-agenda — 研究议程与收尾闭环技能（PK.14）
+# dalton-agenda — 研究议程与收尾闭环技能
 
 Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
 
@@ -38,7 +38,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
   - `automation_execution_id`（可选）：自动任务执行记录 ID。
 - **`next_validation`**（必填）：下一个最重要验证节点对象 `{what, due, validation_id?}`：
   - `what`（必填）：具体验证内容与量化门槛（如 `"FY26Q2 财报核验云分部 ARR 增速是否守住 28%"`）
-  - `due`（必填）：预计验证日期，在 `verdict` 中只能写 `YYYY-MM-DD` 字符串，**不能为 `null`**（注：`agenda.json` 的 `/next_validations` 中 `due` 允许为 `null`、`YYYY-MM-DD` 或带时区偏移的 ISO 时刻，那是 `agenda` 的契约，与 `verdict.next_validation.due` 不是一回事；知道具体时刻就写时刻——如财报电话会 `"2026-10-28T16:30:00-04:00"`，到期判断按该时刻，写日期则按交易所当地时间 18:00、收盘后才算到期）
+  - `due`（必填）：预计验证日期，在 `verdict` 中只能写 `YYYY-MM-DD` 字符串，**不能为 `null`**（`agenda` 的 `/next_validations` 里 `due` 另有写法，见第 2 步）
   - `validation_id`（可选）：关联 `agenda.json` 中 `/next_validations` 的 `V-xxx` 编号（如 `"V-002"`）
 - **`progress`**（必填）：严格取枚举值 `"none"` | `"some"` | `"resolved"`（无实质进展填 `"none"`，取得阶段性/实质性新证据填 `"some"`，彻底解答问题填 `"resolved"`）。
 - **可选关联字段**：`affected`（`{pillars: ["P1"], debates: ["D1"], drivers: ["K1"]}`）、`evidence_ids`（如 `["E-20261023-01"]`）、`question_ids`（如 `["Q-001"]`，服务端会自动向这些问题的 `attempts` 追加一条记录）、`house_view_changed`（布尔值）、`at`（ISO 时间戳，调用工具时服务端也会自动生成）。
@@ -78,7 +78,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 注意：`ops` 只支持 `create`、`set`、`append`、`append_item`、`insert`、`upsert_item`、`retire`、`retract`、`remove`；`agenda.schema.json` 开启了 `additionalProperties: false`，若 `agenda_ops` 校验或应用失败，服务端会在返回结果中标明 `agenda_update: failed` 并附上期望结构，此时必须按提示调用 `knowledge_update(doc="agenda", ...)` 重试修复。
 
 1. **关闭/解决存量问题（`set` 操作修改 `/open_questions/<id>`）**：
-   若本次研究已拿到一手证据回答了某条存量问题（如 `Q-001`），用两条 `set` 操作将其 `status` 设为 `"resolved"`（或放弃时设为 `"dropped"`）并写入 `resolution`（注意：不要使用不存在的 `close_question` 或 `/closed_questions`）：
+   若本次研究已拿到一手证据回答了某条存量问题（如 `Q-001`），用两条 `set` 操作将其 `status` 设为 `"resolved"`（或放弃时设为 `"dropped"`）并写入 `resolution`：
    - `{"op": "set", "path": "/open_questions/Q-001/status", "value": "resolved"}`
    - `{"op": "set", "path": "/open_questions/Q-001/resolution", "value": "3Q26 10-Q 确认广告单价同比增长 11%（E-20261023-01），问题已解答"}`
 2. **新增或更新待验证问题（`append_item` / `set` 操作 `/open_questions`）**：
@@ -188,15 +188,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    ```
    *(注：仅使用上述平台支持的合法字段：`name`、`description`、`status`、`trigger_type`、`next_run_at`/`cron_expression`、`timezone`、`instruction`、`workspace_id`、`thread`)*。
 
----
-
-## 3. 自检清单
-
-- [ ] `knowledge_append_verdict` 已调用，`verdict` 为五词枚举之一，`event`、`rationale`、`next_validation`（`{what, due}`）、`progress`（`none|some|resolved`）及 `trigger.kind` 均合法，且返回结果无 `agenda_update: failed`。
-- [ ] 已解决的旧问题已通过 `agenda_ops` 的 `{"op": "set", "path": "/open_questions/<id>/status", "value": "resolved"}` 及 `resolution` 标记解决。
-- [ ] 新提出的验证节点已通过 `append_item` 同步体现在 `agenda.md` 的 `/next_validations` 或 `/open_questions` 中。
-- [ ] 凡有明确验证日期的高优验证点，均已生成合法的 `once` automation JSON。
-
 --- FILE: dalton-agenda/references/event-lenses.md ---
 # 非财报事件分析镜头（`dalton-agenda` 维护 `watch.events` 参考）
 
@@ -233,7 +224,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 本 skill 提供两种交付形态，共用同一套买方分析链：**市场共识（price in 了什么）→ 真正的分歧（Top Debates）→ 盈利预测修正地图（含隐含费用空间与敏感度）→ 催化剂与 KPI → 改判条件**：
 
 1. **对话快速版（默认路径）**：PM 问“X 的多空在争什么 / earnings revision / 近期催化剂”且未要求完整文档，或输入 `/bullbear {TICKER}` 时，由主智能体直接在对话中完成取证与判断，不派发 workflow、不跑财务体检和股东回报支线。
-2. **v4.2 完整成稿（`bullbear-doc` workflow）**：PM 要求正式多空长稿、或按研究议程需要产出完整 v4.2 文档时，启动 `bullbear-doc` workflow（6 个子任务阶段：准备 → 股东回报支线 → 主稿 → 合并 → 独立审稿 → 修订）。
+2. **v4.2 完整成稿（`bullbear-doc` workflow）**：PM 要求正式多空长稿、或按研究议程需要产出完整 v4.2 文档时，启动 `bullbear-doc` workflow（子任务阶段：准备 → 股东回报支线 → 主稿 → 合并 → 独立审稿 → 修订）。
 
 ---
 
@@ -249,7 +240,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **首次覆盖时执行叙事收敛（全列 → 删减 → 下挖底层驱动）**：初次覆盖一家公司、知识层尚无 `debate`（分歧档案）时，先把市场上流传的叙事**全部列出**（不加筛选，含互相矛盾的说法）；再**删减到 2–3 个可研究、真正决定价值的驱动变量（driver）**，逐条写明删除理由；每个驱动变量再**往下挖一层底层驱动**，写明观察指标与数据来源。收敛结果作为本轮"主要分歧"段的输入，并写入知识层 `debate` 与 `drivers`（驱动变量档案）初稿；后续季度重估只做增量更新，不再重跑全量收敛。
 
 2. **一致预期与隐含费用空间**
-   - 在 PTC（`execute_code`）中调用 `dalton_estimates.consensus(ticker=T)`，获取本财年（`0y`）与下一财年（`+1y`）EPS、收入一致预期、7/30/90 天 EPS 修正轨迹、近 30 天上调/下调次数，以及近 4 次财报次日涨跌。
+   - 在代码执行里调用 `dalton_estimates.consensus(ticker=T)`，获取本财年（`0y`）与下一财年（`+1y`）EPS、收入一致预期、7/30/90 天 EPS 修正轨迹、近 30 天上调/下调次数，以及近 4 次财报次日涨跌。
    - 每次取数将原始 JSON（附 `_meta{route, fetched_at, source}`）存盘到 `data/consensus/<YYYY-MM-DD_HHMM>.json`。
    - 运行隐含费用测算脚本（或调用同名函数）：
      ```bash
@@ -295,11 +286,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 当 PM 要求完整文档、深度多空成稿，或议程自动任务触发完整成稿时：
 
-### 开始前：检查未完成的 run（中断续跑）
-
-- 读 `research/<as_of>-bullbear/.progress.json`（及 `research/` 下其他 `*/.progress.json`），看是否有本 workflow 的 `status` 不是终态（`completed`/`failed`/`cancelled`）的 run。
-- 有未完成的 run 时不要新开 run：用**原参数**调用 `RunWorkflow(workflow="bullbear-doc", params={...原参数..., "progress_path": "research/<as_of>-bullbear/.progress.json"}, resume="<.progress.json 里的 run_id>")` 续跑；label、prompt 哈希与产物哈希都一致的已完派发会直接复用，不重复派子任务。若前一次 run 因审稿 `block` 等原因提前停止，补齐问题后同样用**原参数**加 `resume` 重跑（workflow 返回值里已提供 `resume_hint`）。
-- 全新启动时也在 `params` 里带上 `"progress_path": "research/<as_of>-bullbear/.progress.json"`，让中断后的 run 可被发现与续跑。
+开始前读 `research/<as_of>-bullbear/.progress.json`（及 `research/` 下其他日期的 `*/.progress.json`）：有本工作流未到终态（`completed`/`failed`/`cancelled`）的 run 时，用原参数加 `resume="<该 run_id>"` 续跑，不新开 run；审稿 `block` 停下的 run 补齐问题后同样续跑（规则见 `dalton-conventions` §9）。
 
 1. **加载 workflow 工具**
    - 用 Read 工具读 `.agents/skills/run-workflow/SKILL.md` 了解 workflow 规范（workflow 启用时，加载本 skill 会自动解锁 `RunWorkflow`）。
@@ -323,14 +310,14 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
        }
      }
      ```
-   - Workflow 内部自动执行 6 个派发阶段：
+   - Workflow 内部自动执行以下派发阶段：
      - **阶段 1（准备）**：跑 `.agents/skills/dalton-financial-lenses/scripts/anchors.py` 锁定市值与汇率（`anchors.json`）；跑 `.agents/skills/dalton-bullbear/scripts/fincheck.py` 生成资产负债表触发项与 Capex 体检（`fincheck.md`）；存一致预期快照并跑 `implied_model.py`（`consensus.md`，倒推结果标为「一致预期倒推」）；跑 `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir .`（已知最新已披露季度时传 `--latest-disclosed <季度>`）读取本方模型状态（存 `model-status.json`，读不到时照常运行；模型落后处理见 `.agents/skills/dalton-model/SKILL.md`「运行开头看模型是否落后」）；锁定价格锚（`price.md`）。
      - **阶段 2（股东回报支线）**：按 `references/return-branch.md` 与 `return_score.py` 产出第一节（`return.md`，≤40 行）、第九节附录（`return_appendix.md`，≤30 行）与 5 条摘要（`return_summary.md`）。
      - **阶段 3（主稿）**：按 `references/v42-structure.md` 和 `templates/bullbear.md` 撰写 `main.md`，跑 `scripts/bb_check.py` 修到 0 WARN。
      - **阶段 4（合并与审稿）**：把 `return.md` 插入 `<!-- INSERT:return -->`、`return_appendix.md` 插入 `<!-- INSERT:return_appendix -->`，生成 `drafts/<as_of>-bullbear.md`，复跑 `bb_check.py` 到 0 WARN，并派 `dalton-reviewer` 独立审稿（含核查“`## 引用` 表存在且每个 `[引用N]` / `[回报引用N]` 都能在表里找到”）。
      - **阶段 5（修订）**：按审稿意见处理全部 `must_fix`（必改项）与可改的 `nice_to_have`（可选改进项），复跑 `bb_check.py` 确认 0 WARN（单次运行内最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<as_of>-bullbear/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）。
    - **Workflow 不可用时的降级路径**：
-     - **`workflow.enabled` 已关闭**（工具列表不含 `RunWorkflow`）：主智能体手工按阶段 1 到 5 执行并输出 `drafts/<as_of>-bullbear.md`。草稿及本次产出中其他给人读的 `.md` 笔记均须完成两轮语言审查（细则、不审文件范围与可选 `check_draft` 见 `dalton-publish`），顺序不可颠倒：成稿后先运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=1)` 并按清单改语言，再首次派 `dalton-reviewer` 审稿；修订定稿后运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=2)` 并按清单改语言。若尚未取得结论为 `pass`（通过）的审稿，或当前草稿与最近一次 `pass` 审稿时的草稿不同（无论是按审稿意见修订，还是第 2 轮语言审查改了字），均须重新计算哈希并重新派 `dalton-reviewer` 审稿，覆盖 `review.json`；仅当最近一次审稿已为 `pass` 且草稿哈希未变时无需重审。每次派 `dalton-reviewer` 前，先计算被审草稿的 SHA-256 哈希写入派发提示词，再将返回的审稿 JSON（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕、`summary`、`items` 逐项覆盖 1–9 项检查、`must_fix`、`nice_to_have`，若有 `files` 随回复保存，审稿人不回填哈希）原样保存到 `research/<as_of>-bullbear/review.json`，并写入 `draft_sha256` 字段。收尾调用 `dalton_check_done(workflow="bullbear-doc", params={"ticker": "<TICKER>", "workspace_dir": "<当前工作区路径>", "as_of": "<as_of>", "manual": true})`（省略 `run_id`），由该工具核对 `review.json` 中的审稿结果。
+     - **`workflow.enabled` 已关闭**（工具列表不含 `RunWorkflow`）：主智能体按上述阶段 1 到 5 手工执行，审稿与语言审查顺序见 `references/manual-path.md`。
      - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 3. **主智能体核查与收尾**
@@ -371,6 +358,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 四、本 Skill 目录文件
 
+- `references/manual-path.md`：工作流关闭时手工执行的审稿与语言审查步骤。
 - `references/v42-structure.md`：v4.2 完整成稿章节结构、写作与引用规则、信源检索细则。
 - `references/return-branch.md`：股东回报支线（第一节 ≤40 行、第九节附录 ≤30 行、5 条摘要）规则。
 - `references/ai-revenue-rules.md`：AI 收入口径（已确认收入 vs ARR vs TCV/RPO）与 AI 提效费用核查规则。
@@ -435,6 +423,11 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - 若公司包含 IT 服务、咨询或外包业务，核查合同是**按工时计费（Time & Materials, T&M）**还是**固定总价（Fixed-Price / Outcome-Based）**：
      - 固定总价合同下，AI 省工时会提升毛利率；
      - 按工时计费合同下，AI 减少工时可能直接导致可计费收入（Billable Hours）缩水。必须分别判断其对收入端和利润率端的净影响。
+
+--- FILE: dalton-bullbear/references/manual-path.md ---
+# 多空完整成稿：手动执行（`workflow.enabled` 已关闭）
+
+主智能体手工按 SKILL.md 第二节的阶段 1 到 5 执行并输出 `drafts/<as_of>-bullbear.md`。草稿及本次产出中其他给人读的 `.md` 笔记均须完成两轮语言审查（细则、不审文件范围与可选 `check_draft` 见 `dalton-publish`），顺序不可颠倒：成稿后先运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=1)` 并按清单改语言，再首次派 `dalton-reviewer` 审稿；修订定稿后运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=2)` 并按清单改语言。若尚未取得结论为 `pass`（通过）的审稿，或当前草稿与最近一次 `pass` 审稿时的草稿不同（无论是按审稿意见修订，还是第 2 轮语言审查改了字），均须重新计算哈希并重新派 `dalton-reviewer` 审稿，覆盖 `review.json`；仅当最近一次审稿已为 `pass` 且草稿哈希未变时无需重审。每次派 `dalton-reviewer` 前，先计算被审草稿的 SHA-256 哈希写入派发提示词，再将返回的审稿 JSON（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕、`summary`、`items` 逐项覆盖 1–9 项检查、`must_fix`、`nice_to_have`，若有 `files` 随回复保存，审稿人不回填哈希）原样保存到 `research/<as_of>-bullbear/review.json`，并写入 `draft_sha256` 字段。收尾调用 `dalton_check_done(workflow="bullbear-doc", params={"ticker": "<TICKER>", "workspace_dir": "<当前工作区路径>", "as_of": "<as_of>", "manual": true})`（省略 `run_id`），由该工具核对 `review.json` 中的审稿结果。
 
 --- FILE: dalton-bullbear/references/return-branch.md ---
 # 股东回报支线规则（Bull / Bear Discussion 第一节与第九节）
@@ -810,10 +803,10 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
    - 只有返回 `ok` 为 `true` 时才算查到结果：`found` 为 `true` 记为**已登记**，`found` 为 `false` 记为**未登记**；返回错误（如 `report_unavailable` 或缺少 `found` 字段）时再查一次，仍查不到则记为**状态未知**。
    - 若出现任意一条**状态未知**，按上方首次提交规则，仅完成第 3 步中不涉及首次提交的操作后立即结束本轮。
 3. 逐条处理所有**已登记**（`ok` 为 `true` 且 `found` 为 `true`）的 `check_status` 记录，数量不限：
-   - `content_kind` 为 `cards`（详见下方「卡片文件已经存在时」与「卡片格式或内容被拒时的恢复」）：已确认送达的保留原卡片字节，按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；仍为 `pending`、`unknown` 或 `failed` 的用当前有效的报告标识与对应卡片重新提交（`submit`）并用 `status` 核查，确认送达后再本地提交。重发仍失败时，按下方「卡片格式或内容被拒时的恢复」区分明确卡片拒收与可重试失败；若触发新的重生成报告（`-rebuild`）提交，严格遵守上方首次提交规则。
-   - `content_kind` 为 `failure_text`（详见下方「`failure_text` 恢复说明」与「## 7. 采集失败」）：**绝不读取 `card.json`，绝不执行 `commit --material yes`**；已确认送达的只用 `state.py save-review --send-status sent --content-kind failure_text` 更新本地发送状态，未送达的用原 `report_run_id` 重新提交失败文本，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达，再更新 `send_status`，仍未送达则保留原状。
+   - `content_kind` 为 `cards`（详见恢复细则「卡片文件已经存在时」与「卡片格式或内容被拒时的恢复」）：已确认送达的保留原卡片字节，按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；仍为 `pending`、`unknown` 或 `failed` 的用当前有效的报告标识与对应卡片重新提交（`submit`）并用 `status` 核查，确认送达后再本地提交。重发仍失败时，按恢复细则「卡片格式或内容被拒时的恢复」区分明确卡片拒收与可重试失败；若触发新的重生成报告（`-rebuild`）提交，严格遵守上方首次提交规则。
+   - `content_kind` 为 `failure_text`（详见恢复细则「`failure_text` 恢复说明」与「## 7. 采集失败」）：**绝不读取 `card.json`，绝不执行 `commit --material yes`**；已确认送达的只用 `state.py save-review --send-status sent --content-kind failure_text` 更新本地发送状态，未送达的用原 `report_run_id` 重新提交失败文本，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达，再更新 `send_status`，仍未送达则保留原状。
 4. 处理**未登记**（`ok` 为 `true` 且 `found` 为 `false`）的 `check_status` 记录：按上方首次提交规则，仅当本轮尚未首次保存过新报告且没有**状态未知**记录时，取 `run_id` **最新的一条**首次提交，其余留给下一轮：
-   - `cards`：读取对应卡片文件（已有 `rebuild_card_json`（重生成卡片路径）时读重生成卡片，否则读 `card_json`），用当前有效的报告标识提交（`submit`）。先看 `submit` 返回：若直接返回下方「卡片格式或内容被拒时的恢复」定义的明确拒收证据，不必再查 `status`，直接按该节处理；仅当 `submit` 未给出明确送达或拒收结果时，再用 `status` 核查。确认送达后按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；核查后仍未送达时按该节处理。
+   - `cards`：读取对应卡片文件（已有 `rebuild_card_json`（重生成卡片路径）时读重生成卡片，否则读 `card_json`），用当前有效的报告标识提交（`submit`）。先看 `submit` 返回：若直接返回恢复细则「卡片格式或内容被拒时的恢复」定义的明确拒收证据，不必再查 `status`，直接按该节处理；仅当 `submit` 未给出明确送达或拒收结果时，再用 `status` 核查。确认送达后按「## 6. 提交」本地提交（`commit --material yes`，使用原 `run_id`）；核查后仍未送达时按该节处理。
    - `failure_text`：绝不读取 `card.json`，按「## 7. 采集失败」用原 `report_run_id` 提交 `failure_text`，`submit` 的返回（或随后 `status` 的返回）满足确认条件即为送达；确认送达后只更新 `send_status` 为 `sent`，不执行 `commit --material yes`。
    - **首次提交完成后立即结束本轮，不进入第 5 步。**
 5. 仅当满足上方首次提交规则（本轮未首次保存新报告、无**状态未知**、无**未登记**记录），且第 1、3 步的运行均已处理完成（没有仍未确认送达或核查异常的阻塞运行）时，才继续下一步：
@@ -829,70 +822,9 @@ python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py open-runs \
 
 `material` 为 `no`：不调用报告工具，直接按第 6 节本地提交（`commit --material no`）。
 
-### `failure_text` 恢复说明
+### 恢复细则
 
-`review.json` 的 `content_kind` 为 `failure_text` 时，**绝不读取 `card.json`**，也不要本地提交（`commit --material yes`）。这条记录可以没有 `packet.json`；没有数据包时不要补造。确认送达的条件：返回里的 `report_run_id` 必须与 `review.json` 完全一致，`content_kind` 明确为 `failure_text`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。确认送达后，只把 `review.json` 的 `send_status` 更新为 `sent`（`seen.json` 保持原状）；此时该记录不再阻挡后续研究或采集，但也不表示原研究轮已完成。尚未确认送达时，用同一个 `report_run_id` 重新提交（`submit`）一次失败文本，`submit` 的返回满足上述条件即为送达，不必再查 `status`；标识不一致或缺字段时保持原状，不更新为 `sent`。
-
-### 卡片文件已经存在时
-
-卡片文件已经存在（`content_kind` 为 `cards`）时，保持原卡片文件字节。结合第 2 步 `automation_report` `status` 的查询结果，按 `review.json` 重新提交或本地提交：
-
-- 卡片文件已在，但这一份报告的 `delivery_confirmed` 不为 `true`，或 `status` 为 `pending`、`unknown`、`failed`：保留数据包、工作底稿和原卡片字节，用当前有效的报告标识（已有 `rebuild_report_run_id` 时用它，否则用 `report_run_id`）和对应卡片重新提交（`submit`）一次，并用 `status` 核查。
-- 接受卡片确认的条件：返回里的 `report_run_id` 必须与当前有效的报告标识完全一致，`content_kind` 明确为 `cards`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。满足后保留原卡片字节并本地提交（`commit --material yes`）；缺 `report_run_id`、标识不一致或 `content_kind` 不是 `cards` 时，保持原状，留待下一轮核查，`seen.json` 不变。
-- 本地把 `send_status` 记为 `sent`，但尚未取得上述同一份报告的确认结果时，只调用 `status`，暂缓本地提交。
-- 工具返回的 `code` 为 `not_automation_run`：本次是手动运行。保持本地文件原状，最终回复说明本次不是自动化运行并结束本轮，不附卡片正文。
-
-### 卡片格式或内容被拒时的恢复
-
-重发原卡片仍失败时，仅依据 `status`（或 `submit`）返回里已有的错误字段（`results` 中各目标的 `platform_error_code`（平台错误码）、`error_message`（错误原文）、`error_code`（错误码）以及顶层错误字段）区分两类失败。判断时**先看 `platform_error_code` 和 `error_message` 原文，再看 `error_code` 中的 `unavailable`**（服务暂不可用；网关会把飞书 `200621` 归类为 `unavailable`，并在平台错误码或错误原文里保留详情）：
-
-- **明确的卡片格式或内容被拒（永久被拒）**：仅当所有未送达目标都出现以下明确拒收证据之一时生效：`card_invalid`（卡片校验未通过）、`card_limit_exceeded`（卡片超过字节或元素上限）、飞书错误码 `200621`，或错误原文包含 `parse card json err`（卡片 JSON 解析错误）。
-- **可重试失败**：除上述明确拒收证据外的其余情况一律按可重试处理，包括网络超时、连接失败、只有 `unavailable`、缺少错误详情、`invalid_request`（请求无效）、单独的 `http_400`、`230001`（权限不足）、`pending`、`unknown`、`delivery_uncertain`（投递结果不确定）、`http_429`、`http_5xx` 等。遇到可重试失败时保持原状，留给下一轮继续重试。
-
-确认属于明确的卡片格式或内容被拒后，按以下顺序处理：
-
-1. 若尚未重生成过卡片（`review.json` 里没有 `rebuild_report_run_id`）：用当前渲染器从本轮已保存的 `research/tracker/<run_id>/card.md` 重新生成一份卡片到新文件 `research/tracker/<run_id>/card-rebuild.json`（保留原 `card.json` 字节），并以新报告标识 `<原report_run_id>-rebuild` 登记：
-   ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --file research/tracker/<run_id>/card.md \
-     --output research/tracker/<run_id>/card-rebuild.json
-
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --material yes \
-     --summary "<一句话>" \
-     --report-run-id <原report_run_id> \
-     --card-json research/tracker/<run_id>/card.json \
-     --send-status pending \
-     --content-kind cards \
-     --rebuild-report-run-id <原report_run_id>-rebuild \
-     --rebuild-card-json research/tracker/<run_id>/card-rebuild.json
-   ```
-   按第 1 节「首次提交规则」提交新卡片：
-   - 若本轮已保存原报告、存在状态未知记录，或提交返回 `execution_batch_conflict`，保留 `rebuild_report_run_id` 与新卡片文件，留给下一轮首次提交。
-   - 否则读出 `card-rebuild.json`（单个对象包成列表 `[CARD]`，数组直接传入），调用 `automation_report(action="submit", report_run_id="<原report_run_id>-rebuild", material="yes", cards=...)`。
-   - `submit` 直接返回明确拒收证据时，不必再查 `status`，直接按第 2 条处理；未给出明确送达或拒收结果时再用 `status` 核查。
-   - 确认送达后，把 `send_status` 更新为 `sent`，用原 `run_id` 执行 `commit --material yes` 并结束本轮；核查后再次返回明确拒收证据按第 2 条处理，其余未送达情况按第 3 条处理。
-2. 仅当重生成后的新卡片**再次返回上述明确拒收证据**，或缺少 `card.md` / 渲染器报错导致**无法重新生成**时：本地记录未送达说明（`send_status=failed`，命令参数 `--send-status failed --send-error "<原因>"`），随后按 `material=yes`、使用原 `run_id` 正常执行「## 6. 提交」（`collect.py commit --material yes`），让这一轮正常结束并写入 `updates.log`，保证后续每天的采集继续推进：
-   ```bash
-   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
-     --ticker <TICKER> \
-     --workspace-dir <workspace> \
-     --run-id <run_id> \
-     --material yes \
-     --summary "<一句话>" \
-     --report-run-id <原report_run_id> \
-     --card-json research/tracker/<run_id>/card.json \
-     --send-status failed \
-     --send-error "<卡片被拒原因>" \
-     --content-kind cards
-   ```
-3. 重生成后的新卡片若属于可重试失败（未返回明确拒收证据），保留原状，下一轮继续查询并重试 `<原report_run_id>-rebuild`。
+有 `check_status` 记录时，处理前先读 [恢复细则](references/recovery.md)：确认送达的条件、卡片文件已经存在时的处理、卡片被拒后的重新生成与登记。
 
 已确认送达的 `failure_text` 不恢复成卡片，也不本地提交。按上述第 1 至 5 步及首次提交规则处理完毕后进入后续研究或采集，或直接结束本轮。
 
@@ -988,7 +920,7 @@ automation_report(action="status", report_run_id=RUN_ID)
 
 返回是 JSON 字符串。只有返回里的 `report_run_id` 与当前有效的报告标识（有 `rebuild_report_run_id` 时比对它，否则比对 `review.json` 的 `report_run_id`）完全一致，`content_kind` 明确为 `cards`，并且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`，才可以按原 `run_id` 本地提交（`commit --material yes`）。缺字段或标识不一致时保持原状，留待下一轮核查，`seen.json` 不变。`ok` 或 `created` 只说明报告已保存。`status` 只读取，不发送。
 
-同一 `report_run_id` 的已保存正文保持不变。不同正文返回 `report_conflict`。同一次执行只有一份报告。卡片已经保存后，保持 `cards` 类型，不用 `failure_text` 替代。若 `submit` 在保存前直接返回 `card_invalid` 或 `card_limit_exceeded`，服务端未保存报告（不计入「首次提交」额度），直接依据本次 `submit` 返回按第 1 节「卡片格式或内容被拒时的恢复」处理，不必再查 `status`。其余发送未确认情况，用当前有效的报告标识和对应 `cards` 再提交报告（submit），并复查 `status`；若复查后未返回第 1 节定义的明确拒收证据，保留数据包、工作底稿和原卡片，下一轮先恢复；若返回明确拒收证据，按第 1 节「卡片格式或内容被拒时的恢复」与「首次提交规则」处理（本次执行若已保存原报告，重生成报告（`-rebuild`）留到下一轮再提交）。
+同一 `report_run_id` 的已保存正文保持不变。不同正文返回 `report_conflict`。同一次执行只有一份报告。卡片已经保存后，保持 `cards` 类型，不用 `failure_text` 替代。若 `submit` 在保存前直接返回 `card_invalid` 或 `card_limit_exceeded`，服务端未保存报告（不计入「首次提交」额度），直接依据本次 `submit` 返回按恢复细则「卡片格式或内容被拒时的恢复」处理，不必再查 `status`。其余发送未确认情况，用当前有效的报告标识和对应 `cards` 再提交报告（submit），并复查 `status`；若复查后未返回恢复细则「卡片格式或内容被拒时的恢复」定义的明确拒收证据，保留数据包、工作底稿和原卡片，下一轮先恢复；若返回明确拒收证据，按恢复细则「卡片格式或内容被拒时的恢复」与「首次提交规则」处理（本次执行若已保存原报告，重生成报告（`-rebuild`）留到下一轮再提交）。
 
 报告已经 `sent` 时，只复查 `status`，保留原卡片。全部接收方确认后，用同一个原 `run_id`、原 `report_run_id` 和原 `card_json` 把 `review.json` 的 `send_status` 更新为 `sent`，`content_kind` 仍为 `cards`，再用原 `run_id` 本地提交（commit）。最终回复只写 `NO_REPLY`，不重复卡片正文。
 
@@ -1034,7 +966,7 @@ automation_report(
 )
 ```
 
-`RUN_ID` 用已经产生的 `run_id`；采集还没有 `run_id` 时，用当天美东日期组成稳定标识 `<ticker小写>-collect-YYYYMMDD`。失败文本的确认要求返回里的 `report_run_id` 与这条记录完全一致，并且 `content_kind` 明确为 `failure_text`。对上之后，用同一个 `run_id`、`report_run_id` 和 `--content-kind failure_text` 把 `send_status` 写成 `sent`。这不表示本轮研究已经处理完成，不要因此本地提交（`commit --material yes`），`seen.json` 保持原状。标识不一致或缺字段时保持原状。失败文本已确认发出后，最终回复只写 `NO_REPLY`。失败文本未能保存时，最终回复只留这一行失败说明，不附卡片正文。工具返回的 `code` 为 `not_automation_run` 时，按第 1 节处理，不要把 `status` 字段当成这个结果。
+`RUN_ID` 用已经产生的 `run_id`；采集还没有 `run_id` 时，用当天美东日期组成稳定标识 `<ticker小写>-collect-YYYYMMDD`。失败文本的确认要求返回里的 `report_run_id` 与这条记录完全一致，并且 `content_kind` 明确为 `failure_text`。对上之后，用同一个 `run_id`、`report_run_id` 和 `--content-kind failure_text` 把 `send_status` 写成 `sent`。这不表示本轮研究已经处理完成，不要因此本地提交（`commit --material yes`），`seen.json` 保持原状。标识不一致或缺字段时保持原状。失败文本已确认发出后，最终回复只写 `NO_REPLY`。失败文本未能保存时，最终回复只留这一行失败说明，不附卡片正文。工具返回的 `code` 为 `not_automation_run` 时，按恢复细则「卡片文件已经存在时」处理，不要把 `status` 字段当成这个结果。
 
 ## 8. 通用 Markdown 转卡片工具
 
@@ -1547,6 +1479,76 @@ AlphaEngine 新文档先看摘要。只挑带新数字的，最多两篇读全�
 
 股票代码直接写 MSFT。
 
+--- FILE: dalton-bullbear-tracker/references/recovery.md ---
+# 未完成运行的恢复细则
+
+文中的「第 1 节」「第 2 步」等指 SKILL.md 的章节与步骤。
+
+## `failure_text` 恢复说明
+
+`review.json` 的 `content_kind` 为 `failure_text` 时，**绝不读取 `card.json`**，也不要本地提交（`commit --material yes`）。这条记录可以没有 `packet.json`；没有数据包时不要补造。确认送达的条件：返回里的 `report_run_id` 必须与 `review.json` 完全一致，`content_kind` 明确为 `failure_text`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。确认送达后，只把 `review.json` 的 `send_status` 更新为 `sent`（`seen.json` 保持原状）；此时该记录不再阻挡后续研究或采集，但也不表示原研究轮已完成。尚未确认送达时，用同一个 `report_run_id` 重新提交（`submit`）一次失败文本，`submit` 的返回满足上述条件即为送达，不必再查 `status`；标识不一致或缺字段时保持原状，不更新为 `sent`。
+
+## 卡片文件已经存在时
+
+卡片文件已经存在（`content_kind` 为 `cards`）时，保持原卡片文件字节。结合第 2 步 `automation_report` `status` 的查询结果，按 `review.json` 重新提交或本地提交：
+
+- 卡片文件已在，但这一份报告的 `delivery_confirmed` 不为 `true`，或 `status` 为 `pending`、`unknown`、`failed`：保留数据包、工作底稿和原卡片字节，用当前有效的报告标识（已有 `rebuild_report_run_id` 时用它，否则用 `report_run_id`）和对应卡片重新提交（`submit`）一次，并用 `status` 核查。
+- 接受卡片确认的条件：返回里的 `report_run_id` 必须与当前有效的报告标识完全一致，`content_kind` 明确为 `cards`，且 `ok` 为 `true`、`delivery_confirmed` 为 `true`、`status` 为 `sent`。满足后保留原卡片字节并本地提交（`commit --material yes`）；缺 `report_run_id`、标识不一致或 `content_kind` 不是 `cards` 时，保持原状，留待下一轮核查，`seen.json` 不变。
+- 本地把 `send_status` 记为 `sent`，但尚未取得上述同一份报告的确认结果时，只调用 `status`，暂缓本地提交。
+- 工具返回的 `code` 为 `not_automation_run`：本次是手动运行。保持本地文件原状，最终回复说明本次不是自动化运行并结束本轮，不附卡片正文。
+
+## 卡片格式或内容被拒时的恢复
+
+重发原卡片仍失败时，仅依据 `status`（或 `submit`）返回里已有的错误字段（`results` 中各目标的 `platform_error_code`（平台错误码）、`error_message`（错误原文）、`error_code`（错误码）以及顶层错误字段）区分两类失败。判断时**先看 `platform_error_code` 和 `error_message` 原文，再看 `error_code` 中的 `unavailable`**（服务暂不可用；网关会把飞书 `200621` 归类为 `unavailable`，并在平台错误码或错误原文里保留详情）：
+
+- **明确的卡片格式或内容被拒（永久被拒）**：仅当所有未送达目标都出现以下明确拒收证据之一时生效：`card_invalid`（卡片校验未通过）、`card_limit_exceeded`（卡片超过字节或元素上限）、飞书错误码 `200621`，或错误原文包含 `parse card json err`（卡片 JSON 解析错误）。
+- **可重试失败**：除上述明确拒收证据外的其余情况一律按可重试处理，包括网络超时、连接失败、只有 `unavailable`、缺少错误详情、`invalid_request`（请求无效）、单独的 `http_400`、`230001`（权限不足）、`pending`、`unknown`、`delivery_uncertain`（投递结果不确定）、`http_429`、`http_5xx` 等。遇到可重试失败时保持原状，留给下一轮继续重试。
+
+确认属于明确的卡片格式或内容被拒后，按以下顺序处理：
+
+1. 若尚未重生成过卡片（`review.json` 里没有 `rebuild_report_run_id`）：用当前渲染器从本轮已保存的 `research/tracker/<run_id>/card.md` 重新生成一份卡片到新文件 `research/tracker/<run_id>/card-rebuild.json`（保留原 `card.json` 字节），并以新报告标识 `<原report_run_id>-rebuild` 登记：
+   ```bash
+   python3 .agents/skills/dalton-bullbear-tracker/scripts/tracker_card.py \
+     --ticker <TICKER> \
+     --workspace-dir <workspace> \
+     --run-id <run_id> \
+     --file research/tracker/<run_id>/card.md \
+     --output research/tracker/<run_id>/card-rebuild.json
+
+   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
+     --ticker <TICKER> \
+     --workspace-dir <workspace> \
+     --run-id <run_id> \
+     --material yes \
+     --summary "<一句话>" \
+     --report-run-id <原report_run_id> \
+     --card-json research/tracker/<run_id>/card.json \
+     --send-status pending \
+     --content-kind cards \
+     --rebuild-report-run-id <原report_run_id>-rebuild \
+     --rebuild-card-json research/tracker/<run_id>/card-rebuild.json
+   ```
+   按第 1 节「首次提交规则」提交新卡片：
+   - 若本轮已保存原报告、存在状态未知记录，或提交返回 `execution_batch_conflict`，保留 `rebuild_report_run_id` 与新卡片文件，留给下一轮首次提交。
+   - 否则读出 `card-rebuild.json`（单个对象包成列表 `[CARD]`，数组直接传入），调用 `automation_report(action="submit", report_run_id="<原report_run_id>-rebuild", material="yes", cards=...)`。
+   - `submit` 直接返回明确拒收证据时，不必再查 `status`，直接按第 2 条处理；未给出明确送达或拒收结果时再用 `status` 核查。
+   - 确认送达后，把 `send_status` 更新为 `sent`，用原 `run_id` 执行 `commit --material yes` 并结束本轮；核查后再次返回明确拒收证据按第 2 条处理，其余未送达情况按第 3 条处理。
+2. 仅当重生成后的新卡片**再次返回上述明确拒收证据**，或缺少 `card.md` / 渲染器报错导致**无法重新生成**时：本地记录未送达说明（`send_status=failed`，命令参数 `--send-status failed --send-error "<原因>"`），随后按 `material=yes`、使用原 `run_id` 正常执行SKILL.md「## 6. 提交」（`collect.py commit --material yes`），让这一轮正常结束并写入 `updates.log`，保证后续每天的采集继续推进：
+   ```bash
+   python3 .agents/skills/dalton-bullbear-tracker/scripts/state.py save-review \
+     --ticker <TICKER> \
+     --workspace-dir <workspace> \
+     --run-id <run_id> \
+     --material yes \
+     --summary "<一句话>" \
+     --report-run-id <原report_run_id> \
+     --card-json research/tracker/<run_id>/card.json \
+     --send-status failed \
+     --send-error "<卡片被拒原因>" \
+     --content-kind cards
+   ```
+3. 重生成后的新卡片若属于可重试失败（未返回明确拒收证据），保留原状，下一轮继续查询并重试 `<原report_run_id>-rebuild`。
+
 --- FILE: dalton-bullbear-tracker/references/spcx-rules.md ---
 # SPCX 跟踪研究与写作规则
 
@@ -1639,18 +1641,7 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
 3. `published/` 下最近一次首次覆盖报告、多空辩论（Bull/Bear）及最新季报复盘（Earnings Review）。
 
 ### Step 2：六条证据门禁硬检（6 Hard Evidence Gates）
-先把三情景赔率卡、三层保护、方向与行动分类拟入 `thesis`（完整结构化字段与 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`），调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要（含本论点使用的门槛、三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期），再逐条对照 [references/evidence-gate.md](references/evidence-gate.md) 检查 Gate 1 至 Gate 6：
-- **Gate 3 双轨检查**：
-  - **路径 A（盈利预期差）**：在至少 1 个核心经营驱动变量（Driver）上，House Case 与 Street Consensus 存在明确的数字化差异，并能解释错误定价存续原因；
-  - **路径 B（倍数 regime 切换，五条条件必须全部满足）**：① 点名是**增长持续期、资本强度 / 现金转化、资本配置、尾部折价**四类中的哪一类发生变化，并给出可观测的领先指标；② 给出**同一份盈利预测下**新旧估值倍数的价格桥，盈利变动贡献与估值倍数变动贡献分开列示；③ 给出**历史或同业估值倍数锚，并说明为什么适用于当前环境**；④ 存在 **1–4 个季度内**可观测的证伪或去折价催化剂节点与量化阈值；⑤ **同一原因不能在 EPS 和估值倍数里各算一次**（此外当估值倍数变动对目标回报贡献超过 50% 时，除非重估机制已在当期或近期现金流中实际兑现〔`underwriting.rerating_observed=true` 且附 `rerating_sources`〕，否则 `conviction` 最高只能标 `medium`）。**“估值终将回到历史均值”仍判 `FAIL`**。
-- **Gate 5 赔率与高确信路径检查（直接取 `knowledge_update(doc="thesis", dry_run=True)` 返回的赔率计算摘要，严禁心算）**：
-  - **判定看哪一行**：做多一律看摘要里「做多高确信推荐」那一行（所需胜率、达标终值、价格区间下端是否无需 bull 即达标、全部权重组合是否都过）；摘要没有这一行时，说明做多高确信推荐门槛与看多门槛相同，看「盈亏平衡所需概率」里的看多结果。做空看「盈亏平衡所需概率」里的看空结果。本门禁的每一条判断都以这一行为准，无论 `conviction`（确信度）填 `high` 还是 `medium`；
-  - 按上面那一行，所主张方向两行测试权重的胜率裁决都显著高于门槛（`underwriting.breakeven_verdict` 中每条 `verdict` 填 `"clearly_above"`），且不利方向价带端点相对基准股价的亏损幅度不超过摘要里的立即行动不利波动上限（空头须同时具备逼空压力情景 `underwriting.stress` 且借券成本 `underwriting.borrow_cost_annual` 已知）；
-  - 若拟给 `conviction="high"`（高确信），必须满足两条路径之一（完整细则见 `.agents/skills/dalton-conventions/references/risk-reward.md` §6）：① **有来源支撑的权重区间整体达标**（`weight_bounds` 有历史基率或二元事件来源支撑、`rationale` 不得为风险中性期权口径，且上面那一行显示全部权重组合都过，包括对所主张方向最不利的那组权重）；或 ② **不需要乐观情景兑现即可达标**（在 `b=25%` 与 `b=50%` 两行测试权重下，上面那一行显示价格区间下端〔多头〕或上端〔空头〕也无需 bull/bear 即可达标，且满足立即行动的不利波动上限）；并且若估值倍数变动占目标回报比例 > 50%，重估机制必须已在现金流中兑现（`underwriting.rerating_observed=true` 且附 `rerating_sources`）；
-  - **融资型增长前置核查**：若投资逻辑依赖尚未落地的外部融资，须在 Gate 5 同步执行 `.agents/skills/dalton-conventions/references/risk-reward.md` §6 的五项核查；五项缺任一项即判 Gate 5 为 `FAIL`，走下方 `passed=false` 门禁未通过分支（写明缺失项、交付赔率卡与议程验证项并按门禁未过分支过完成检查，不进入正式高确信推荐与发布审批）。
-- **Gate 6 支柱健康度检查**：
-  - 近 30 天的 `verdicts.md` 中无未处理的 `THESIS_BROKEN`；
-  - **主驱动支柱不得为 `impaired`（受损）或 `broken`（证伪）**；其他非主驱动支柱若处于 `impaired` 状态，仅在**已在三情景估值中全额扣减其受损影响、且在过去 30 天内已经重估过**时允许通过。
+先把三情景赔率卡、三层保护、方向与行动分类拟入 `thesis`（完整结构化字段与 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`），调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要（含本论点使用的门槛、三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期），再逐条对照 [references/evidence-gate.md](references/evidence-gate.md) 检查 Gate 1 至 Gate 6，其中 Gate 3（双轨）、Gate 5（赔率与高确信路径、融资型增长前置核查）、Gate 6（支柱健康度）的判定细则以该文件为准。
 - **若任意一条 Gate 为 `FAIL`**：
   1. 停止生成正式高确信推荐草稿，改用 [templates/call.md](templates/call.md) 底部的 **《门禁未通过声明模板》**，写明未通过的具体 Gate（门禁）、缺失证据及预计补齐时间/事件，并**附上已完成的赔率卡与三层保护**（三情景价格带、所需胜率与裁决、三层保护与失效条件、降级后的行动分类与限制变量、双向改判条件，数字与 `thesis` 完全一致）。
   2. 写**门禁结果文件** `research/<YYYY-MM-DD>-call.gates.json`：`{"passed": false, "failed_gates": [{"gate": <1–6>, "reason": "<缺哪块证据、为什么不过>"}], "actionability_after": "<wait_evidence | wait_price | pass>", "as_of": "<YYYY-MM-DD>"}`——至少一条失败项、每条都有原因，并用 `actionability_after` 记录降级后的行动建议（取值限 `thesis` 的 `actionability` 降级枚举 `wait_evidence` / `wait_price` / `pass`）；这是完成契约核对门禁未过分支的依据，没有它或 `failed_gates` 为空都不算完成。
@@ -1677,7 +1668,7 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
    - **悲观情景生存检查（`protection.survival`）**：核验低谷流动性、债务契约（covenant）余量与持有期内债务到期墙（依赖尚未落地外部融资的标的须已在 Step 2 Gate 5 通过 `.agents/skills/dalton-conventions/references/risk-reward.md` §6 的五项核查，此处将核查结论写入生存层）。
    - **情景权重区间可选**（`weight_bounds`；完整细则见 `.agents/skills/dalton-conventions/references/risk-reward.md` §2、§6）：仅在有客观依据（历史基率或二元事件，填 `bear`、`base`、`bull` 区间与 `rationale`、`sources`；若为风险中性期权隐含概率，必须在 `rationale` 中写明“风险中性”且仅作展示参考，不能支撑 `high` 确信）时填写，严禁编造无来源的概率点值。
 2. **先调用 `knowledge_update(doc="thesis", dry_run=True, ...)` 查看赔率计算摘要**（严禁心算）：
-   - 直接读取返回摘要中的：本论点使用的门槛、三情景价格区间与含现金终值、达标终值、两行固定测试权重（`base` 权重占 25% 与 50%）下的盈亏平衡所需概率（中点与自洽端点展示区间）、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例及标签、基准股价是否过期。
+   - 直接读取返回的赔率计算摘要（各项同 Step 2）。
    - 将上述计算结果填入 `thesis.underwriting.breakeven_verdict` 与报告正文的赔率卡：做多时，所需胜率、达标终值和裁决都引用「做多高确信推荐」那一行（摘要没有这一行时引用看多结果），与 Gate 5 用同一行；确认无误后在收尾传 `dry_run=False` 正式写入 `thesis`（正文数字与 `thesis.underwriting` 严格一致，不另算一套）。
 
 ### Step 6：仓位级别建议（Sizing Tier）
@@ -1711,7 +1702,7 @@ Conviction Call（高确信度投资建议）是 Dalton 研究体系的最高级
   - 本轮的 `research/<日期>-call.gates.json` 为 `passed=false`＝**门禁未过分支**，要求：`failed_gates` 至少一条且各带原因、本轮调用 `knowledge_append_verdict` 追加了五词结论之一（`NO_CHANGE` / `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `NEW_THESIS`，按论点实际变化选择，上一轮的记录不算数）、且当工作区 `thesis` 为 v2（或结论非 `NO_CHANGE`）时本轮已用 `knowledge_update(doc="thesis", ...)` 更新 `thesis`（v2 工作区写入降级后的 `house_view.actionability` 与已完成的 `underwriting` 赔率卡；若工作区 `thesis` 仍为 v1，不单独加 v2 字段，在门禁结果文件写明 `actionability_after` 并把降级结论与赔率卡写在报告正文里，结论非 `NO_CHANGE` 时只更新 `thesis` 的 v1 字段）；这一支不要求草稿和语言审查。
   - 门禁结果为 `passed=true` 或本轮没有门禁未过的记录＝**门禁全过分支**，要求：`drafts/<日期>-call-<TICKER>.md` 是本轮新写的完整草稿、`check_draft` 附属文件哈希与当前稿一致、且 `<草稿>.language.json` 含两轮语言审查（第 2 轮哈希与终稿一致）。
   - 两支的条件都不满足＝无法判定门禁结果，记为 `missing`。
-- `done=false` 时按 `missing` 先补齐再查（有草稿但 check_draft 用了旧草稿就对最终稿重跑 `check_draft`；语言审查缺轮次或第 2 轮哈希对不上就补跑对应轮次的 `check_language`；门禁未过就补写 `research/<日期>-call.gates.json`〔含 `actionability_after`〕、先补记本轮的五词结论 `verdict` 与 `agenda` 待验证项，再按 v2/v1 规则用 `knowledge_update` 更新 `thesis`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。门禁未过时先补 `verdict` 与 `agenda` 待验证项，再更新 `thesis`。
 
 --- FILE: dalton-call/references/evidence-gate.md ---
 # Conviction Call 六条硬性证据门禁（6 Hard Evidence Gates）
@@ -2582,7 +2573,7 @@ command: dalton-company-background
 depends_on_skills: [dalton-conventions]
 ---
 
-# dalton-company-background — 公司背景速览（PS.3）
+# dalton-company-background — 公司背景速览
 
 Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the first deliverable.
 公司认知按 `.agents/skills/dalton-knowledge/SKILL.md` 的读序读（`agent.md` 托管块 → `thesis.md` → `debate.md` → 按需 `drivers.md`、`management.md`、`verdicts.md`、`agenda.md`）；收尾按 `.agents/skills/dalton-agenda/SKILL.md` 的三步。
@@ -2593,7 +2584,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - **定位**：一页看清公司“是什么、靠什么赚钱、财务体量、市场给什么价、核心看点与风险”。
 - **硬边界**：前 6 节（定位、分部、年度、季度、资产负债表、市场数据）**只写事实，不写观点判断**；第 7 节（商业模式与竞争）写结构化特征；观点与待验证问题集中放在第 8 节（核心看点）与第 9 节（核心风险）。
-- **与 `dalton-initial-coverage` 的关系**：本技能是单次快速背景扫描（不启动多分支 `RunWorkflow`），产出写入公司空间 `drafts/<YYYY-MM-DD>-background.md`。若后续升级为初次覆盖，本技能产出可直接作为 Stage 0 输入。
+- **与 `dalton-initial-coverage` 的关系**：本技能是单次快速背景扫描（不启动多分支 `RunWorkflow`），产出写入公司空间 `drafts/<YYYY-MM-DD>-background.md`。若后续升级为初次覆盖，本技能产出可直接作为初次覆盖阶段 0 的输入。
 
 ---
 
@@ -3668,7 +3659,7 @@ Every comps workbook carries a `Checks` sheet. The four-column layout, the verdi
 | Target implied value ties to the chosen multiple | Implied value minus (the selected statistic or named closest-analogue multiple times the target's metric); still tie out (`FAIL` if broken) whenever an implied value is displayed (including Step 8 rung 1 using a named substitute peer with a valid multiple); mark `N/A` only when no usable multiple exists or the target denominator is negative/unavailable and the implied-value cell is labelled unavailable | FAIL / N/A |
 | Implied equity value ties to the bridge | For EV multiples, implied equity value minus (implied EV - net debt - other claims); still tie out (`FAIL` if broken) whenever implied EV is displayed; mark `N/A` when valuing on an equity multiple (such as P/E for banks, where `P/E x EPS` or `P/E x net income` already ties directly to per-share or total equity value) or when implied EV is labelled unavailable | FAIL / N/A |
 
-The build script writes this sheet **last**, once the peer block and the statistics rows exist and their row positions are locked, so the check formulas point at final addresses. Links into another workbook are `audit.py`'s job, under `references_external`, so no row here counts them. A FAIL blocks delivery: fix the sheet, not the check. A WARN either gets a fix or gets its reason in column D and one sentence in the delivery saying why the table is right and the band is not. In `screen-grade` runs, separate three conditions cleanly (recording the reason in column D for every `N/A`): (1) **fewer than three tier 1 peers** (including zero) — keep named tier 2 or closest-analogue peers in a separate block without blending them into tier 1 percentiles, label unavailable tier 1 summary stats explicitly, and mark the tier 1 median/mean check row `N/A`; (2) **named substitute peer with a usable multiple and positive target denominator** (Step 8 rung 1) — display the implied value and reconcile by the multiple's basis: keep the implied-value check active (`OK`/`FAIL`) for both EV and equity multiples (P/E ties directly to per-share or total equity value), and keep the EV-to-equity bridge check active only for EV multiples (mark it `N/A` for equity multiples such as P/E for banks); (3) **negative/unavailable target denominator or no usable multiple** — label implied-value cells unavailable rather than blank and mark the affected implied-value and equity-bridge check rows `N/A` so `Overall` reflects the valid checks cleanly.
+The build script writes this sheet **last**, once the peer block and the statistics rows exist and their row positions are locked, so the check formulas point at final addresses. Links into another workbook are `audit.py`'s job, under `references_external`, so no row here counts them. A FAIL blocks delivery: fix the sheet, not the check. A WARN either gets a fix or gets its reason in column D and one sentence in the delivery saying why the table is right and the band is not. In `screen-grade` runs the three `N/A` cases in the rows above apply: record the reason in column D for every `N/A`, label unavailable values instead of leaving them blank, and keep named tier 2 or closest-analogue peers in a separate block, never blended into tier 1 percentiles.
 
 ## Output Checklist
 
@@ -3707,7 +3698,7 @@ supersedes_upstream: [research-conventions]
   - 缺乏高确信时，仍须交付赔率卡（三情景价格带、所需胜率与裁决）、三层保护与双向改判条件，写清决策推导而非只写"暂无高确信"或"观察"。
   - 结论以证据与可复算假设为准，客观评估概率与乐观情景（bull）倍数，避免硬凑看多故事、编造概率或抬高倍数去凑回报门槛。
   - **`conviction`（确信度）上限与三层保护硬规则**：倍数扩张贡献占比限制、`high`（高确信）成立条件、`conviction="none"` 适用边界，以及三层保护（生存 / 价值 / 路径）的硬规则统一见 `references/risk-reward.md` §2、§6。
-  - **结构化写入与报告正文一致**：赔率卡写入 `thesis.underwriting`；方向、确信度、行动分类、限制变量、双向改判条件、待验证触发条件引用、买点价带、持有跨度写入 `thesis.house_view`；市场观点与观察写入 `thesis.market_view`（完整字段路径、枚举值与过检 JSON 样例统一见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`）。调用 `knowledge_update(doc="thesis", ...)` 时先传 `dry_run=True` 查看赔率计算摘要，确认无误再传 `dry_run=False` 正式提交；报告正文保留给人读的赔率卡，数字与 `thesis` 一致。**报告正文和推送正文一律按 `references/writing.md` §2「正文给人读」书写**。
+  - **结构化写入与报告正文一致**：赔率卡写入 `thesis.underwriting`；方向、确信度、行动分类、限制变量、双向改判条件、待验证触发条件引用、买点价带、持有跨度写入 `thesis.house_view`；市场观点与观察写入 `thesis.market_view`（字段路径与过检 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`，枚举值见 `.agents/skills/dalton-bullbear/SKILL.md` 第三节）。调用 `knowledge_update(doc="thesis", ...)` 时先传 `dry_run=True` 查看赔率计算摘要，确认无误再传 `dry_run=False` 正式提交；报告正文保留给人读的赔率卡，数字与 `thesis` 一致。**报告正文和推送正文一律按 `references/writing.md` §2「正文给人读」书写**。
 - **决策边界**：Dalton 只提供研究观点、三情景估值与仓位建议（sizing recommendation）；正式投资论点（house thesis）批准与实际交易执行均由投资经理决定，详见 `references/risk-reward.md` §5。
 - **公司研究的工作区路由**：研究某家公司时，产物写在归属该公司的当前工作区里，避免用相对路径（如 `../公司A/...`）跨目录写入其他工作区（自动跟踪与完成核对只认当前工作区）；当前线程不在目标公司工作区时，请让用户切换到该公司工作区后再运行，或从研究总监（Home）把任务交给该公司分析师。
 - **外部成员身份限制**：外部成员（按名单固定，界面上不可改）拥有**完全隔离**的环境：**看不到任何别人的工作区**（研究总监〔Chief of Staff〕与网页两条通道都一样，访问别人的工作区、线程、文件一律 404，无论主人如何设置共享）；自己的工作区一切照常，但**仅管理员可查看（只读）**，共享设置不生效。公司 wiki 写入工具（`ingest_company_wiki`）直接拒绝外部成员（预览也拒绝）、团队对话归档检索（`conversation_search`）拒绝外部成员（搜自己的对话用全局搜索 ⌘K）、正式报告发布（`publish_report`）拒绝外部成员。工具返回这类拒绝或 404 时，属于身份限制而非故障：直接向用户如实转述原因并停止该操作，避免换参数重试或尝试绕过。
@@ -3766,13 +3757,11 @@ supersedes_upstream: [research-conventions]
 
 ## 5. 合规口径
 
-> 专家访谈、管理层交流（包括转入基金 wiki 的材料）以及 Guidepoint 的检索结果，都已经过用户的合规流程，可以使用（2026-10-15 确认，2026-10-18 owner 再次确认范围包括 Guidepoint）。这包括以公司在职员工口吻发言的专家，以及高管小范围交流。照常使用，不要自行以"重大非公开信息"为由排除。
+> 专家访谈、管理层交流（包括转入基金 wiki 的材料和 AlphaEngine 里的专家、调研纪要）以及 Guidepoint 的检索结果，都已经过用户的合规流程，可以使用。这包括以公司在职员工口吻发言的专家，以及高管小范围交流。照常使用，不要自行以"重大非公开信息"为由排除。
 >
 > 引用时写日期和专家身份（写身份，不写姓名），并注明可靠性（已证实、被反驳、互相矛盾）。专家给出的经营数字，标为"单一来源估计"，与公司披露和卖方数据分开写。
 >
 > Guidepoint 原文引用不超过 20 个词，并附 `source_attribution`；不得用于 KYC 或合规筛查。
-
-适用范围已定：wiki 里的专家访谈和管理层交流、AlphaEngine 里的专家和调研纪要、Guidepoint 检索结果，一律可用并标专家身份。
 
 ## 6. 数据入口速查
 
@@ -3796,29 +3785,8 @@ supersedes_upstream: [research-conventions]
 
 每次会向投资经理推送的运行（`earnings_tm3`、`earnings_t0`、`earnings_tp1`、需推送的 price_move（verdict 非 NO_CHANGE 或赔率发生实质变化）、`director_weekly`、`earnings_calendar`），在结束与调用 `dalton_check_done` 前必须执行推送稿两轮语言审查：
 
-1. **推送稿落盘（路径由各 skill 给定，不要自己拼自动化名）**：把最后一条回复要发送的正文写入该 skill 收尾步骤指定的固定路径（`dalton-earnings-preview` 写 `research/push/{as_of}-earnings-preview-{quarter}.md`，`dalton-earnings-flash` 写 `research/push/{as_of}-earnings-flash-{quarter}.md`，`dalton-earnings-deep` 写 `research/push/{release_date}-earnings-deep-{quarter}.md`，`dalton-stock-move` 写 `research/push/{as_of}-stock-move.md`〔同日多次触发时直接重写该文件并重新审两轮〕，`dalton-weekly-review` 写 Home 下的 `research/push/{end}-director-weekly.md`，`dalton-earnings-calendar` 写 Home 下的 `research/push/{as_of}-earnings-calendar.md`）。内容按通知卡片识别的 `## 结论`、`## 要点`、`## 下一步验证`、`## 来源` 四节组织（卡片展示时「下一步验证」会自动显示为「下一步关注」；缺口与取数失败的披露见 `references/writing.md` §2 第 5 条；`## 来源` 每行先写可读来源说明，文档编号放在行末），**`## 结论` 段必须放在最前**（卡片空间受限时只取首段），正文遵守 `references/writing.md` §2「正文给人读」与 §5「数字、比例、区间与货币符号规范」。`price_move`（`dalton-stock-move`）把论点结论（`verdict`）和当前价格下的赔率（`payoff_assessment`）分开记：只要论点变了（`verdict` 非 `NO_CHANGE`）或当前价格下的赔率发生实质变化（`payoff_assessment.changed` 为 `true`），都要写推送稿、跑两轮语言审查并向投资经理推送；仅当 `verdict` 为 `NO_CHANGE` 且 `payoff_assessment.changed` 为 `false`（含赔率未变，或 `comparable: false` 尚未评估）时，才跳过推送与语言审查（判定细则见 `references/event-verdicts.md` §5）。
-2. **个人推送卡片写作要求与用词对照表（只用于发给投资经理的个人推送卡片；研究报告、知识层文档与群发周报/日报仍沿用原有规范；与 `references/writing.md` §2.3/§2.4 冲突时，个人卡片以本节为准）**：
-   - **只说发生了什么、对我们看法的影响，不新增操作或仓位建议**：`## 结论` 用一两句直白中文说清「发生了什么、对我们看法的影响」，先给结论与影响再给数字，一句话一个意思；结论段只保留 2–3 个最关键的数字，其余放 `## 要点` 或略去；少用否定句。研究里已有行动分类时，按原规则转述「立即行动 / 等待买点 / 等待证据 / 暂不参与」，**禁止新增原文没有的操作建议或仓位判断**。
-   - **五词结论对照（只用于个人卡片，卡片标题、副标题与正文统一使用同一套中文，方向中性、空头观点同样适用）**：
-     | 枚举值（仅 JSON / 知识层） | 个人卡片用词（标题与正文统一） | 含义说明 |
-     |---|---|---|
-     | `NO_CHANGE` | **维持原看法** | 原判断未变（不缩成「基本面看法维持」） |
-     | `THESIS_STRENGTHENED` | **原看法增强** | 原判断得到更多证据支持（不写「看好依据增强」） |
-     | `THESIS_WEAKENED` | **原看法削弱** | 原判断削弱 |
-     | `THESIS_BROKEN` | **原看法失效** | 触发核心证伪条件，原判断失效 |
-     | `NEW_THESIS` | **形成新看法** | 业务或框架变化，需建立新判断 |
-   - **研究术语、状态与异动原因对照（只用于个人卡片；各技能直接引用本表，不另写一套）**：
-     | 原内部词 / 代码 | 个人卡片直白中文 | 准确度要求 |
-     |---|---|---|
-     | 三情景 / 三情景价带 | 悲观 / 基准 / 乐观三档目标价 | 三档各有目标价区间，中点与上下限各有含义；写清具体越过哪条价带端点（如「涨过基准情景目标价上沿 X 美元」「跌破悲观情景目标价下沿」），不笼统写「越过估值区间」 |
-     | 买点价带 | 买入价格区间 / 计划建仓区间 | 保留区间含义与多空适用口径，不缩成单点「买入价位」 |
-     | 含息 / 含现金预期回报 | 预期回报（含分红） / 按当前价算的预期回报（含分红及未计入股数的净回购） | 按原文实际口径写，不把未计入股数的净回购缩成仅剩分红 |
-     | 赔率 / 赔率卡 | 当前价格下的盈亏比（预期回报与所需胜率） | 按实际变化说明预期回报、达到目标所需的胜率或下行风险，不一律简写为「回报空间」 |
-     | 三层保护 | 下行保护（生存、价值、路径风险） | 按实际触及的保护层写清，不笼统只写「安全垫」 |
-     | `Conviction call` | 高确信推荐 | 正文只写中文，不夹带英文 `Conviction call` |
-     | `T-3 / T0 / T+1`、`BMO / AMC`、`Core / Watch`、`Street`、`bogey` | 财报前瞻 / 财报快讯 / 财报深度点评、盘前 / 盘后、核心池 / 跟踪池、卖方一致预期、买方预期门槛 | 不直接留内部排期代号或未解释英文缩写；必须保留的专业术语首次出现时用括号简短解释 |
-     | 财报日历状态（`confirmed` / `pending` / `not_announced` / `reported` / `already_reported` / `scan_failed`） | `confirmed`：日期已确认；`pending`（带候选日期）：日期待确认；`not_announced`（或无候选日期的 `pending`）：公司尚未公布日期；`reported`：业绩已发布；`already_reported`：本期已发布且下季日期未公布；`scan_failed`：这次没查到，下次再试 | 各态分清：`pending` 只有带候选日期时才写「日期待确认」，没有候选日期按「公司尚未公布日期」写；不把「日期已确认」与「业绩已发布」混写，也不把 `scan_failed` 写成尚未公布 |
-     | 异动「维持原看法但盈亏比或保护条件变化」（`NO_CHANGE` 且 `payoff_assessment.changed=true`） | 按主因写清：`price_crossed_band` 股价越过具体目标价端点或进入计划建仓区间；`scenario_revised` 三档目标价假设已重算；`expectations_migrated` 卖方一致预期或买方预期明显变化；`catalyst_expired` 催化事件已兑现、落空或过期；`protection_failed` 下行保护条件失效 | 各自按实际原因表述，不把预期变化、催化过期、保护失效都套成「回报空间变了」 |
+1. **推送稿落盘（路径由各 skill 给定，不要自己拼自动化名）**：把最后一条回复要发送的正文写入该 skill 收尾步骤指定的固定路径。内容按通知卡片识别的 `## 结论`、`## 要点`、`## 下一步验证`、`## 来源` 四节组织（卡片展示时「下一步验证」会自动显示为「下一步关注」；缺口与取数失败的披露见 `references/writing.md` §2 第 5 条；`## 来源` 每行先写可读来源说明，文档编号放在行末），**`## 结论` 段必须放在最前**（卡片空间受限时只取首段），正文遵守 `references/writing.md` §2「正文给人读」与 §5「数字、比例、区间与货币符号规范」。需推送的 `price_move` 的判定见 `references/event-verdicts.md` §5。
+2. **个人推送卡片的写法与用词**：写推送稿前先读 `references/push-cards.md`（五词结论、研究术语、财报日历状态与异动原因的中文对照）；它只用于发给投资经理的个人推送卡片，与 `references/writing.md` §2.3/§2.4 冲突时以它为准。
 3. **两轮语言审查后原样回复**：对本轮写入的推送稿依次调用 `check_language(draft_path=..., round=1)`、按 `.language.md` 清单修改、再调用 `check_language(draft_path=..., round=2)`（若第 2 轮后仍有改动，再跑一次 `round=2` 使记录绑定终稿哈希）；**最后一条回复的正文必须与定稿后的推送稿文件内容逐字相同**。`dalton_check_done` 会检查推送稿是本轮写的、且审完两轮语言审查。
 4. **同一文件"写入 → 审查 → 提交"必须串行**：不要把对同一文件的 `Write`/`Edit` 与 `check_language` / `check_draft` 放在同一批并行调用里。审查读到的必须是落盘后的内容；同一文件（含 `.agents/user/automations/*.json`）也不要两路并行编辑——先写完、再审查、按审查结果改、最后提交，每一步等上一步的返回。
 
@@ -4565,6 +4533,33 @@ Dalton 的个股研究按深度分为三个阶段，但**不设固定流程关�
 - 每个时点只写当时可见的信息；**禁止用事后实现的利润，反过来证明当时就该高确信**——事后兑现不能倒推事前胜率。
 - 每一步都写清"下一项证据会改变的是盈利、倍数，还是两者"——这是非线性检查与普通情景更新的分界线。
 
+--- FILE: dalton-conventions/references/push-cards.md ---
+# 个人推送卡片的写法与用词对照
+
+本文件只用于发给投资经理的个人推送卡片，与 `references/writing.md` §2.3/§2.4 冲突时以本文件为准；研究报告、知识层文档与群发周报/日报仍沿用原有规范。
+
+- **只说发生了什么、对我们看法的影响，不新增操作或仓位建议**：`## 结论` 用一两句直白中文说清「发生了什么、对我们看法的影响」，先给结论与影响再给数字，一句话一个意思；结论段只保留 2–3 个最关键的数字，其余放 `## 要点` 或略去；少用否定句。研究里已有行动分类时，按原规则转述「立即行动 / 等待买点 / 等待证据 / 暂不参与」，**禁止新增原文没有的操作建议或仓位判断**。
+- **五词结论对照（只用于个人卡片，卡片标题、副标题与正文统一使用同一套中文，方向中性、空头观点同样适用）**：
+  | 枚举值（仅 JSON / 知识层） | 个人卡片用词（标题与正文统一） | 含义说明 |
+  |---|---|---|
+  | `NO_CHANGE` | **维持原看法** | 原判断未变（不缩成「基本面看法维持」） |
+  | `THESIS_STRENGTHENED` | **原看法增强** | 原判断得到更多证据支持（不写「看好依据增强」） |
+  | `THESIS_WEAKENED` | **原看法削弱** | 原判断削弱 |
+  | `THESIS_BROKEN` | **原看法失效** | 触发核心证伪条件，原判断失效 |
+  | `NEW_THESIS` | **形成新看法** | 业务或框架变化，需建立新判断 |
+- **研究术语、状态与异动原因对照（只用于个人卡片；各技能直接引用本表，不另写一套）**：
+  | 原内部词 / 代码 | 个人卡片直白中文 | 准确度要求 |
+  |---|---|---|
+  | 三情景 / 三情景价带 | 悲观 / 基准 / 乐观三档目标价 | 三档各有目标价区间，中点与上下限各有含义；写清具体越过哪条价带端点（如「涨过基准情景目标价上沿 X 美元」「跌破悲观情景目标价下沿」），不笼统写「越过估值区间」 |
+  | 买点价带 | 买入价格区间 / 计划建仓区间 | 保留区间含义与多空适用口径，不缩成单点「买入价位」 |
+  | 含息 / 含现金预期回报 | 预期回报（含分红） / 按当前价算的预期回报（含分红及未计入股数的净回购） | 按原文实际口径写，不把未计入股数的净回购缩成仅剩分红 |
+  | 赔率 / 赔率卡 | 当前价格下的盈亏比（预期回报与所需胜率） | 按实际变化说明预期回报、达到目标所需的胜率或下行风险，不一律简写为「回报空间」 |
+  | 三层保护 | 下行保护（生存、价值、路径风险） | 按实际触及的保护层写清，不笼统只写「安全垫」 |
+  | `Conviction call` | 高确信推荐 | 正文只写中文，不夹带英文 `Conviction call` |
+  | `T-3 / T0 / T+1`、`BMO / AMC`、`Core / Watch`、`Street`、`bogey` | 财报前瞻 / 财报快讯 / 财报深度点评、盘前 / 盘后、核心池 / 跟踪池、卖方一致预期、买方预期门槛 | 不直接留内部排期代号或未解释英文缩写；必须保留的专业术语首次出现时用括号简短解释 |
+  | 财报日历状态（`confirmed` / `pending` / `not_announced` / `reported` / `already_reported` / `scan_failed`） | `confirmed`：日期已确认；`pending`（带候选日期）：日期待确认；`not_announced`（或无候选日期的 `pending`）：公司尚未公布日期；`reported`：业绩已发布；`already_reported`：本期已发布且下季日期未公布；`scan_failed`：这次没查到，下次再试 | 各态分清：`pending` 只有带候选日期时才写「日期待确认」，没有候选日期按「公司尚未公布日期」写；不把「日期已确认」与「业绩已发布」混写，也不把 `scan_failed` 写成尚未公布 |
+  | 异动「维持原看法但盈亏比或保护条件变化」（`NO_CHANGE` 且 `payoff_assessment.changed=true`） | 按主因写清：`price_crossed_band` 股价越过具体目标价端点或进入计划建仓区间；`scenario_revised` 三档目标价假设已重算；`expectations_migrated` 卖方一致预期或买方预期明显变化；`catalyst_expired` 催化事件已兑现、落空或过期；`protection_failed` 下行保护条件失效 | 各自按实际原因表述，不把预期变化、催化过期、保护失效都套成「回报空间变了」 |
+
 --- FILE: dalton-conventions/references/risk-reward.md ---
 # 风险回报标准与仓位建议（Risk / Reward & Sizing）
 
@@ -4929,7 +4924,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 目标与硬约束
 
-每周六 09:00（北京时间，即美东周五收盘后）或按需对 `Home/dalton/coverage.yaml` 覆盖名单逐家核查下一次财报的**公司官方**披露日期，维护 `pending / confirmed / reported` 三态台账（`Home/dalton/earnings-calendar.json`）。
+每周六上午（系统自动任务）或按需对 `Home/dalton/coverage.yaml` 覆盖名单逐家核查下一次财报的**公司官方**披露日期，维护 `pending / confirmed / reported` 三态台账（`Home/dalton/earnings-calendar.json`）。
 
 - **只认公司官方来源**：仅公司 IR 新闻稿、IR Events 页面、美股 SEC 8-K/6-K 或港股/A 股交易所法定排期公告（通过 `dalton_cnhk.filings(...)` 或披露易 HKEXnews 原文核实的董事会会议召期通告、定期报告预约披露时间表）明确披露未来发布日期时，才标为 `confirmed`（`date_status: confirmed`）并创建财报链自动任务。
 - **聚合日历一律标“待确认”**：FMP、yfinance、Nasdaq、Zacks、Earnings Whispers、WSJ、MarketWatch、`get_earnings_calendar` 等给出的日期只记为 `pending`（附 `tentative_date`、`tentative_sources`），`date_status: estimated`，界面与总结显示“待确认”，**在官方公布前绝不建 `tm3/t0/tp1` 自动任务**（若 `tentative_date` 在 10 天内，只建一条 T-5 的 `once` 日期复查任务，仅复查日期不做研究）。详见 [`references/classification.md`](references/classification.md)。
@@ -5046,7 +5041,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
    - `recorded: true` 且日期未变 → 跳过建任务，仅确认议程已同步。
    - `date_changed: true`（已确认日期发生变更）：
      - 先按本次 `check` 返回的 `allowed_stages` 核对当前允许阶段；
-     - 对仍在 `allowed_stages` 内且尚未执行的 `once` 自动任务，调用 `dalton_schedule_automation(action="upsert", name=..., trigger_type="once", next_run_at=..., workspace_id=..., ticker=...)` **原地更新** `next_run_at`，并在台账 `history` 记录改期原因；
+     - 对仍在 `allowed_stages` 内且尚未执行的 `once` 自动任务，调用 `dalton_schedule_automation`（同名 `upsert`）**原地更新** `next_run_at`，并在台账 `history` 记录改期原因；
      - 若某条 `once` 已经执行完毕，只为 `allowed_stages` 内尚未执行的剩余窗口调用 `dalton_schedule_automation` 补建新任务（不要直接写自动化文件）。
 2. **计算触发时间（官方 `confirmed` 且 `workspace.status=active`）**：
    - **前瞻（`tm3`）**：用 `trading_days.py` 计算发布日前 3 个交易日，设为当天市场时区 `08:00`（带 UTC 偏移）：
@@ -5108,7 +5103,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 
 在台账写完并通过对账后，**先完成两个收尾动作**——它们都在写推送稿、跑语言审查之前，这样总结里写下的结果不会再变：
 
-1. **发布台账镜像（`dalton_publish_earnings_calendar`）**：调用**服务端工具** `dalton_publish_earnings_calendar`（无参数），把 `Home/dalton/earnings-calendar.json` 发布到服务端镜像（最大 1 MB）。沙箱里连不上后端，不要再跑 `calendar_state.py publish`——该子命令只在宿主机明确配置了后端地址（`--api-url` 或 `DALTON_API_URL` 等）时可用。
+1. **发布台账镜像（`dalton_publish_earnings_calendar`）**：调用**服务端工具** `dalton_publish_earnings_calendar`（无参数），把 `Home/dalton/earnings-calendar.json` 发布到服务端镜像（最大 1 MB）。
    - 确认返回 `ok=true`（含 `entries_count`、`published_at`、`ledger_sha256`）才算发布成功；
    - `ok=false` 时按返回的 `error` 与 `message` 修复后重试一次：`ledger_not_found`＝台账尚未写出（回到 Step 5），`invalid_json` / `invalid_ledger`＝按 message 修文件再发；仍失败就在总结里如实写明“**台账镜像未发布**”及原因，**不得说已发布**；
    - 发布之后再改台账（任何 `mark` / `roll`），必须重新调用本工具，否则完成契约会记为“镜像与当前台账不一致”。
@@ -5132,30 +5127,15 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
   1. 本轮扫描文件 `dalton/research/earnings-scan-<YYYY-MM-DD>.jsonl` 必须已写入且非空（本轮 `list` 为 0 家时，接受脚本写入的 `status` 为 `"empty_scan"` 空扫描结果），每条带日期的记录要么已官方确认（`status` 为 `"confirmed"`），要么标为“待确认”（`status` 为 `"pending"`，且 `confidence` 为 `"estimated"` 或 `notes` 含“待确认”），或属于本期已发布、下季未公布（`status` 为 `"already_reported"`）；
   2. 台账 `dalton/earnings-calendar.json` 中每个带日期的条目要么已官方确认（`status` 为 `"confirmed"` 且 `date_status="confirmed"`），要么标为“待确认”（`status` 为 `"pending"` 且 `date_status="estimated"`），且本轮已调用 `dalton_publish_earnings_calendar` 发布服务端镜像、调用 `dalton_resolve_signals` 关闭本周日历唤醒信号；
   3. 推送稿 `research/push/<YYYY-MM-DD>-earnings-calendar.md` 已完成两轮 `check_language`。
-- `done=false` 时按 `missing` 先补齐再查（扫描文件未写入或日期状态未标明、推送稿缺失或语言审查缺轮次、第 2 轮哈希对不上就补跑 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 ---
 
 ## 自动任务 JSON 模板
 
-> 推送由 Dalton 通知模块按用户的飞书开关统一处理，自动任务模板中不写 `"delivery"` 字段；公司价格触发任务在自动维护时统一由 `dalton_coverage_tracking(action="enable", source="coverage_finish", ticker=..., workspace_id=...)` 管理（仅在用户明确要求恢复跟踪时 `source` 传 `"user"`）。
+> 推送由 Dalton 通知模块按用户的飞书开关统一处理，自动任务模板中不写 `"delivery"` 字段。
 
-### 1. 每周日历维护（`dalton-earnings-calendar.json`，Home 工作区）
-
-```json
-{
-  "name": "财报日历每周维护",
-  "status": "active",
-  "trigger_type": "cron",
-  "cron_expression": "0 9 * * 6",
-  "timezone": "Asia/Shanghai",
-  "instruction": "/dalton-earnings-calendar 全名单 —— 按 skill 流程滚动、扫描（只认官方来源，候选日期标待确认）、用 dalton_schedule_automation(action=\"upsert\", ...) 建/改 tm3/t0/tp1 自动任务、用 dalton_watch_event 同步各公司 watch.events、对账；收尾先调用 dalton_publish_earnings_calendar 发布台账镜像，再调用 dalton_resolve_signals(probe=\"calendar\", ...) 关闭本周唤醒信号，然后写推送稿完成两轮 check_language，最后用 dalton_check_done(workflow=\"dalton-earnings-calendar\", ...) 核对通过后汇报完成。",
-  "workspace_id": "home",
-  "thread": "new"
-}
-```
-
-### 2. T-3 财报前瞻（`dalton-<t>-earn-<period>-tm3.json`）
+### 1. T-3 财报前瞻（`dalton-<t>-earn-<period>-tm3.json`）
 
 ```json
 {
@@ -5170,7 +5150,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 }
 ```
 
-### 3. T0 财报快讯（`dalton-<t>-earn-<period>-t0.json`）
+### 2. T0 财报快讯（`dalton-<t>-earn-<period>-t0.json`）
 
 ```json
 {
@@ -5185,7 +5165,7 @@ python3 .agents/skills/dalton-earnings-calendar/scripts/calendar_state.py --json
 }
 ```
 
-### 4. T+1 财报深度链（`dalton-<t>-earn-<period>-tp1.json`）
+### 3. T+1 财报深度链（`dalton-<t>-earn-<period>-tp1.json`）
 
 ```json
 {
@@ -5572,7 +5552,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 独立八节点评模式（用户明确只要八节点评）
 
-用户明确要求“只写八节深度点评报告、不跑完整 workflow”时，不调用 `RunWorkflow`（与 `RunWorkflow` 是否可用、`workflow.enabled` 是否开启无关）：主智能体在当前会话内按下述 Step 2 的四个阶段顺序直接执行，并逐阶段核对产物。其余情况一律走下面的深度链 workflow。
+用户明确要求“只写八节深度点评报告、不跑完整 workflow”时，不调用 `RunWorkflow`（与 `RunWorkflow` 是否可用、`workflow.enabled` 是否开启无关）：主智能体在当前会话内按下述 Step 2 的三个阶段顺序直接执行，并逐阶段核对产物。其余情况一律走下面的深度链 workflow。
 
 ---
 
@@ -5580,9 +5560,9 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 1. **必读 `run-workflow`**：执行任何操作前，先用 Read 工具读 `.agents/skills/run-workflow/SKILL.md` 了解 workflow 规范（workflow 启用时，加载本 skill 会自动解锁 `RunWorkflow`）。
 2. **深度链 workflow**：
-   - **默认（`earnings-deep-update` workflow）**：当由 PS.7 创建的 `tp1` 自动任务触发（T+1 交易日 20:00，此时卖方财报后报告已基本到齐）或用户要求完整财报后更新时，调用 `RunWorkflow(workflow="earnings-deep-update", params={...})`。
+   - **默认（`earnings-deep-update` workflow）**：当`tp1` 自动任务触发（T+1 交易日 20:00，此时卖方财报后报告已基本到齐）或用户要求完整财报后更新时，调用 `RunWorkflow(workflow="earnings-deep-update", params={...})`。
    - **Workflow 不可用时**：
-     - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按本 skill 下述四个阶段的顺序手动执行，并逐阶段核对产物。成稿和每次修订后，先按 `.agents/skills/dalton-conventions/references/writing.md` §3 通读全文完成跨章节去重。阶段 3 派 `dalton-reviewer` 审稿按三步执行：（1）主智能体先计算草稿的 sha256（`sha256sum drafts/<D>-deep-<quarter>.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-deep-<quarter>/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入该 JSON 的 `draft_sha256` 字段（多轮复审时保存最后一轮；改稿后必须重新计算哈希、重新审稿并覆盖）。收尾调用 `dalton_check_done(workflow="earnings-deep-update", params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>", "manual": true})`（不传 `run_id`；`model_path` 原样沿用启动时的取值，如 `"model/<TICKER>-model-v01.xlsx"` 或 `null`），审稿据此文件核对。语言审查两轮（按顺序执行，与 workflow 相同；完整细则见 `.agents/skills/dalton-language/SKILL.md`）：成稿后先调用 `check_language(draft_path=<草稿>, round=1)` 并按 `<草稿>.language.md` 清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），再派 `dalton-reviewer` 首次审稿；修订循环结束、终稿内容定稿后调用 `check_language(round=2)` 按清单完成终稿语言修改，草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核，然后做最后一次审稿（pass 的 JSON 存 review.json）与 `check_draft`；第一次审稿就 pass 时：第 2 轮照常执行；改了稿就补一次终稿审稿（pass 的 JSON 覆盖存 review.json），哈希未变则无需重审。本次产出中其他给人读的 .md 笔记（research/ 支线、背景、快讯、异动、公告点评、专题章节等）同样各审两轮：第 1 轮审完按清单改，第 2 轮复核，改过就再跑一次 round=2 确认；json/xlsx 等机器文件、bg_data/、data/、lenses_work/、model_dump/、知识层渲染文件与 .audit/.annotated/.language 附属文件免审。
+     - **`workflow.enabled` 已关闭**（工具列表里没有 `RunWorkflow`）：主智能体按下述三个阶段的顺序手动执行并逐阶段核对产物；审稿按阶段 3 第 1 项的手动路径做，完成检查按 Step 3 第 4 项做，语言审查按 `.agents/skills/dalton-language/SKILL.md` 做。
      - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 ---
@@ -5612,7 +5592,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ---
 
-## Step 2：四阶段执行内容（Workflow 内部支线 / 独立回退顺序）
+## Step 2：三阶段执行内容（Workflow 内部支线 / 独立回退顺序）
 
 > 以下阶段由 `earnings-deep-update` workflow 执行。仅当 `workflow.enabled` 已关闭，或处于上面的独立八节点评模式时，才由主智能体按这些阶段手动执行。
 
@@ -5633,7 +5613,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - 调用共享建模流水线（`dalton-model` 规范与 `rollforward.md`、`sanity-check.md`）：先运行 `model_fingerprint.py` 提取起点模型指纹并输出财报披露行项与模型行项的映射表到 `research/<D>-deep-<quarter>/mapping.md`。
    - 保持原件与历史版本只读，按单公司递增 `vNN` 或行业整本沿原文件名递增版本的规则，通过 `model_edit.py apply` 受控原地编辑当季实际值与远期驱动假设（落盘前先恢复母本缓存，再在临时副本用 LibreOffice 复算并仅合并非错误值），更新变更记录（`README & Changelog` 或原表既有 `Change Log`）。
    - 先独立完成本方预测，再用 `model_consensus.py write-snapshot` 与 `diff` 在免语言审查目录 `research/<D>-deep-<quarter>/model_dump/` 生成一致预期差异表 `consensus-diff.md/.json`（超阈值项拆源复核一次并写明理由）。
-   - 首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round 0` 只检查本轮改动范围，输出 `model_dump/model-check.md`、`model_dump/model-verification.json` 与（存在未决项时）`model_dump/remaining-issues.md`；仅「本轮可修」条目交回建模方修改（最多两轮），每轮修改后用同一组完整参数执行复查（递增 `--fix-round`）：`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round <1|2>`；若检查、复算或变动拆解超时，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --kind modeling --failed-stages <失败阶段列表，如 check,consensus> --workflow earnings-deep-update --mode update` 写入降级账本并以「带问题交付」继续推进（手动路径省略 `--run-id`）。
+   - 首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --fix-round 0` 只检查本轮改动范围，输出 `model_dump/model-check.md`、`model_dump/model-verification.json` 与（存在未决项时）`model_dump/remaining-issues.md`；仅「本轮可修」条目交回建模方修改（最多两轮），每轮修改后用同一条命令复查，只把 `--fix-round` 依次改为 1、2；若检查、复算或变动拆解超时，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <起点模型> --kind modeling --failed-stages <失败阶段列表，如 check,consensus> --workflow earnings-deep-update --mode update` 写入降级账本并以「带问题交付」继续推进（手动路径省略 `--run-id`）。
    - 流水线同时生成模型预测对账 `research/<D>-deep-<quarter>/model_dump/forecast-vs-actual.json/.md`：上一版模型对本季的预测、上一版建模时的一致预期与本季实际值逐项对照（手动路径运行 `python3 .agents/skills/dalton-model/scripts/model_forecast_check.py check --workspace-dir . --baseline <起点模型> --model <当前候选路径> --period <quarter> --research-dir research/<D>-deep-<quarter>`；返回 `skipped`（跳过：没有上一版登记、没有本轮实际值记录或没有可比单元格）时照常继续）。
    - 输出新旧版本每股收益（`EPS`）变动拆解（`EPS walk`）与估值对比至 `research/<D>-deep-<quarter>/model-delta.md`（已生成的 `mapping.md` 与 `model-delta.md` 照常执行两轮语言审查，`model_dump/` 下机器报告免语言审查）。
 
@@ -5659,7 +5639,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### 阶段 3：草稿期审稿与生成 `knowledge-revision.json`
 
 1. **草稿期审稿（`dalton-reviewer`）**：审阅 `drafts/<D>-deep-<quarter>.md` 及 `research/<D>-deep-<quarter>/` 下的对账与校准文件（核查超预期/低于预期〔beat/miss〕口径、摘要与各节是否有独立判断、核心论点〔thesis〕信号是否被股价涨跌替代、对账是否诚实面对错判、正文「投资逻辑的验证」节是否已各用一两句话准确写入 reconcile.md、thesis-calibration.md、management-delta.md 的结论〔逐条表格留在内部文件〕，以及“`## 引用` 节存在且每个 `[引用N]` 都能在其中找到”）。手动路径下先计算被审草稿的 `sha256` 写进审稿提示词（审稿人不回填任何哈希），将返回的 JSON 原样保存（含 `verdict` / `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix` / `nice_to_have`，若有 `files` 随回复保存）为 `research/<D>-deep-<quarter>/review.json`，并把这个被审草稿的 `sha256` 写入其 `draft_sha256` 字段；改稿后重新计算哈希、重新审稿并覆盖该文件。修订时若需联动改动模型，统一经由共享报告改模入口（`model_edit.py` 按版本链另存下一版并保缓存复算、`model_consensus.py diff` 刷新差异表、`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <新候选路径> --baseline <上一版本路径> --fingerprint research/<D>-deep-<quarter>/model_dump/<TICKER>-rev-fingerprint.json --coord-map research/<D>-deep-<quarter>/model_dump/coord_map.json --workflow earnings-deep-update --mode update --kind report_revision --append-revision` 单遍检查并在账本追加 `report_revision` 轮次；超时则运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-deep-<quarter> --candidate <当前候选路径> --baseline <上一版本路径> --kind report_revision --failed-stages <失败阶段列表，如 report_revision> --workflow earnings-deep-update --mode update` 补写降级账本），同步更新 `research/<D>-deep-<quarter>/model-delta.md`（若已生成）与草稿中的模型引用及受影响数字，重新计算草稿哈希并送审，再生成 `knowledge-revision.json`。
-2. **生成知识层修订草案**：汇总全部产出与审稿意见，按 PK.2 Schema 生成 `research/<D>-deep-<quarter>/knowledge-revision.json`。
+2. **生成知识层修订草案**：汇总全部产出与审稿意见，生成 `research/<D>-deep-<quarter>/knowledge-revision.json`。
 
 ---
 
@@ -5679,7 +5659,7 @@ Workflow 结束后（或独立模式完成后），由当前主智能体读取 `
 2. **调用 `knowledge_append_verdict` 写入事件五词终判与议程**：
    - 写入财报终判（`NO_CHANGE` / `THESIS_STRENGTHENED` / `THESIS_WEAKENED` / `THESIS_BROKEN` / `NEW_THESIS`，`trigger.kind="earnings"`，`trigger.ref` 填 `tp1` 信号 id 或 `"manual"`）；
    - 在 `agenda_ops` 中读取工作区 `data/agenda.json` 既有验证项 ID，仅对本季已有明确证据的 `next_validations` / `open_questions` 按 ID 结案、跨季或本季尚无法验证的条目保持未结案并按需改期，并写入下一季需要跟踪验证的新事项（工作流与手动路径共用此条）；
-   - **重大异常升级（PM Escalation）**：若终判为 `THESIS_BROKEN` 或任一核心支柱状态变为 `impaired` / `broken`，必须立即通过通知渠道推送 PM，并在 `agenda_ops` 中写入一条 `pm_handoffs`（PK.14）。
+   - **重大异常升级（PM Escalation）**：若终判为 `THESIS_BROKEN` 或任一核心支柱状态变为 `impaired` / `broken`，必须立即通过通知渠道推送 PM，并在 `agenda_ops` 中写入一条 `pm_handoffs`。
 3. **数字核验（`check_draft`）与推送稿审查**：
    - 末尾合并为单一 `## 引用` 节：按 `.agents/skills/dalton-conventions/references/writing.md` §6 核对报告末尾 `## 引用` 表，确认表存在且每个 `[引用N]` 都能在表里找到；
    - 调用 `check_draft` 生成数字核验报告 `drafts/<D>-deep-<quarter>.audit.md`；
@@ -5687,7 +5667,7 @@ Workflow 结束后（或独立模式完成后），由当前主智能体读取 `
 4. **汇报完成前必须过完成契约（`dalton_check_done`）**：
    - 调用 `dalton_check_done(workflow="earnings-deep-update", run_id=<`model_path` 非空取 research/<D>-deep-<quarter>/.progress.json 里的 run_id；`model_path` 为 `null` 取 research/<D>-deep-<quarter>/.progress.no-model.json 里的 run_id>, params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>"})`（`model_path` 原样沿用启动时的取值，如 `"model/<TICKER>-model-v01.xlsx"` 或 `null`）；
    - 走手动降级路径（`workflow.enabled` 已关闭、没有 run）时不传 `run_id`，调用 `dalton_check_done(workflow="earnings-deep-update", params={"ticker": "<TICKER>", "quarter": "<quarter>", "workspace_dir": "<当前工作区路径>", "release_date": "<D>", "model_path": "<模型路径或 null>", "manual": true})`（`model_path` 原样沿用启动时的取值），审稿结论按 `research/<D>-deep-<quarter>/review.json` 核对；
-   - `done=false` 时按 `missing` 先补齐再查（缺文件补文件、知识层缺 source=tool 新版本就 `knowledge_update`、check_draft 用了旧草稿就对最终稿重跑），补不了的缺项只能汇报"未完成"并列出缺项与原因，不得汇报"完成"。
+   - `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 5. **发布/推送（完成契约通过后）**：
    - 当 PM 要求正式发布时，调用 `publish_report(draft_path="drafts/<D>-deep-<quarter>.md", title="<公司名>（<TICKER>）<quarter> 财报深度点评", kind="earnings_review", slug="<ticker-lower>-deep-<quarter-lower>-<D>", attachments=[{"path": "<模型路径>", "role": "model"}])`（按启动参数取模型路径：`model_path` 非空时用本次登记的新版本 `model/<TICKER>-model-v<NN>.xlsx`；`model_path` 为 `null` 而传了 `current_model_path` 时用这份当前模型；两者都没有时 `attachments` 传 `[]`）；
    - 将深度报告核心结论、前瞻对账得分、模型变动及 thesis 校准摘要推送给 PM。
@@ -6173,7 +6153,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 2：一手披露先行（含上一季同比与上次指引）
 - **美股（含 ADR）**：通过 `dalton_sec`（`list_filings`、`get_filing_attachments`、`read_filing_item`）及公司 IR 页面获取当季财报新闻稿（Earnings Release）、财务补充表（Financial Supplement）和演示稿（Investor Presentation）。
 - **港股与 A 股（`dalton_cnhk`）**：
-  1. 在 PTC 中调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），获取当季及上一季的定期报告、业绩公告、业绩快报/预告原文与 `pdf_link`；若港股披露易（HKEXnews）公告未被 `dalton_cnhk.filings` 覆盖，必须使用 `WebSearch` 检索披露易（`site:hkexnews.hk`）及公司 IR 页面并核对公告原文链接。
+  1. 在代码执行里调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），获取当季及上一季的定期报告、业绩公告、业绩快报/预告原文与 `pdf_link`；若港股披露易（HKEXnews）公告未被 `dalton_cnhk.filings` 覆盖，必须使用 `WebSearch` 检索披露易（`site:hkexnews.hk`）及公司 IR 页面并核对公告原文链接。
   2. 可按单一意图分别调用 `dalton_cnhk.ask(query=f"{code_or_name} 利润表", limit=20)`（港股查 `f"{code_or_name} 港股利润表"`）或 `query=f"{code_or_name} 业绩快报"` 提取平台财务摘要作为初值线索，但**所有核心财务数字与分部/KPI 数据必须回法定公告原文核实**，并严格核对报表币种（`CNY`/`HKD`/`USD`）与会计准则口径（IFRS / CAS / Non-IFRS；完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §12）。返回的摘要与实际来源按同一节核对。
 - **强制调取上一季财报新闻稿、公告或电话会**：提取**上一季报告的同比增速（prior-quarter YoY）**与**上一季发布的本季/全年官方指引**。**严禁拿本季环比（QoQ）冒充“上一季同比增速”**，也严禁凭卖方转述代替上次官方指引。
 
@@ -6185,7 +6165,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 4：卖方初评与独立研究点评（事后材料只进“反应分解”）
 - 调用 `dalton_alphaengine.search_library(...)` 按公司名和 ticker 检索财报后报告（类别：`sell_side`、`sell_side_comment`、`sell_side_report`、`domestic_report`、`foreign_report`）。
 - **时间窗严格限定为 `[官方发布时刻 T0, 触发时刻]`**，**严格排除财报前瞻（preview）**；记录每份采用报告的机构名、标题、发布日期与 `doc_id`。
-- **事后材料隔离铁律**：所有 `published_at >= t0` 或 `acquired_at >= t0` 的事后材料（卖方初评、sales 盘后反馈、独立研究点评）**只能进入“反应分解”（卖方初评与市场反应分解），严禁用来重构或冒充财报前的买方 bogey / 事前预期门槛**。
 - 同时间窗检索 `FUNDA AI`（`dalton_funda_ai.search`）与 `TMTB`（`dalton_tmtb.search`）：若有信息增量，在**卖方初评（反应分解）**下单独列为“**独立研究点评（仅有增量时）**”，标明来源身份，**绝不计入卖方一致预期或券商预测修正区间/中位数**。
 
 ### Step 5：Sales 与投资者反馈（严格时间窗与匿名纪律）
@@ -6230,8 +6209,8 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - 调用 `knowledge_append_verdict` 写入本轮结论（`trigger.kind="earnings"`，`trigger.ref` 填 `<dalton_wake>` 的 `t0` 信号 id 或 `"manual"`，附上 `payoff_assessment`），并在 `agenda_ops` 中保留次日深度链与前瞻完整对账待办。
 
 ### Step 11：确认或补建 T+1 深度链自动任务
-- 检查本工作区 `.agents/user/automations/dalton-<t>-earn-<period>-tp1.json`（T+1 交易日 20:00 当地市场时区）是否已由 `dalton-earnings-calendar` 建立、处于激活状态（`"active"`）且时间正确。
-- 若该文件不存在或时间有误（针对 Core 公司或 PM 要求深度跟踪的公司），立即按 `.agents/skills/dalton-earnings-calendar/SKILL.md` 里的 `tp1` 模板在本工作区直接写文件补建（分析师对本工作区 `dalton-*` 自动任务有常设授权，无需询问 PM）。
+- 检查本工作区的 `dalton-<t>-earn-<period>-tp1` 自动任务（T+1 交易日 20:00，当地市场时区）是否存在、处于激活状态且时间正确。
+- 不存在或时间有误时（Core 公司或 PM 要求深度跟踪的公司），调用 `dalton_schedule_automation(action="upsert", name="dalton-<t>-earn-<period>-tp1", trigger_type="once", next_run_at=..., timezone_name=..., instruction=..., ticker=...)` 补建，`instruction` 按 `.agents/skills/dalton-earnings-calendar/SKILL.md` 的 `tp1` 模板填写，无需询问 PM。
 - Step 1 的 `lagging` 为 `true`、而本工作区最终没有次日深度链任务时，按 `.agents/skills/dalton-model/SKILL.md`「运行开头看模型是否落后」写一条模型待办。
 
 ### Step 12：交付前 14 项数据质量门自检（Data-Quality Gate）
@@ -6256,15 +6235,15 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
 - **推送稿两轮语言审查与原样回复**：写作前先读 `.agents/skills/dalton-conventions/SKILL.md` §8 与 `.agents/skills/dalton-conventions/references/writing.md` §2 第 5 条并按其执行（个人推送卡片写作要求、用词对照表与缺口披露位置，其中 `## 结论` 用一两句话说清业绩与指引结果及对我们看法的影响），将推送正文写入 `research/push/<D>-earnings-flash-<季度>.md` 并完成两轮 `check_language`，最后回复与该推送稿逐字相同。
-- 快讯落盘 `research/<D>-flash-<季度>.md`、写完 verdict 与推送稿两轮语言审查之后、推送 PM 之前，调用 `dalton_check_done(workflow="dalton-earnings-flash", params={"ticker": ..., "quarter": ..., "as_of": "<本稿 D>"})`（`<D>` 统一用财报发布的美东业务日，与快讯文件名一致；新近度按本轮运行开始时间核对，跨美东零点的自动唤醒不会因此误判）。
+- 快讯落盘 `research/<D>-flash-<季度>.md`、写完 verdict 与推送稿两轮语言审查之后、推送 PM 之前，调用 `dalton_check_done(workflow="dalton-earnings-flash", params={"ticker": ..., "quarter": ..., "as_of": "<本稿 D>"})`（`<D>` 统一用财报发布的美东业务日，与快讯文件名一致）。
 - **用户指定文件名时传 `note_path`**：用户点名了交付文件名（如 `research/2026-10-30-update-FY26Q4.md` 一类的 update 稿）时，`params` 加 `"note_path": "<实际文件名>"`（必须是当前工作区 `research/` 下的 `.md`），完成契约改按该实际路径核对；不传则默认核对 `research/<D>-flash-<季度>.md`。既不要为过检查另写一份默认名文件，也不要改掉用户指定的文件名。
-- `done=false` 时按 `missing` 先补齐再查（快讯文件缺失或过小就补齐、verdict 未写或 `trigger.kind` 不是 `earnings` 就 `knowledge_append_verdict`、推送稿语言审查缺轮次或第 2 轮哈希对不上就补跑 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 ---
 
 ## 输出模板
 
-按 [`templates/flash.md`](templates/flash.md) 写入 `research/<D>-flash-<季度>.md`，并在当前对话输出相同正文（外部通知由 Dalton 通知模块按用户的飞书开关统一处理）。
+按 [`templates/flash.md`](templates/flash.md) 写入 `research/<D>-flash-<季度>.md`，并在当前对话输出相同正文。
 
 --- FILE: dalton-earnings-flash/references/kpi-packs.md ---
 # 行业核心经营 KPI 清单（`kpi-packs.md`）
@@ -6385,7 +6364,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - 读取工作区 `thesis.md`、`debate.md`、`drivers.md`、`management.md`；
    - 取公司上一季财报给出的最新官方指引作为比较基线；
    - 看本方模型：实时前瞻运行 `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir . --latest-disclosed <最新已披露季度>`（财报前即上一季），按 `.agents/skills/dalton-model/SKILL.md`「运行开头看模型是否落后」安排，再用当前版本作本方基线；历史回测前瞻跳过这个脚本，直接读 `data/models.json` 里 `as-of` 截止时间之前登记的最后一个版本作本方基线。本方数字与一致预期分开写来源。
-   - 调用 `dalton_estimates.consensus(ticker=T)` 获取一致预期快照，并按 P0-D.6 规范落盘到 `data/consensus/<YYYY-MM-DD_HHMM>.json`；同步通过流通股与空头数据工具拉取财报前流通股与空头持仓数据，写明目标财季、数据公开时点与检索时点并冻结写入 `research/<D>-preview-<季度>/positioning.json`（供财报后深度点评归因持仓拥挤度；历史回测仅采信 `as-of` 前已公开的版本，拿不到合格历史快照时如实记为缺口，不写入事后数据）。
+   - 调用 `dalton_estimates.consensus(ticker=T)` 获取一致预期快照，并落盘到 `data/consensus/<YYYY-MM-DD_HHMM>.json`；同步通过流通股与空头数据工具拉取财报前流通股与空头持仓数据，写明目标财季、数据公开时点与检索时点并冻结写入 `research/<D>-preview-<季度>/positioning.json`（供财报后深度点评归因持仓拥挤度；历史回测仅采信 `as-of` 前已公开的版本，拿不到合格历史快照时如实记为缺口，不写入事后数据）。
 
 ### Step 2：优先级 1 —— Buyside Bogey 与高频数字 Color（投入最大检索精力）
 
@@ -6393,7 +6372,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - **公众号文章库（`dalton_wechat_mp`，按需补充）**：可按公司名与股票代码补充检索，引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
 - **检索关键词**：`bogey`、`whisper`、`hurdle`、`investor expectations`、`into the print`、`买方预期`、`业绩门槛`、`渠道跟踪`，以及与该公司业务直接相关的高频指标（`sell-through`、`bookings`、`shipments`、`traffic`、`价格`、`排产`）。
-- **真实门槛五分（严禁混同；完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §5）**：区分公司指引、卖方一致预期（`street_estimate`）、具名机构预测、明确的买方门槛（Buyside Bogey / Whisper）与本稿判断五类身份；**只有来源明确引用投资者调研或买方预期时才可标为 buyside bogey**；sales 本人的预测不是买方共识；sales 转述必须写“某机构 sales 转述买方预期”；“大家都想看 beat”只作定性描述，不补造数字；若四处均未查到有来源的买方数字门槛，必须明确写“**本轮未找到有来源的买方数字门槛**”。
+- **真实门槛五分（严禁混同；完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §5）**：区分公司指引、卖方一致预期（`street_estimate`）、具名机构预测、明确的买方门槛（Buyside Bogey / Whisper）与本稿判断五类身份；**只有来源明确引用投资者调研或买方预期时才可标为 buyside bogey**；sales 本人的预测不是买方共识；sales 转述必须写“某机构 sales 转述买方预期”；“大家都想看 beat”只作定性描述，不补造数字；若各来源均未查到有来源的买方数字门槛，必须明确写“**本轮未找到有来源的买方数字门槛**”。
 - **数字与高频数据记录规范**：
   - 每个数字必须记录：`指标、期间、币种/单位、GAAP/non-GAAP 或业务口径、原始日期、说话人、原文短摘`。
   - 每个高频数据必须记录：`最新值、较上次变化、样本覆盖、传导到收入还是利润、为什么对这次财报重要`。
@@ -6421,14 +6400,14 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ### Step 5：优先级 3 —— 核心 Debate 与 Narrative 共性 + 一轮 X
 
 1. **先合并内部观点，再补一轮公开 X**：
-   - 先将内部四入口中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 做一轮公开主题检索：有 `x_search` 时用它做一轮公开 X 检索；没有时用公开网页检索代替，仍查不到就在缺口里登记（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
+   - 先将各内部来源中的同义观点去重归并，再按 [`references/retrieval.md`](references/retrieval.md) 做一轮公开主题检索：有 `x_search` 时用它做一轮公开 X 检索；没有时用公开网页检索代替，仍查不到就在缺口里登记（时间窗 90 天且截至 `as-of`；严禁把内部邮件或私有 bogey 数字放进公开查询）。
 2. **按因果机制聚类（禁止按表面关键词合并）**：
    - 沿着“**共同前提 → 因果机制 → 关键变量 → 对盈利/估值的含义**”聚类。例如两位作者都谈订单，一个讲需求加速、一个讲供给受限，必须分成两条机制，不能因为都出现“订单”而合并。
 3. **独立性与来源链去重**：称为“共享 narrative（叙事）”至少需要 **≥2 个独立原始来源**支持；同源转述去重、单源标注与热度辨别，写作前先读 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §3、§4 并按其执行。
 4. **可观察验证点、电话会必听问题与事前冻结（`frozen_pre_event=true`）**：
    - 每个核心 debate 必须绑定一个**本次财报可观察的验证点**（及管理层电话会最需关注的 3–4 个核心问题：为什么重要、什么回答证实、什么回答证伪、需要警惕的回避措辞）；近期重大新闻争议中可随本次财报或指引直接检验的量化预测写入 `predictions.json`（财报后由 `reconcile.py` 逐条对账），其余定性或跨季跟踪问题在前瞻收尾登记到 `agenda`（`next_validations` / `open_questions`）并记下验证项 ID，由财报后深度点评按 ID 只结案本次确实可验证的条目（跨季或本季无法验证的保持未结案并更新下次验证日期）；
    - 只能长期验证、本季财报无法证伪的条件单独列出；
-   - 对照工作区 `debate.md`，写明本轮分歧与知识层现有 debate 的对应关系，并在收尾（Step 8 第 5 项）将本次财报前的预期门槛写入 `debate` 的 `debates[].expectations[]` 数组中 `frozen_pre_event=true` 的事前冻结条目（含 `metric`、`period`、`unit`、`street`/`buyside`/`house` 各带 `value`、`basis`、`as_of`、`sources`，以及 `event_id`、官方财报发布时刻 `t0`、严格早于 `t0` 的三个时间戳 `published_at`、`acquired_at`、`frozen_at` 与 `reconstructed: false`；完整样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`），防止财报后用事后评论倒推事前 bogey。
+   - 对照工作区 `debate.md`，写明本轮分歧与知识层现有 debate 的对应关系，并在收尾（Step 8 第 5 项）将本次财报前的预期门槛写入 `debate` 的 `debates[].expectations[]` 数组中 `frozen_pre_event=true` 的事前冻结条目（字段见 Step 8 第 5 项），防止财报后用事后评论倒推事前 bogey。
 
 ### Step 6：情景与反应框架
 
@@ -6474,7 +6453,7 @@ python3 .agents/skills/dalton-earnings-preview/scripts/predictions.py validate \
    - [ ] “本轮未取得”与“渠道/工具失败”分开写明；
    - [ ] `predictions.py validate --strict` 通过，正文第五节“核对清单”与 `predictions.json` 一一对应；
    - [ ] 末尾按 `.agents/skills/dalton-conventions/references/writing.md` §6 附 `## 引用` 表，每个 `[引用N]` 都能在表里找到对应核验来源。
-4. **第 2 轮语言审查（终稿）**：自检与内容修订全部完成后、调用 `check_draft` 之前，调用 `check_language(round=2)` 并按清单完成终稿语言修改（只改语言表达，不动事实、数字、术语、引用编号与判断强度）；草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核（记录追加在同一 `<草稿>.language.json`），使最后一条第 2 轮记录绑定终稿哈希。本次产出中其他给人读的 .md 笔记（research/ 检索与对账笔记等）同样各审两轮：第 1 轮审完按清单改，第 2 轮复核，改过就再跑一次 round=2 确认；json/xlsx 等机器文件、bg_data/、data/、lenses_work/、model_dump/、知识层渲染文件与 .audit/.annotated/.language 附属文件免审（完整细则见 `.agents/skills/dalton-language/SKILL.md`）。
+4. **第 2 轮语言审查（终稿）**：自检与内容修订全部完成后、调用 `check_draft` 之前，调用 `check_language(round=2)` 并按清单完成终稿语言修改（只改语言表达，不动事实、数字、术语、引用编号与判断强度）；草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核（记录追加在同一 `<草稿>.language.json`），使最后一条第 2 轮记录绑定终稿哈希。其他给人读的 .md 笔记同样各审两轮，范围与免审清单见 `.agents/skills/dalton-language/SKILL.md`。
 5. **知识层写入与 `dalton-agenda` 收尾三步**：
    - 调用 `knowledge_update(doc="drivers", ...)` 追加本轮取得的高频指标最新读数；
    - **在 T−3 将预期门槛写入 `debate` 的事前冻结条目**：调用 `knowledge_update(doc="debate", ...)` 标注本次财报可检验的 debate，并在对应分歧的 `debates[].expectations[]` 中将财报前锁定的预期门槛写为 `frozen_pre_event: true` 条目——带齐 `metric`、`period`、`unit`、`street`/`buyside`/`house`（非空一侧必填 `value`、`basis`、`as_of`、`sources`）、`event_id`（如 `"META_FY26Q3_EARNINGS"`）、官方财报发布时刻 `t0`（ISO 8601 时间戳）、**三个均严格早于 `t0`（`< t0`）的时间戳** `published_at`（预期来源发布时间）、`acquired_at`（我方检索获取时间）、`frozen_at`（本次前瞻冻结时间，即 `as-of`）以及 `reconstructed: false`（样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`）。若工作区的 `thesis` 已是 v2（含 `underwriting`），可同步更新 `thesis.market_view.observations`（每项含 `claim`、`who`、`as_of`、`sources`、`confidence`）；**若工作区的 `thesis` 还是 v1（没有 `underwriting`），收尾不要往 `thesis` 里单独加 `market_view.observations`**（一旦写入任何 v2 字段，整份 `thesis` 就会按 v2 校验并要求同时补齐 `underwriting` 与 `house_view` 的全部 v2 字段）；
@@ -6485,7 +6464,7 @@ python3 .agents/skills/dalton-earnings-preview/scripts/predictions.py validate \
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
 - 第 5 项全部做完后、向 PM 汇报“完成”前，必须调用 `dalton_check_done(workflow="dalton-earnings-preview", params={"ticker": ..., "quarter": ..., "as_of": "<本稿 D>"})`（`<D>` 统一用财报发布的美东业务日，与草稿文件名一致）。
-- `done=false` 时按 `missing` 先补齐再查（缺草稿或 `predictions.json` 就补写、校验未过就按输出修到 `predictions.py validate --strict` 通过、`drivers`/`debate` 缺本轮 source=tool 新版本就 `knowledge_update`、verdict 未写或 `trigger.kind` 不是 `earnings` 就 `knowledge_append_verdict`、check_draft 用了旧草稿就对最终稿重跑 `check_draft`、语言审查缺轮次或第 2 轮哈希对不上就补跑对应轮次的 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 --- FILE: dalton-earnings-preview/references/retrieval.md ---
 # 财报前瞻检索与取证规程（`retrieval.md`）
@@ -6667,7 +6646,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ## 目标与触发方式
 
 覆盖公司披露新监管公告时，分析师读取公告原文、核对数字与措辞变化、判断对 thesis 与 debate 的影响并给出事件五词结论：
-- **自动唤醒（美股 SEC 与 A 股、港股巨潮公告）**：由 `dalton-<t>-watch.json` 配合后端 PK.16 注入 `<dalton_wake>`——美股由 `sec` 探针发现（含 `kind="filing"`、信号 `id`、表单类型与 `accession` 号）；A 股和港股公告都由 cnhk 探针经巨潮发现（payload 带上 `title`、`date`、`pdf_link`、`source="cninfo"`）。
+- **自动唤醒（美股 SEC 与 A 股、港股巨潮公告）**：由 `dalton-<t>-watch.json` 配合后端注入 `<dalton_wake>`——美股由 `sec` 探针发现（含 `kind="filing"`、信号 `id`、表单类型与 `accession` 号）；A 股和港股公告都由 cnhk 探针经巨潮发现（payload 带上 `title`、`date`、`pdf_link`、`source="cninfo"`）。
 - **手动或研究任务调用**：`/dalton-filing-review {TICKER} {FORM} {ACCESSION}`（美股若未传 accession，先调 `dalton_sec.list_filings` 取最新一份该表单；港股与 A 股调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)` 取最新法定公告，`end` 不得晚于当天 `TODAY`；查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`）。
 - **来源阶梯**：严格遵循 `定期报告（10-Q/10-K/20-F/年报/中报/季报） > 临时重大事项公告（8-K/6-K/业绩公告） > 新闻稿` 的一手权威优先级；`dalton_cnhk.ask(...)` 平台数据仅作二手初值线索，核心财务数字一律以法定公告原文为准。
 - **Watch 表单配置初始化**：若读取 `agenda.md`（`data/agenda.json`）发现 `watch.filings.forms` 尚未设置，按 `.agents/skills/dalton-filing-review/references/watch-forms.md` 的推荐配置调用 `knowledge_update(doc="agenda", ...)` 写入。
@@ -6737,7 +6716,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 1. **追加事件结论（必做）**：调用 `knowledge_append_verdict`：
    - `verdict.verdict`：五词正式词形；
    - `verdict.trigger.kind`：`"filing"`（手动无信号时填 `"manual"`）；
-   - `verdict.trigger.ref`：**自动唤醒时必须与 `<dalton_wake>` 里的信号 `id` 严格一致**（用于 PK 验收与防重核对）；手动审阅美股 SEC 公告时可填本次公告的 `accession` 号；
+   - `verdict.trigger.ref`：**自动唤醒时必须与 `<dalton_wake>` 里的信号 `id` 严格一致**（用于防重核对）；手动审阅美股 SEC 公告时可填本次公告的 `accession` 号；
    - `verdict.event` / `verdict.rationale`：美股 SEC 公告必须在 `event` 或 `rationale` 中写明本次公告的表单类型、提交日期与 `accession` 号；`source=cninfo` 的公告写明 `date`、`title`、`pdf_link`（注意：`verdict.schema.json` 不允许 `verdict.evidence` 字段，引用知识层证据条目用 `verdict.evidence_ids: ["E-..."]`）；
    - `verdict.next_validation`：下一项验证的 `{what, due}`；
    - `verdict.progress`：`"none"` | `"some"` | `"resolved"`；
@@ -6750,9 +6729,9 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
-- 向 PM 汇报“完成”（或例行文件记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-filing-review", params={"ticker": ..., "as_of": "<笔记日期>", "form": "<表单，巨潮公告填 cninfo>", "accession": "<accession 短号；巨潮公告填 title 简称>"})`，参数与第 4 步笔记文件名一致（`as_of`/笔记日期统一用公告提交的美东业务日；新近度按本轮运行开始时间核对，跨美东零点的自动唤醒不会因此误判）。
+- 向 PM 汇报“完成”（或例行文件记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-filing-review", params={"ticker": ..., "as_of": "<笔记日期>", "form": "<表单，巨潮公告填 cninfo>", "accession": "<accession 短号；巨潮公告填 title 简称>"})`，参数与第 4 步笔记文件名一致（`as_of`/笔记日期统一用公告提交的美东业务日）。
 - 契约要求：第 4 步审阅笔记、本轮 `trigger.kind` 为 `filing` 或 `manual` 的 verdict；verdict 不是 `NO_CHANGE` 时，`thesis`/`debate`/`drivers`/`management` 至少一份须有本轮 `knowledge_update` 写入的新版本。
-- `done=false` 时按 `missing` 先补齐再查（审阅笔记缺失就补写、verdict 未写就 `knowledge_append_verdict`、非 `NO_CHANGE` 却没有知识更新就按第 5 步第 2 项 `knowledge_update`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 --- FILE: dalton-filing-review/references/form-guide.md ---
 # SEC 各类公告审阅指南（Form Review Guide）
@@ -6978,7 +6957,7 @@ python3 .agents/skills/dalton-financial-lenses/scripts/anchors.py \
 
 #### 3.2 港股与 A 股（`dalton_cnhk`：平台初值 + 法定公告核实）
 1. **平台三表与分红回购初值提取（`dalton_cnhk.ask`，仅作二手初值线索）**：
-   - 在 PTC（程序化工具调用，`execute_code`）中按单一意图分别调用 `dalton_cnhk.ask(...)`（港股传 **5 位纯数字代码**如 `"00700"` 或中文简称，A 股传 **6 位纯数字代码**如 `"600519"` 或中文简称）：
+   - 在代码执行里按单一意图分别调用 `dalton_cnhk.ask(...)`（港股传 **5 位纯数字代码**如 `"00700"` 或中文简称，A 股传 **6 位纯数字代码**如 `"600519"` 或中文简称）：
    ```python
    # 1) 资产负债表、利润表、现金流量表初值（各自单独调用一条 ask；港股加“港股”前缀，A 股直接传代码/名称）
    dalton_cnhk.ask(query=f"{code_or_name} 港股资产负债表", limit=50)
@@ -7778,11 +7757,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - `pm_brief`（可选）：PM 的具体研究指示或假设
 - `focus_questions`（可选）：PM 要求重点深挖的问题列表
 
-### 开始前：检查未完成的 run（中断续跑）
-
-- 读 `research/<D>-fc/.progress.json`（及 `research/` 下其他 `*/.progress.json`），看是否有本 workflow 的 `status` 不是终态（`completed`/`failed`/`cancelled`）的 run。
-- 有未完成的 run 时不要新开 run：用**原参数**调用 `RunWorkflow(workflow="full-coverage", params={...原参数..., "progress_path": "research/<D>-fc/.progress.json"}, resume="<.progress.json 里的 run_id>")` 续跑；label、prompt 哈希与产物哈希都一致的已完派发会直接复用，不重复派子任务。若前一次 run 因审稿 `block` 等原因提前停止，补齐问题后同样用**原参数**加 `resume` 重跑（workflow 返回值里已提供 `resume_hint`）。
-- 全新启动时也在 `params` 里带上 `"progress_path": "research/<D>-fc/.progress.json"`，让中断后的 run 可被发现与续跑。
+开始前读 `research/<D>-fc/.progress.json`（及 `research/` 下其他日期的 `*/.progress.json`）：有本工作流未到终态（`completed`/`failed`/`cancelled`）的 run 时，用原参数加 `resume="<该 run_id>"` 续跑，不新开 run；审稿 `block` 停下的 run 补齐问题后同样续跑（规则见 `dalton-conventions` §9）。
 
 ---
 
@@ -7810,21 +7785,10 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
      }
    }
    ```
-   `full-coverage` workflow 按以下阶段自动推进（约 15 次子智能体派发）：
-   - **阶段 0（一手材料与数字底表）**：精读最近 4 份定期报告、4 次电话会、招股书（如有）、内部人交易；复用 `dalton-financial-lenses` 计算三把镜头；计算盈利质量（Sloan 比率、CFO/NI、CCC）；用 `scripts/facts.py set` 写入 `research/<D>-fc/facts.md` 的 `FACTS-LEDGER`。若阶段 0 失败则中止。
-   - **阶段 0.8（问题清单 frame）**：按 `references/frame.md` 撰写 `research/<D>-fc/questions.md`（含每问 `A / B / C / D` 初始自评档位），并跑 `python .agents/skills/dalton-full-coverage/scripts/research_structure.py validate-agenda research/<D>-fc/questions.md` 直至通过。
-   - **阶段 1（四条取证支线并行）**：
-     - `ea.md`：按 `references/branch-a-industry.md`（行业定义与双法 TAM、5–8 家竞对现取财务与份额、周期高频指标、全球对标、政策、行业专用框架）；
-     - `eb.md`：按 `references/branch-b-sellside-expert.md`（AlphaEngine 分类检索与全文精读、卖方预期地图、研究库与公司 Wiki、Guidepoint 英文专家纪要、卖方盲点）；
-     - `ec.md`：按 `references/branch-c-primary.md`（4 期报告 MD&A/Risk Factors diff、4 期电话会措辞漂移、招股书承诺对照、**C4 过去 12 个季度指引 vs 实际可信度表**、8-K 与内部人交易）；
-     - `ed.md`：按 `references/branch-d-offstreet.md`（X、雪球、员工评价、社区情绪、招聘信号、13F、ToC 产品体验表或 ToB 从业者信号表）。
-   - **阶段 2（建模流水线，串行在最前）**：调用共享建模流水线（`.agents/skills/dalton-model/SKILL.md` 与 `references/model-spec.md`）产出模型至 `model/<TICKER>-model-v<NN>.xlsx`：先经 `model_fingerprint.py` 提取指纹，再由 `model_edit.py` 受控原地编辑、落盘前原子恢复母本缓存并由 LibreOffice 临时副本复算写回；先独立预测再用 `model_consensus.py` 写独立快照区并生成差异表；经 `model_check.py check` 对本轮改动范围做四分类检查，仅「本轮可修」交回修改（最多两轮），机器报告与终态账本 `model-verification.json` 统一落盘免语言审查目录 `research/<D>-fc/model_dump/`。凡产出可读候选（`pass` 或 `delivered_with_open_issues`）均顺畅进入写作，仅无可读候选时停在成稿之前。
-   - **阶段 3（单一写手成稿与第 1 轮语言审查）**：一位写手通读 `questions.md`（12 问研究提纲）、四条支线底稿（含文末逐题证据小结）、`facts.md` 与模型输出，同步更新 `questions.md` 每问 `A / B / C / D` 自评档位（只写在底稿、不进备忘录正文），并按 `references/memo-writing.md` 一次写成整篇备忘录（成稿后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处） → 跑 `validate_memo.py --mode full` 到 0 FAIL → 第 1 轮语言审查（`check_language` round=1，按清单修改）→ 复跑校验。
-   - **阶段 4（独立审稿）**：派 `dalton-reviewer` 审阅备忘录（连同底表、支线底稿、最终模型与 `model_dump/` 下已生成的检查报告）。
-   - **阶段 5（共享改模、最多两轮修订复审、终审三轮封顶与知识层修订草案）**：审稿 `revise` 时，先经共享报告改模入口处理联动改模（`model_edit.py` 另存下一版并保缓存复算、`model_consensus.py diff` 刷新差异表、`model_check.py check --kind report_revision --append-revision` 单遍检查并追加账本轮次；超时则由短子任务 `model_check.py write-ledger` 写降级账本，同步更新 `.memo-model.json`），再结合实存模型报告修订备忘录并复审（单次运行内最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<D>-fc/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）；通过后对给人读的底稿笔记（`facts.md`、`questions.md`、`ea.md`–`ed.md`，跳过 `model_dump/`）与终稿备忘录完成第 2 轮语言审查，并生成 `research/<D>-fc/knowledge-revision.json`。
+   工作流依次自动执行：一手材料与数字底表 → 12 问问题清单 → 四条支线取证 → 建模 → 备忘录成稿 → 独立审稿 → 修订复审与知识层修订草案。各阶段细节见 `references/workflow-stages.md`。没有可读模型时停在成稿之前；出现 `research/<D>-fc/review-open-items.md` 时说明第 3 轮审稿仍未通过，主智能体**不要再续跑**，向用户报告剩余问题。
 
 3. **Workflow 不可用时的手动降级路径**
-   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按阶段 0 → 0.8 → 1 → 2 → 3 → 4 → 5 的顺序手动完成各阶段产物与脚本校验（语言审查两轮、修订一轮，顺序同阶段 3–5；成稿和每次修订后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处）。建模阶段依次运行 `model_fingerprint.py`、`model_edit.py`、`model_consensus.py`，首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --fingerprint research/<D>-fc/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --fix-round 0` 落盘 `research/<D>-fc/model_dump/model-verification.json`；定点修复后用同一组完整参数执行复查（递增 `--fix-round`）：`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --fingerprint research/<D>-fc/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --fix-round <1|2>`；审稿修订联动改模后运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <新候选路径> --baseline <上一版本路径> --fingerprint research/<D>-fc/model_dump/<TICKER>-rev-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --kind report_revision --append-revision`；若检查或复算异常，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --kind <modeling|report_revision> --failed-stages <失败阶段列表，如 check,consensus> --workflow full-coverage --mode <build|update>` 补写降级账本（手动路径省略 `--run-id`）。派 `dalton-reviewer` 审稿（含修订后复审）时：（1）先算 `drafts/<D>-memo.md` 的 sha256；（2）把该哈希写入审稿提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）为 `research/<D>-fc/review.json`，并写入 `draft_sha256` 字段（复审时覆盖为最新一轮；改稿后必须重新计算哈希、重新审稿）。备忘录主稿语言审查两轮：成稿并跑 `validate_memo.py --mode full` 到 0 FAIL 后调用 `check_language(draft_path=<草稿>, round=1)` 按清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），复跑校验，再派 `dalton-reviewer` 首次审稿；一轮修订结束后对终稿调用 `check_language(round=2)` 完成终稿语言修改，草稿有改动就再跑一次 round=2 复核（记录追加在同一 json），然后做最后一次审稿（pass 的 JSON 存 review.json）。`research/<D>-fc/` 下给人读的底稿笔记（`facts.md`、`questions.md`、`ea.md`–`ed.md`）各做两轮 `check_language`（第 1 轮按清单改，第 2 轮复核，有改动则再跑一次 round=2 确认）；跳过 `model_dump/` 下的机器报告、json/xlsx 文件与 `.audit/.annotated/.language` 侧车。收尾按第三节第 5 步以 `manual: true` 调用 `dalton_check_done`。**在途的旧结构运行**（备忘录还是「零、12 问 + 一至十章」的旧版双轨稿）：按旧规则完成并收尾——`validate_memo.py` 会自动识别旧结构并按旧规则校验（`--part` 仍可用），不要把旧稿改写成新结构。
+   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按 `references/workflow-stages.md`「手动执行」一节完成各阶段。
    - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 ---
@@ -7839,7 +7803,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 
 ### 第 2 步：展示并写入知识层修订（`knowledge_update` + `knowledge_append_verdict`）
 - 读取 `research/<D>-fc/knowledge-revision.json`，将核心认知改动（`旧值 → 新值 → 原因与证据编号`）展示给 PM（无人值守运行时直接写入工作版本），然后逐个 doc 调用 `knowledge_update`：
-  - **`thesis`**：先写证据台账再定稿——更新支柱、确认/警告/证伪阈值、追加证据台账行（`source.type` 与 `source.tier` 对应；每条 `evidence` 必填 `figures` 数组，每项含 `metric`〔中文或英文指标名〕、`value`、`unit`〔枚举值 `"USD"` / `"USD_mn"` / `"USD_bn"` / `"HKD"` / `"HKD_mn"` / `"HKD_bn"` / `"CNY"` / `"CNY_mn"` / `"CNY_bn"` / `"CNY_100mn"` / `"pct"` / `"bp"` / `"x"` / `"count"` / `"count_mn"` / `"per_share"` / `"other"`，百分比用 `"pct"`〕、`period`、`label`〔仅限 `"reported"` / `"company_guidance"` / `"consensus"` / `"estimate"` / `"assumption"` / `"research_judgement"`〕，且 `source.ref` 指向一手文件或 `prov`，严禁指向本次草稿 `drafts/<D>-memo.md`）、更新 `house_view`（**硬约束**：若给出目标价，`house_view.target` 必须带 `model_ref.kind="model_cell"` 指向 Excel 模型单元格）；
+  - **`thesis`**：先写证据台账再定稿——更新支柱、确认/警告/证伪阈值、追加证据台账行（每条 `evidence` 必填 `figures` 数组，`source.ref` 指向一手文件或 `prov`，不指向本次草稿；字段、单位与标签枚举照 `.agents/skills/dalton-knowledge/SKILL.md` §3 第 4 条与 §6）、更新 `house_view`（**硬约束**：若给出目标价，`house_view.target` 必须带 `model_ref.kind="model_cell"` 指向 Excel 模型单元格）；
   - **`debate`**：更新完整覆盖后的核心多空分歧、倾向、置信度与改判条件；
   - **`drivers`**：更新核心业务驱动树变量、模型敏感度与高频跟踪指标；
   - **`management`**：写入 C4 支线整理的 12 季指引兑现历史（`guidance_history`）与指引风格定性结论（`guidance_style`：保守/中性/激进、收入还是利润更保守、全年修正节奏）；
@@ -7889,6 +7853,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 
 ## 四、本 Skill 目录文件
 
+- `references/workflow-stages.md`：工作流各阶段细节，以及工作流关闭时的手动执行步骤。
 - `references/facts-ledger.md`：阶段 0 数字底表（`FACTS-LEDGER`）规则与必填键清单。
 - `references/frame.md`：阶段 0.8 公司专属 12 问问题清单（`questions.md`，内部工作底稿）规则。
 - `references/branch-common.md`：A/B/C/D 四条取证支线通用规则。
@@ -7898,9 +7863,9 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 - `references/branch-d-offstreet.md`：支线 D（场外信号、产品体验与从业者反馈）取证规则。
 - `references/memo-writing.md`：备忘录写作目标、章节结构与各节要求、引用与数字纪律、写作与校验流程。
 - `references/model-spec.md`：完整覆盖 Excel 模型规格（在原模型上滚动维护与 15 页新建规格，统一遵循 `dalton-model` 规范）。
-- `scripts/research_structure.py`：12 问映射表、问题清单校验（`validate-agenda`）与备忘录结构校验（新稿按章节结构；旧版十二章在途稿按旧规则）。
+- `scripts/research_structure.py`：12 问映射表、问题清单校验（`validate-agenda`）与备忘录结构校验。
 - `scripts/facts.py`：`facts.md` 中 `FACTS-LEDGER` 的命令行读写与必填键检查工具。
-- `scripts/validate_memo.py`：备忘录机械校验脚本（新稿查章节结构与引用闭环；旧版十二章在途稿按旧规则校验、`--part` 仍可用）。
+- `scripts/validate_memo.py`：备忘录机械校验脚本（查章节结构与引用闭环）。
 - `scripts/test_research_structure.py`：12 问结构与备忘录章节离线回归测试套件。
 - `templates/memo.md`：投资备忘录中文模板。
 - `templates/questions.md`：公司专属 12 问研究提纲中文模板（内部工作底稿）。
@@ -8035,7 +8000,7 @@ Workflow 返回后，主智能体按以下 6 步完成收尾（完成契约在�
 ### C2. 最近 4 次业绩电话会精读（Prepared Remarks & Q&A）
 - **电话会信源回退链（严格遵守）**：
   1. 首选调用 `dalton_alphaengine.transcript(ticker=T, limit=4)` 获取 `kind="company_call"` 的公司业绩会原文（忽略 `broker_callback` 券商回访）；
-  2. 若无匹配，检索公司 IR 官网的 webcast transcript（`web_fetch`）；
+  2. 若无匹配，检索公司 IR 官网的 webcast transcript（`WebFetch`）；
   3. 仍无则查 8-K / 6-K 的 `Ex-99` 附件；
   4. 三条路径均未取得时，如实写 `电话会未覆盖（已尝试路径：…）`，**严禁用业绩新闻稿（Earnings Release）冒充电话会问答**。
 - **必须提取的四项内容**：
@@ -8670,6 +8635,30 @@ EV（企业价值）/ 当前核心估值倍数（如 NTM P/E）/ 30 日均成交
 4. **关键输出单元格定位与知识层登记（供主智能体按 `dalton-model` 第 7 步执行）**
    - 在返回摘要中记录基准目标价（及核心收入、`EPS` 输出）所在的准确工作表名与单元格坐标（新建 15 页模型时一般位于 `Valuation Summary` 或 `Scenarios` 表；在原模型上滚动维护时填写原模型实际的估值工作表与单元格），供主智能体更新 `thesis` 的 `house_view.target` 时按实际工作表名填入 `model_ref: {"kind": "model_cell", "path": "model/<TICKER>-model-v<NN>.xlsx", "sheet": "<实际估值页名>", "cell": "<单元格坐标>"}`，并按 `.agents/skills/dalton-model/SKILL.md` 第 7 步调用 `knowledge_update(doc="models", ...)` 登记本次最终版本。
 
+--- FILE: dalton-full-coverage/references/workflow-stages.md ---
+# 完整覆盖：工作流各阶段与手动执行
+
+工作流开启时各阶段由 `RunWorkflow` 执行，本文件供查阅；工作流关闭时主智能体按「手动执行」完成。
+
+## 各阶段
+
+`full-coverage` workflow 按以下阶段自动推进（约 15 次子智能体派发）：
+- **阶段 0（一手材料与数字底表）**：精读最近 4 份定期报告、4 次电话会、招股书（如有）、内部人交易；复用 `dalton-financial-lenses` 计算三把镜头；计算盈利质量（Sloan 比率、CFO/NI、CCC）；用 `scripts/facts.py set` 写入 `research/<D>-fc/facts.md` 的 `FACTS-LEDGER`。若阶段 0 失败则中止。
+- **阶段 0.8（问题清单 frame）**：按 `references/frame.md` 撰写 `research/<D>-fc/questions.md`（含每问 `A / B / C / D` 初始自评档位），并跑 `python .agents/skills/dalton-full-coverage/scripts/research_structure.py validate-agenda research/<D>-fc/questions.md` 直至通过。
+- **阶段 1（四条取证支线并行）**：
+  - `ea.md`：按 `references/branch-a-industry.md`（行业定义与双法 TAM、5–8 家竞对现取财务与份额、周期高频指标、全球对标、政策、行业专用框架）；
+  - `eb.md`：按 `references/branch-b-sellside-expert.md`（AlphaEngine 分类检索与全文精读、卖方预期地图、研究库与公司 Wiki、Guidepoint 英文专家纪要、卖方盲点）；
+  - `ec.md`：按 `references/branch-c-primary.md`（4 期报告 MD&A/Risk Factors diff、4 期电话会措辞漂移、招股书承诺对照、**C4 过去 12 个季度指引 vs 实际可信度表**、8-K 与内部人交易）；
+  - `ed.md`：按 `references/branch-d-offstreet.md`（X、雪球、员工评价、社区情绪、招聘信号、13F、ToC 产品体验表或 ToB 从业者信号表）。
+- **阶段 2（建模流水线，串行在最前）**：调用共享建模流水线（`.agents/skills/dalton-model/SKILL.md` 与 `references/model-spec.md`）产出模型至 `model/<TICKER>-model-v<NN>.xlsx`：先经 `model_fingerprint.py` 提取指纹，再由 `model_edit.py` 受控原地编辑、落盘前原子恢复母本缓存并由 LibreOffice 临时副本复算写回；先独立预测再用 `model_consensus.py` 写独立快照区并生成差异表；经 `model_check.py check` 对本轮改动范围做四分类检查，仅「本轮可修」交回修改（最多两轮），机器报告与终态账本 `model-verification.json` 统一落盘免语言审查目录 `research/<D>-fc/model_dump/`。凡产出可读候选（`pass` 或 `delivered_with_open_issues`）均顺畅进入写作，仅无可读候选时停在成稿之前。
+- **阶段 3（单一写手成稿与第 1 轮语言审查）**：一位写手通读 `questions.md`（12 问研究提纲）、四条支线底稿（含文末逐题证据小结）、`facts.md` 与模型输出，同步更新 `questions.md` 每问 `A / B / C / D` 自评档位（只写在底稿、不进备忘录正文），并按 `references/memo-writing.md` 一次写成整篇备忘录（成稿后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处） → 跑 `validate_memo.py --mode full` 到 0 FAIL → 第 1 轮语言审查（`check_language` round=1，按清单修改）→ 复跑校验。
+- **阶段 4（独立审稿）**：派 `dalton-reviewer` 审阅备忘录（连同底表、支线底稿、最终模型与 `model_dump/` 下已生成的检查报告）。
+- **阶段 5（共享改模、最多两轮修订复审、终审三轮封顶与知识层修订草案）**：审稿 `revise` 时，先经共享报告改模入口处理联动改模（`model_edit.py` 另存下一版并保缓存复算、`model_consensus.py diff` 刷新差异表、`model_check.py check --kind report_revision --append-revision` 单遍检查并追加账本轮次；超时则由短子任务 `model_check.py write-ledger` 写降级账本，同步更新 `.memo-model.json`），再结合实存模型报告修订备忘录并复审（单次运行内最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<D>-fc/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）；通过后对给人读的底稿笔记（`facts.md`、`questions.md`、`ea.md`–`ed.md`，跳过 `model_dump/`）与终稿备忘录完成第 2 轮语言审查，并生成 `research/<D>-fc/knowledge-revision.json`。
+
+## 手动执行（`workflow.enabled` 已关闭）
+
+主智能体按阶段 0 → 0.8 → 1 → 2 → 3 → 4 → 5 的顺序手动完成各阶段产物与脚本校验（语言审查两轮、修订一轮，顺序同阶段 3–5；成稿和每次修订后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处）。建模阶段依次运行 `model_fingerprint.py`、`model_edit.py`、`model_consensus.py`，首查运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --fingerprint research/<D>-fc/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --fix-round 0` 落盘 `research/<D>-fc/model_dump/model-verification.json`；定点修复后用同一组完整参数执行复查（递增 `--fix-round`）：`python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --fingerprint research/<D>-fc/model_dump/<TICKER>-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --fix-round <1|2>`；审稿修订联动改模后运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <新候选路径> --baseline <上一版本路径> --fingerprint research/<D>-fc/model_dump/<TICKER>-rev-fingerprint.json --coord-map research/<D>-fc/model_dump/coord_map.json --workflow full-coverage --mode <build|update> --kind report_revision --append-revision`；若检查或复算异常，运行 `python3 .agents/skills/dalton-model/scripts/model_check.py write-ledger --workspace . --ticker <TICKER> --research-dir research/<D>-fc --candidate <当前候选路径> --baseline <起点模型或默认模板> --kind <modeling|report_revision> --failed-stages <失败阶段列表，如 check,consensus> --workflow full-coverage --mode <build|update>` 补写降级账本（手动路径省略 `--run-id`）。派 `dalton-reviewer` 审稿（含修订后复审）时：（1）先算 `drafts/<D>-memo.md` 的 sha256；（2）把该哈希写入审稿提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）为 `research/<D>-fc/review.json`，并写入 `draft_sha256` 字段（复审时覆盖为最新一轮；改稿后必须重新计算哈希、重新审稿）。备忘录主稿语言审查两轮：成稿并跑 `validate_memo.py --mode full` 到 0 FAIL 后调用 `check_language(draft_path=<草稿>, round=1)` 按清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），复跑校验，再派 `dalton-reviewer` 首次审稿；一轮修订结束后对终稿调用 `check_language(round=2)` 完成终稿语言修改，草稿有改动就再跑一次 round=2 复核（记录追加在同一 json），然后做最后一次审稿（pass 的 JSON 存 review.json）。`research/<D>-fc/` 下给人读的底稿笔记（`facts.md`、`questions.md`、`ea.md`–`ed.md`）各做两轮 `check_language`（第 1 轮按清单改，第 2 轮复核，有改动则再跑一次 round=2 确认）；跳过 `model_dump/` 下的机器报告、json/xlsx 文件与 `.audit/.annotated/.language` 侧车。收尾按 SKILL.md 第三节第 5 步以 `manual: true` 调用 `dalton_check_done`。
+
 
 ===== SKILL: dalton-idea-generation =====
 --- FILE: dalton-idea-generation/SKILL.md ---
@@ -9278,17 +9267,16 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 1. 适用场景与边界
 
-当开始覆盖一家新公司、或为已有覆盖名单中的标的初始化工作区目录时，使用本 skill 建立标准工作区骨架（对齐 PK.1 文件布局与 PK.6 `agent.md` 托管块规范）。
+当开始覆盖一家新公司、或为已有覆盖名单中的标的初始化工作区目录时，使用本 skill 建立标准工作区骨架。
 
 - **本脚本建立目录骨架，并写入初始 `data/company.json`**（公司标识、交易所、一句话介绍；写入前用技能自带的 company schema 校验）。其余知识文档（`data/{thesis,debate,drivers,management,lessons,agenda}.json`）仍由分析师在首次产出认知时调用 `knowledge_update(doc="...", ops=[{"op": "create", "value": {...}}], reason="...", base_version=None)` 创建，从而经过 schema 校验与版本记录。
-  - 4 家存量迁移公司（`META`、`AMZN`、`GOOGL`、`MSFT`）的其他知识文档由 P1.4 经 PK.7 导入 API 创建。
   - 覆盖名单没有给出交易所时，`exchange` 写 `OTHER`，脚本输出的 `notes` 里有「交易所待核」。核实实际交易所后，用知识库更新改成 `NASDAQ`、`NYSE`、`HKEX`、`SSE` 或 `SZSE`。
 
 ## 2. 生成的工作区骨架
 
 ```text
 <TICKER>/                        # 工作区根目录
-├── agent.md                     # 注入上下文（含 PK.6 托管块标记与 LangAlpha 种子小节）
+├── agent.md                     # 注入上下文（含托管块标记与 LangAlpha 种子小节）
 ├── data/company.json            # 初始公司文档；缺交易所时 exchange 为 OTHER
 ├── data/consensus/README.md     # 卖方一致预期快照规范与 JSON schema
 ├── model/README.md              # 财务模型命名与版本规范（<TICKER>-model-v<NN>.xlsx）
@@ -9510,7 +9498,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 字段见 [references/sector-fields.md](references/sector-fields.md)，要点：
 
 - `name` / `name_zh` / `kind`（`sector` | `theme` | `value_chain`）/ `definition` / `boundaries`（明确纳入与排除，防止与相邻单元重叠）/ `coverage_stage: "onboarding"` / `one_liner`（≤200 字一句话）必写；
-- `scope.regions` 与 `scope.markets`、`value_chain`（产业链环节，按上下游顺序；结构与商业模式原型写法见 `references/sector-fields.md`）、`wiki_slug`（共享 wiki 的行业目录，只读映射）按实际填写；`research_tz`（IANA 时区）**P3 起参与本行业的议程到期计算**（日期按它解释，带时区偏移的时刻原样生效；未填写时退回用户时区），仅影响行业议程，公司路径仍按公司/交易所规则；
+- `scope.regions` 与 `scope.markets`、`value_chain`（产业链环节，按上下游顺序；结构与商业模式原型写法见 `references/sector-fields.md`）、`wiki_slug`（共享 wiki 的行业目录，只读映射）按实际填写；`research_tz`（IANA 时区）**参与本行业的议程到期计算**（日期按它解释，带时区偏移的时刻原样生效；未填写时退回用户时区），仅影响行业议程，公司路径仍按公司/交易所规则；
 - `members`：成员公司清单——每项 `name` 必填，`ticker` / `unit_id` 可选（没有就省略，**不得为行业或未确认的成员编造 ticker**），`scope`（关联范围，如"只计 AI 加速卡收入"）/ `note`（记商业模式原型等备注，见 `references/sector-fields.md`）/ `reason` / `valid_until` 可选（一家公司可属多个行业，各关系标各自范围），`workspace_created` 默认 false。**登记成员不自动创建公司工作区**：是否建工作区由 Home 决定，建好后把对应成员 `workspace_created` 改 true。
 - 示例 create 值：
 
@@ -9544,7 +9532,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 结构同公司 thesis（支柱、阈值、只追加证据台账、`official` 由发布写入），但语义是**行业**：
 
 - 支柱写行业核心假设、周期位置、预期差；阈值用行业级指标（量价、产能利用率、资本开支增速），不用公司目标价；
-- **不强制公司专属字段**：`house_view.target`（目标价）不写——首期不做行业 House View，`house_view` 写 `stance`/`conviction`（没有预期差就 `no_view`/`none`）与 `summary` 即可；
+- **不强制公司专属字段**：`house_view.target`（目标价）不写——行业层没有目标价，`house_view` 写 `stance`/`conviction`（没有预期差就 `no_view`/`none`）与 `summary` 即可；
 - 证据引用行业来源（协会统计 `official_data`、监管原文、卖方行业报告），figures 的口径与期间照实拆；估值镜头、来源层级与必守规则见 `references/sector-fields.md`。
 
 ### 第 3 步：行业版 `agenda`
@@ -9663,11 +9651,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - `sector`（可选）：所属行业名称
 - `pm_question`（可选）：PM 特别指定的关注问题或假设
 
-### 开始前：检查未完成的 run（中断续跑）
-
-- 读 `research/<D>-ic/.progress.json`（及 `research/` 下其他 `*/.progress.json`），看是否有本 workflow 的 `status` 不是终态（`completed`/`failed`/`cancelled`）的 run。
-- 有未完成的 run 时不要新开 run：用**原参数**调用 `RunWorkflow(workflow="initial-coverage", params={...原参数..., "progress_path": "research/<D>-ic/.progress.json"}, resume="<.progress.json 里的 run_id>")` 续跑；label、prompt 哈希与产物哈希都一致的已完派发会直接复用，不重复派子任务。若前一次 run 因审稿 `block` 等原因提前停止，补齐问题后同样用**原参数**加 `resume` 重跑（workflow 返回值里已提供 `resume_hint`）。
-- 全新启动时也在 `params` 里带上 `"progress_path": "research/<D>-ic/.progress.json"`，让中断后的 run 可被发现与续跑。
+开始前读 `research/<D>-ic/.progress.json`（及 `research/` 下其他日期的 `*/.progress.json`）：有本工作流未到终态（`completed`/`failed`/`cancelled`）的 run 时，用原参数加 `resume="<该 run_id>"` 续跑，不新开 run；审稿 `block` 停下的 run 补齐问题后同样续跑（规则见 `dalton-conventions` §9）。
 
 ---
 
@@ -9694,50 +9678,28 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
      }
    }
    ```
-   `initial-coverage` workflow 按以下阶段自动推进（估值支线拆分为取数与写稿两步，取证结束后额外执行一次支线产物核验派发，并包含语言审查、审稿修订与终态产物核验等多次子智能体派发）：
-   - **阶段 1（并行 4 支线取证 + 支线核验）**：
-     - **A 公司背景**：按 `.agents/skills/dalton-company-background/SKILL.md` 输出 `drafts/<D>-background.md`；
-     - **B 行业支线**：按 `references/branch-industry.md` 输出 `research/<D>-ic/industry.md`；
-     - **C 财务镜头**：按 `.agents/skills/dalton-financial-lenses/SKILL.md` 输出 `research/<D>-ic/lenses.json` 与 `drafts/<D>-lenses.md`；
-     - **D 估值历史与可比（拆成取数 + 写稿两步派发）**：取数阶段先按 `references/branch-valuation-history.md` 与 `.agents/skills/dalton-comps-analysis/SKILL.md` 拉取估值历史与可比原始数据，仅写入 `research/<D>-ic/valuation-data.json`（不写正式稿、不建 xlsx）；写稿阶段再基于 `valuation-data.json` 输出估值历史与对数分解稿 `research/<D>-ic/valuation.md` 及可比表 `research/<D>-ic/comps.xlsx`；
-     - **支线核验**：四条支线取证完成后，多一次支线核验派发，核对各支线产物是否存在并计算哈希。
-   - **阶段 2（bull/bear 快速版，含叙事收敛）**：综合 A–D 支线产物与内部库/AlphaEngine 检索，按 `.agents/skills/dalton-bullbear/SKILL.md` 快速版方法输出 `research/<D>-ic/bullbear-quick.md`；**首次覆盖时的叙事收敛按该 skill 快速版流程第 1 步执行**（先列全市场叙事、删减到 2–3 个决定价值的驱动变量〔driver〕、每个驱动变量再往下挖一层观察指标与数据来源），收敛结果写入主要分歧、第 3 阶段的知识层 `debate` / `drivers` 草案，以及第 4 阶段的内部 12 问底稿与初次覆盖报告。
-   - **阶段 3（知识层初始化草案 + 写手成稿前正式写入并锁定赔率卡版本）**：若本次运行开始时盘上已有在途旧结构草稿（由启动时的 `草稿探测` 最后一条已完成记录的原文匹配判定），则跳过成稿前的本阶段与暂停点（改在成稿后抽取草案）。否则，从阶段 1–2 的支线材料与 `bullbear-quick.md` 抽取结构化知识层操作草案 `research/<D>-ic/knowledge-proposal.json`（`thesis` 含 `underwriting` 三情景赔率卡，机制或估值区间无法识别时按现有规则设 `house_view.stance="no_view"`、`underwriting` 置 `null`，不编三情景；字段写法照 `src/dalton/knowledge/schemas/thesis.schema.json` 与 `plugins/dalton/skills/dalton-knowledge/references/structured-write-example.md`；每条 `thesis.evidence` 必填结构化 `figures` 数组，且 `source.ref` 指向一手文件或 `prov`）。因工作流子智能体无 `knowledge_update` 工具，若盘上尚无第一行写有固定格式 `已保存 thesis 版本 N` 的 `research/<D>-ic/underwriting-summary.md`，工作流在此暂停并返回 `resume_hint`，主智能体按以下顺序执行：
+   工作流依次自动执行：四条支线取证与核验 → 多空快速版 → 知识层草案（暂停点）→ 初次覆盖报告成稿 → 审稿、修订与语言审查。各阶段细节见 `references/workflow-stages.md`。主智能体只处理下面三种停下的情况：
+   - **知识层草案写好后暂停（返回 `resume_hint`）**：工作流子智能体没有 `knowledge_update` 工具，由主智能体把 `research/<D>-ic/knowledge-proposal.json` 正式写入并锁定赔率卡版本，按以下顺序执行：
      1. **先正式写入依赖文档**：对 `knowledge-proposal.json` 中不依赖报告数字的 `agenda`、`debate`、`company`、`drivers`、`management` 先调用 `knowledge_update(..., dry_run=True)` 校验、通过后以 `dry_run=False` **正式写入**，确保 `thesis` 中 `trigger_refs`（如 `V-001`）与 `debate_ids` / `driver_ids` 等跨文档引用能通过数据库校验；
      2. **再对 `thesis` 先试写检查、通过后正式写入**：先调用 `knowledge_update(doc="thesis", ..., dry_run=True)` 校验（若第一行写着 `没有保存成功` 或 `不能写进正文`，必须先修正 `knowledge-proposal.json` 重试），通过后立即调用 `knowledge_update(doc="thesis", ..., dry_run=False)` **正式写入**数据库；
      3. **按固定格式写赔率摘要文件并续跑**：从 `knowledge_update(doc="thesis", ..., dry_run=False)` 返回中取出版本号 `N`，按固定格式写入 `research/<D>-ic/underwriting-summary.md`——第一行固定写 `已保存 thesis 版本 N`，摘要文件首行之后只贴正式保存后的赔率摘要，不要贴试写的返回；若 `house_view.stance == "no_view"` 且 `underwriting` 为空，第一行固定写 `已保存 thesis 版本 N；暂不表态，不计算赔率`。写完再用原参数加 `resume=<.progress.json 里的 run_id>` 续跑工作流。
-   - **阶段 4（一位写手完成内部 12 问底稿与初次覆盖报告成稿）**：
-     - **在途旧结构草稿**：若本次运行开始时盘上已有在途旧结构草稿，保留旧结构继续完善 `drafts/<D>-initial-coverage.md`，不补写 `research/<D>-ic/questions.md` 与 `research/<D>-ic/underwriting-summary.md`，返回 JSON 中 `underwriting_version` 固定填 `1`。
-     - **新结构成稿顺序与返回字段**：由一位写手先按 `references/screen-12q.md` 与 `templates/questions.md` 写出内部 12 问底稿 `research/<D>-ic/questions.md`（逐题回答 Q1–Q12 并标明归属章节），再直接采用 `research/<D>-ic/underwriting-summary.md` 中已锁定的赔率数字，按 `templates/initial-coverage.md` 与 `plugins/dalton/skills/dalton-conventions/references/writing.md` 一次写成初次覆盖报告 `drafts/<D>-initial-coverage.md`。返回 JSON 中将赔率摘要首行的版本号填入必填字段 `underwriting_version`，并在 `files` 中声明 `["drafts/<D>-initial-coverage.md", "research/<D>-ic/questions.md"]`（不声明 `underwriting-summary.md`，避免赔率摘要版本变化时整篇重跑初筛成稿；改赔率后的正文数字更新由修订步骤负责）。
-     - **正文结构要求**：第一个二级标题必须是 `## 摘要`（或 `## 一页摘要`、`## Summary`）。`## 摘要` 不用粗体标签列清单，表前用四到六段连续论证写清：第一段直接给出结论、方向、行动分类及收盘价、市值与流动性；随后几段依次讲清生意怎么赚钱、利润率为什么在这个水平、长期趋势和短期噪音怎么区分（哪些变量能持续跟踪、哪些短期波动不比市场多预判）、观察价/买点区间为什么由业务质量上限和相对同业估值上限决定；接着放紧凑三情景赔率表、赔率结论与决定行动的那一个关键条件（`no_view` 分支不推导观察价/买点区间，按上条省略赔率表与打平胜率，改写缺口、重启条件和复核日期；改判条件与确认/预警/证伪阈值只在 `## 研究议程与跟踪` 完整列一次，摘要不再展开清单）。其余章节覆盖 `## 公司与商业模式`、`## 业务质量初判`（写法见 `references/screen-12q.md` 第 3 条）、`## 核心投资逻辑与主要分歧`（每个分歧用两三段连贯的业务机制论证写到我们的判断为止，不再各写改判条件，不用“多方 / 空方 / 我们的判断”三段对称清单；单列 `### 交易角度` 小节；`### 核心投资支柱` 小节写每个支柱是什么、现在处于什么状态并指明对应哪条分歧，确认 / 预警 / 证伪阈值只在 `## 研究议程与跟踪` 完整列一次）、`## 估值与赔率`（写清观察价/买点区间的业务质量上限与相对估值上限依据，且正文退出倍数判断与赔率表一致；公司有可分拆的业务、大额净现金或投资时，补一个分部加总的核对来校验倍数法结论）、`## 风险`（只写前面分歧与三层保护中还没覆盖到的损失路径，含“若一年后亏损 30%，最可能怎么发生”的 2–3 条最强空方路径）、`## 管理层与资本配置`（管理层背景与指引风格初判、激励与持股、近一年内部人增减持、资本配置记录各一句，以及净现金、隐含资产与股东回报）、`## 研究议程与跟踪`（完整列一次改判条件、各支柱验证阈值与催化剂日历，保留文末英文一句话收尾），按需设 `## 附注`，文末为单一 `## 引用`。
-     - **正文文风与数字纪律**：正文严禁逐条列 Q1–Q12；同一组同业倍数比较全文只在一处完整展开；三情景的价格、倍数、回报统一用紧凑小表呈现（`no_view` 分支不适用）。写作前先读 `.agents/skills/dalton-conventions/references/writing.md` §1–§4 并按其执行（涵盖正文可读性、数字密度、`[假设]` 按句或按格豁免、数据缺口披露位置与跨章节去重规范）。
-   - **阶段 5（独立审稿、最多两轮修订复审、终审三轮封顶与终稿语言审查）**：
-     1. **首轮语言审查与独立审稿**：成稿先经第 1 轮 `check_language`，再由 `dalton-reviewer` 审阅 `questions.md` 重点题（Q1–Q5、Q7、Q8、Q12）及报告正文、估值分解、赔率一致性（`no_view` 分支不核对赔率数字，改核对缺口、重启条件和复核日期）与 `## 引用` 表（首轮须一次列全所有 `must_fix`〔必改项〕；后续轮次只核对上轮 `must_fix` 是否解决、只对新改动处提出新问题）。
-     2. **修订 → 复审循环（单次运行最多 2 轮，终审封顶 3 轮）**：审稿返回 `"revise"` 时执行修订并同步更新 `questions.md` 与 `knowledge-proposal.json`（在途旧稿豁免同步 `questions.md`），修订子任务在 `files` 中声明 `underwriting-summary.md` 并填写 `underwriting_version` 与 `needs_reunderwrite`：
-        - **无需改赔率**：改好后设 `needs_reunderwrite=false` 进入复审；若第 1 轮复审仍 `"revise"` 且无需改赔率，在同一次运行内直接做第 2 轮修订与复审，不交回主智能体；
-        - **需要改赔率（`needs_reunderwrite=true`）**：更新 `knowledge-proposal.json` 后立刻停在复审之前，主智能体按上述步骤正式保存新版 `thesis` 并更新 `underwriting-summary.md` 后用原参数加 `resume` 续跑。续跑走普通缓存重放：取证支线、估值取数与初筛成稿沿用缓存，由修订步骤按新摘要更新正文受赔率影响的数字与段落（设 `needs_reunderwrite=false` 与新 `underwriting_version`）后进入复审；
-        - **单次运行终审满 3 轮仍未 `pass`（交 PM 结束）**：第 3 轮仍未通过时，工作流将最后一轮 `must_fix` 写入 `research/<D>-ic/review-open-items.md` 并以交 PM（`handoff_to_pm=true`）结束；主智能体**不要再续跑**，直接读取该文件向用户报告剩余问题。
-     3. **笔记语言审查、第 2 轮正文语言审查与赔率版本复核**：进入第 3 轮（最后一次）审稿前先完成正文第 2 轮 `check_language`（让 `pass` 直接对应终稿，不触发第 4 轮审稿）；若在更早轮次已 `pass`，则在通过后跑一次支线与底稿笔记语言审查（已有同哈希 `round=2` 记录的文件自动跳过）与正文第 2 轮 `check_language`，再由 `赔率摘要复核` 核对最终稿 `underwriting_version` 与 `underwriting-summary.md` 首行版本一致；仅在通过后改了正文哈希且未达 3 轮上限时补一次 `终稿审稿`，随后执行产物核验。
+   - **修订需要改赔率（`needs_reunderwrite=true`）**：按上述步骤正式保存新版 `thesis`、更新 `underwriting-summary.md`，再用原参数加 `resume` 续跑。
+   - **出现 `research/<D>-ic/review-open-items.md`（`handoff_to_pm=true`）**：第 3 轮审稿仍未通过，**不要再续跑**，直接读取该文件向用户报告剩余问题。
 
 3. **Workflow 不可用时的手动降级路径**
-   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按上述阶段 1→5 的顺序手动执行（依次派发 `dalton-evidence` / `general-purpose` 子智能体或亲自执行）：
-     1. **阶段 1–3（取证、知识层正式落库与赔率摘要）**：完成阶段 1–2 取证后生成 `research/<D>-ic/knowledge-proposal.json`；先对 `agenda`、`debate`、`company`、`drivers`、`management` 调用 `knowledge_update(..., dry_run=True)` 校验、通过后以 `dry_run=False` 正式写入，再对 `thesis` 先 `dry_run=True` 校验、通过后以 `dry_run=False` 正式写入，按固定格式写入 `research/<D>-ic/underwriting-summary.md`（第一行固定写 `已保存 thesis 版本 N`，`house_view.stance="no_view"` 时写 `已保存 thesis 版本 N；暂不表态，不计算赔率`，首行之后只贴正式保存后的赔率摘要，不要贴试写的返回）。
-     2. **阶段 4 与第 1 轮语言审查**：完成 `research/<D>-ic/questions.md` 与 `drafts/<D>-initial-coverage.md` 成稿后，先按 `.agents/skills/dalton-conventions/references/writing.md` §3 通读全文完成跨章节去重，再调用 `check_language(draft_path="drafts/<D>-initial-coverage.md", round=1)` 并按 `<草稿>.language.md` 清单修改语言（只改语言表达，不动事实、数字、术语、引用编号与判断强度；完整细则见 `.agents/skills/dalton-language/SKILL.md`）。
-     3. **阶段 5 独立审稿与一轮修订**：每次派 `dalton-reviewer` 审稿均按三步执行——（1）先计算当前草稿的 sha256（`sha256sum drafts/<D>-initial-coverage.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕、`summary`、`items` 逐项覆盖 1–9 项检查、`must_fix`〔必改项〕、`nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-ic/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入 `draft_sha256` 字段。若首次审稿结论为 `"revise"`，执行一轮修订（若需改赔率输入，先把有变化的 `agenda`、`debate`、`company`、`drivers`、`management` 以 `dry_run=False` 正式写入，再对 `thesis` 先 `dry_run=True` 校验、后 `dry_run=False` 正式写入新版本，然后更新 `underwriting-summary.md` 与正文赔率数字；修订后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处），改稿后重新计算草稿哈希并派 `dalton-reviewer` 复审。
-     4. **笔记语言审查、第 2 轮正文语言审查与终稿审稿**：本次产出的其他给人读的 `.md` 笔记（`drafts/<D>-background.md`、`drafts/<D>-lenses.md` 及 `research/<D>-ic/` 下的 `industry.md`、`valuation.md`、`bullbear-quick.md`、`questions.md`）各审两轮 `check_language`（第 1 轮审完按清单改，第 2 轮复核，改过就再调一次 `round=2` 确认；`underwriting-summary.md`、`.json`/`.xlsx` 等机器文件、`bg_data/`、`data/`、`lenses_work/`、`model_dump/`、知识层渲染文件及 `.audit`/`.annotated`/`.language` 附属文件不审；完整细则见 `.agents/skills/dalton-language/SKILL.md`）。报告正文定稿后调用 `check_language(round=2)` 完成终稿语言修改，若草稿有改动则再调用一次 `check_language(round=2)` 复核，随后补一次终稿审稿（将结论为 `"pass"` 的 JSON 覆盖存入 `research/<D>-ic/review.json`；若第 2 轮语言审查未改动草稿且已有绑定当前哈希的 `"pass"` 记录则无需重审）。
-     5. **数字核验与完成检查**：调用 `check_draft(draft_path="drafts/<D>-initial-coverage.md")`，收尾调用 `dalton_check_done(workflow="initial-coverage", params={"ticker": "<TICKER>", "workspace_dir": "<当前工作区路径>", "as_of": "<D>", "manual": true})`（不传 `run_id`）。
+   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按 `references/workflow-stages.md`「手动执行」一节完成各阶段。
    - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 ---
 
 ## 三、知识层核对与收尾（Workflow 结束后主智能体必做）
 
-> 子智能体没有 `knowledge_update` 与 `knowledge_append_verdict` 工具。新结构运行中，`company`、`thesis`、`debate`、`drivers`、`management`、`agenda` 已在阶段 3 暂停点（及按需在修订阶段 `needs_reunderwrite=true` 暂停点）通过 `knowledge_update(..., dry_run=False)` 正式落库，`research/<D>-ic/underwriting-summary.md` 第一行已按固定格式记录 `已保存 thesis 版本 N`。Workflow 跑完后，主智能体核对数据库里的 `thesis` 最新有效版本与 `underwriting-summary.md` 第一行的版本号 `N` 一致（若修订阶段更新了其他非 `thesis` 文档或在途旧稿尚未落库，则按 `research/<D>-ic/knowledge-proposal.json` 补齐正式写入，但严禁在终稿审稿后再生成新的 `thesis` 版本以免与 `underwriting-summary.md` 版本号脱节）。
+> 子智能体没有 `knowledge_update` 与 `knowledge_append_verdict` 工具。新结构运行中，`company`、`thesis`、`debate`、`drivers`、`management`、`agenda` 已在阶段 3 暂停点（及按需在修订阶段 `needs_reunderwrite=true` 暂停点）通过 `knowledge_update(..., dry_run=False)` 正式落库，`research/<D>-ic/underwriting-summary.md` 第一行已按固定格式记录 `已保存 thesis 版本 N`。Workflow 跑完后，主智能体核对数据库里的 `thesis` 最新有效版本与 `underwriting-summary.md` 第一行的版本号 `N` 一致（若修订阶段更新了其他非 `thesis` 文档，则按 `research/<D>-ic/knowledge-proposal.json` 补齐正式写入，但严禁在终稿审稿后再生成新的 `thesis` 版本以免与 `underwriting-summary.md` 版本号脱节）。
 
 1. **知识层六个文档的字段与正式写入标准（阶段 3 暂停点及按需补齐时遵循，先 `dry_run=True` 确认，再 `dry_run=False` 正式提交）**
    - 对 `knowledge-proposal.json` 里的每个文档，先调用 `knowledge_update(..., dry_run=True)` 校验并预览 diff 与期望结构，全部通过后再以 `dry_run=False` 正式写入；新工作区文档尚不存在时传 `base_version=null` 并使用 `create` 操作；已有文档时使用 `insert` / `append` / `set`；报告与知识层数字按实际来源标注（见 `.agents/skills/dalton-conventions/references/model-standards.md`「本方数字与来源标注」）：
      - **`company`**：写入一句话业务判断、所属行业、是否周期股，并将 `coverage_stage` 设为 `"initial"`（自动同步工作区描述）。
-     - **`thesis`**：写入 3–5 条初始投资支柱（与报告「核心投资逻辑与主要分歧」节一致，每条含主张、当前证据，以及 `confirm` / `warn` / `break` 可观测阈值）；写入 `underwriting` 三情景赔率卡与三层保护（机制或估值区间无法识别时按现有规则设 `house_view.stance="no_view"`、`underwriting` 置 `null`，不编三情景；字段结构与写法照 `src/dalton/knowledge/schemas/thesis.schema.json` 与 `plugins/dalton/skills/dalton-knowledge/references/structured-write-example.md`，正式写入后将其返回的赔率摘要存入 `research/<D>-ic/underwriting-summary.md`）；写入首批 `evidence` 台账条目，**每条 `evidence` 必填 `figures` 数组**（每个事实数字一项，必填 `metric`〔中文或英文指标名〕、`value`、`unit`〔枚举值 `"USD"` / `"USD_mn"` / `"USD_bn"` / `"HKD"` / `"HKD_mn"` / `"HKD_bn"` / `"CNY"` / `"CNY_mn"` / `"CNY_bn"` / `"CNY_100mn"` / `"pct"` / `"bp"` / `"x"` / `"count"` / `"count_mn"` / `"per_share"` / `"other"`，百分比用 `"pct"`〕、`period`、`label`〔仅限 `"reported"` / `"company_guidance"` / `"consensus"` / `"estimate"` / `"assumption"` / `"research_judgement"`〕），且 **`source.ref` 必须指向一手文件或 `prov` 记录**（`kind="filing"` / `"provenance"` / `"model_cell"` / `"url"` 或 `research/` 下的支线原始文件，严禁指向本次初筛草稿 `drafts/<D>-initial-coverage.md`）；确保 `source.type` 与默认 `source.tier` 对应（`"filing"`=1、`"company_release"`=2、`"transcript"`=2、`"broker_report"`=3、`"consensus"`=3、`"official_data"`=4、`"expert"`=5、`"internal_note"`=5(3–5)、`"news"`=6、`"model"`=2–3 且须引用 `"model_cell"` 并禁标 tier 1；完整细则见 `.agents/skills/dalton-knowledge/SKILL.md` §3 第 4 条、§6）；写入 `house_view` 初值（`reason` ≥30 字）。`dalton_check_done` 完成检查对 `thesis` 只核对版本号，不比较任何时间或来源：读取 `underwriting-summary.md` 第一行的 `已保存 thesis 版本 N`，核对数据库里该工作区 `thesis` 最新的有效版本必须等于 `N`，且新结构下这个版本必须有 `underwriting`，或者 `house_view.stance="no_view"` 且 `underwriting` 为空（按数据库判断）。
+     - **`thesis`**：写入 3–5 条初始投资支柱（与报告「核心投资逻辑与主要分歧」节一致，每条含主张、当前证据，以及 `confirm` / `warn` / `break` 可观测阈值）；写入 `underwriting` 三情景赔率卡与三层保护（机制或估值区间无法识别时按现有规则设 `house_view.stance="no_view"`、`underwriting` 置 `null`，不编三情景；字段结构与写法照 `src/dalton/knowledge/schemas/thesis.schema.json` 与 `plugins/dalton/skills/dalton-knowledge/references/structured-write-example.md`，正式写入后将其返回的赔率摘要存入 `research/<D>-ic/underwriting-summary.md`）；写入首批 `evidence` 台账条目，每条 `evidence` 必填 `figures` 数组，`source.ref` 指向一手文件或 `prov`（不指向本次草稿）；字段、单位与标签枚举照 `.agents/skills/dalton-knowledge/SKILL.md` §3 第 4 条与 §6；写入 `house_view` 初值（`reason` ≥30 字）。`dalton_check_done` 完成检查对 `thesis` 只核对版本号，不比较任何时间或来源：读取 `underwriting-summary.md` 第一行的 `已保存 thesis 版本 N`，核对数据库里该工作区 `thesis` 最新的有效版本必须等于 `N`，且新结构下这个版本必须有 `underwriting`，或者 `house_view.stance="no_view"` 且 `underwriting` 为空（按数据库判断）。
      - **`debate`**：写入阶段 2 收敛并与报告「核心投资逻辑与主要分歧」节一致的 2–4 个核心多空分歧（分歧变量、Bull、Bear、最强反驳、我的判断、改判条件、来源）。
      - **`drivers`**：写入行业支线识别的长短期驱动变量、2–3 个可跟踪高频指标、宏观敏感度，以及估值支线的“历史上是 EPS 驱动还是倍数驱动”分解结论。
      - **`management`**：写入管理层背景、资本配置与指引风格的初步记录（显式标注“初筛记录，待后续深入研究核实过去 12 个季度的指引兑现记录”）。
@@ -9773,6 +9735,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 四、本 Skill 目录文件
 
+- `references/workflow-stages.md`：工作流各阶段细节，以及工作流关闭时的手动执行步骤。
 - `references/branch-industry.md`：阶段 1B 行业与竞争支线的 8 条取证与分析规则。
 - `references/branch-valuation-history.md`：阶段 1D 估值历史分解（`ln(P1/P0) = ln(EPS1/EPS0) + ln(PE1/PE0)`）与可比表规则。
 - `references/screen-12q.md`：初次覆盖内部 12 问底稿（Q1–Q12）答题标准与报告正文写作规则。
@@ -9965,8 +9928,6 @@ $$\ln\left(\frac{P_1}{P_0}\right) = \ln\left(\frac{\text{EPS}_1}{\text{EPS}_0}\r
 > **章节合并与审稿要求**：除第一个二级标题必须是摘要、文末 `## 引用` 独立成节外，其余章节允许根据公司特点在二级（`##`）或三级（`###`）标题下合理合并（如 `## 风险、管理层与资本配置`），由审稿人检查内容完整性与无重复展开。
 >
 > **先锁定赔率摘要再动笔成稿**：写手动笔前，主智能体已将知识层初稿正式落库，并把 `thesis` 第 `N` 版的赔率摘要写入 `research/<D>-ic/underwriting-summary.md`（第一行固定为 `已保存 thesis 版本 N`）。写手先完成 `research/<D>-ic/questions.md`（支持 `## Q1. …`、`## **Q1. …**`、`## 1. **Q1. …**` 等标题写法），再直接采用 `underwriting-summary.md` 的赔率数字写成 `drafts/<D>-initial-coverage.md`，不能自行重算另一套赔率（三者版本锁定与修订重算规则见下文「3. 赔率卡与 `thesis.underwriting`」）。
->
-> **旧结构在途运行兼容**：仅当本次运行开始时盘上已有在途旧结构草稿（以工作流启动时 `草稿探测.json` 最后一条已完成记录为准），工作流与完成检查才跳过成稿前知识层草案暂停点，并在修订、审稿与产物核验中豁免 `questions.md`、新章节结构及 `underwriting-summary.md` 要求；新启动的运行一律按新规则执行与核验。
 
 ### 2. 正文写作与数字纪律
 
@@ -10061,6 +10022,46 @@ $$\ln\left(\frac{P_1}{P_0}\right) = \ln\left(\frac{\text{EPS}_1}{\text{EPS}_0}\r
 - **主要证据来源**：主笔综合各支线材料缺口与空方最强论据。
 - **收尾 `## 引用` 节**：`questions.md` 与 `drafts/<D>-initial-coverage.md` 末尾均统一合并为一节 `## 引用`，每行一条同时写出核验目标前缀与可读来源说明（形如 `[引用1]: evidence:E-20261023-01 （法定财报｜Meta Platforms｜FY2025 10-K｜2026-02-01｜accession 0001326801-26-000012）` 或 `[引用3]: model:model/META-model-v01.xlsx!DCF!C12 （本方模型｜DCF 估值页核心假设）`）。
 
+--- FILE: dalton-initial-coverage/references/workflow-stages.md ---
+# 初次覆盖：工作流各阶段与手动执行
+
+工作流开启时各阶段由 `RunWorkflow` 执行，本文件供查阅；工作流关闭时主智能体按「手动执行」完成。
+
+## 各阶段
+
+`initial-coverage` workflow 按以下阶段自动推进（估值支线拆分为取数与写稿两步，取证结束后额外执行一次支线产物核验派发，并包含语言审查、审稿修订与终态产物核验等多次子智能体派发）：
+- **阶段 1（并行 4 支线取证 + 支线核验）**：
+  - **A 公司背景**：按 `.agents/skills/dalton-company-background/SKILL.md` 输出 `drafts/<D>-background.md`；
+  - **B 行业支线**：按 `references/branch-industry.md` 输出 `research/<D>-ic/industry.md`；
+  - **C 财务镜头**：按 `.agents/skills/dalton-financial-lenses/SKILL.md` 输出 `research/<D>-ic/lenses.json` 与 `drafts/<D>-lenses.md`；
+  - **D 估值历史与可比（拆成取数 + 写稿两步派发）**：取数阶段先按 `references/branch-valuation-history.md` 与 `.agents/skills/dalton-comps-analysis/SKILL.md` 拉取估值历史与可比原始数据，仅写入 `research/<D>-ic/valuation-data.json`（不写正式稿、不建 xlsx）；写稿阶段再基于 `valuation-data.json` 输出估值历史与对数分解稿 `research/<D>-ic/valuation.md` 及可比表 `research/<D>-ic/comps.xlsx`；
+  - **支线核验**：四条支线取证完成后，多一次支线核验派发，核对各支线产物是否存在并计算哈希。
+- **阶段 2（bull/bear 快速版，含叙事收敛）**：综合 A–D 支线产物与内部库/AlphaEngine 检索，按 `.agents/skills/dalton-bullbear/SKILL.md` 快速版方法输出 `research/<D>-ic/bullbear-quick.md`；**首次覆盖时的叙事收敛按该 skill 快速版流程第 1 步执行**（先列全市场叙事、删减到 2–3 个决定价值的驱动变量〔driver〕、每个驱动变量再往下挖一层观察指标与数据来源），收敛结果写入主要分歧、第 3 阶段的知识层 `debate` / `drivers` 草案，以及第 4 阶段的内部 12 问底稿与初次覆盖报告。
+- **阶段 3（知识层初始化草案 + 写手成稿前正式写入并锁定赔率卡版本）**：从阶段 1–2 的支线材料与 `bullbear-quick.md` 抽取结构化知识层操作草案 `research/<D>-ic/knowledge-proposal.json`（`thesis` 含 `underwriting` 三情景赔率卡，机制或估值区间无法识别时按现有规则设 `house_view.stance="no_view"`、`underwriting` 置 `null`，不编三情景；字段写法照 `src/dalton/knowledge/schemas/thesis.schema.json` 与 `plugins/dalton/skills/dalton-knowledge/references/structured-write-example.md`；每条 `thesis.evidence` 必填结构化 `figures` 数组，且 `source.ref` 指向一手文件或 `prov`）。因工作流子智能体无 `knowledge_update` 工具，若盘上尚无第一行写有固定格式 `已保存 thesis 版本 N` 的 `research/<D>-ic/underwriting-summary.md`，工作流在此暂停并返回 `resume_hint`，主智能体按以下顺序执行：
+  1. **先正式写入依赖文档**：对 `knowledge-proposal.json` 中不依赖报告数字的 `agenda`、`debate`、`company`、`drivers`、`management` 先调用 `knowledge_update(..., dry_run=True)` 校验、通过后以 `dry_run=False` **正式写入**，确保 `thesis` 中 `trigger_refs`（如 `V-001`）与 `debate_ids` / `driver_ids` 等跨文档引用能通过数据库校验；
+  2. **再对 `thesis` 先试写检查、通过后正式写入**：先调用 `knowledge_update(doc="thesis", ..., dry_run=True)` 校验（若第一行写着 `没有保存成功` 或 `不能写进正文`，必须先修正 `knowledge-proposal.json` 重试），通过后立即调用 `knowledge_update(doc="thesis", ..., dry_run=False)` **正式写入**数据库；
+  3. **按固定格式写赔率摘要文件并续跑**：从 `knowledge_update(doc="thesis", ..., dry_run=False)` 返回中取出版本号 `N`，按固定格式写入 `research/<D>-ic/underwriting-summary.md`——第一行固定写 `已保存 thesis 版本 N`，摘要文件首行之后只贴正式保存后的赔率摘要，不要贴试写的返回；若 `house_view.stance == "no_view"` 且 `underwriting` 为空，第一行固定写 `已保存 thesis 版本 N；暂不表态，不计算赔率`。写完再用原参数加 `resume=<.progress.json 里的 run_id>` 续跑工作流。
+- **阶段 4（一位写手完成内部 12 问底稿与初次覆盖报告成稿）**：
+  - **新结构成稿顺序与返回字段**：由一位写手先按 `references/screen-12q.md` 与 `templates/questions.md` 写出内部 12 问底稿 `research/<D>-ic/questions.md`（逐题回答 Q1–Q12 并标明归属章节），再直接采用 `research/<D>-ic/underwriting-summary.md` 中已锁定的赔率数字，按 `templates/initial-coverage.md` 与 `plugins/dalton/skills/dalton-conventions/references/writing.md` 一次写成初次覆盖报告 `drafts/<D>-initial-coverage.md`。返回 JSON 中将赔率摘要首行的版本号填入必填字段 `underwriting_version`，并在 `files` 中声明 `["drafts/<D>-initial-coverage.md", "research/<D>-ic/questions.md"]`（不声明 `underwriting-summary.md`，避免赔率摘要版本变化时整篇重跑初筛成稿；改赔率后的正文数字更新由修订步骤负责）。
+  - **正文结构要求**：第一个二级标题必须是 `## 摘要`（或 `## 一页摘要`、`## Summary`）。`## 摘要` 不用粗体标签列清单，表前用四到六段连续论证写清：第一段直接给出结论、方向、行动分类及收盘价、市值与流动性；随后几段依次讲清生意怎么赚钱、利润率为什么在这个水平、长期趋势和短期噪音怎么区分（哪些变量能持续跟踪、哪些短期波动不比市场多预判）、观察价/买点区间为什么由业务质量上限和相对同业估值上限决定；接着放紧凑三情景赔率表、赔率结论与决定行动的那一个关键条件（`no_view` 分支不推导观察价/买点区间，按上条省略赔率表与打平胜率，改写缺口、重启条件和复核日期；改判条件与确认/预警/证伪阈值只在 `## 研究议程与跟踪` 完整列一次，摘要不再展开清单）。其余章节覆盖 `## 公司与商业模式`、`## 业务质量初判`（写法见 `references/screen-12q.md` 第 3 条）、`## 核心投资逻辑与主要分歧`（每个分歧用两三段连贯的业务机制论证写到我们的判断为止，不再各写改判条件，不用“多方 / 空方 / 我们的判断”三段对称清单；单列 `### 交易角度` 小节；`### 核心投资支柱` 小节写每个支柱是什么、现在处于什么状态并指明对应哪条分歧，确认 / 预警 / 证伪阈值只在 `## 研究议程与跟踪` 完整列一次）、`## 估值与赔率`（写清观察价/买点区间的业务质量上限与相对估值上限依据，且正文退出倍数判断与赔率表一致；公司有可分拆的业务、大额净现金或投资时，补一个分部加总的核对来校验倍数法结论）、`## 风险`（只写前面分歧与三层保护中还没覆盖到的损失路径，含“若一年后亏损 30%，最可能怎么发生”的 2–3 条最强空方路径）、`## 管理层与资本配置`（管理层背景与指引风格初判、激励与持股、近一年内部人增减持、资本配置记录各一句，以及净现金、隐含资产与股东回报）、`## 研究议程与跟踪`（完整列一次改判条件、各支柱验证阈值与催化剂日历，保留文末英文一句话收尾），按需设 `## 附注`，文末为单一 `## 引用`。
+  - **正文文风与数字纪律**：正文严禁逐条列 Q1–Q12；同一组同业倍数比较全文只在一处完整展开；三情景的价格、倍数、回报统一用紧凑小表呈现（`no_view` 分支不适用）。写作前先读 `.agents/skills/dalton-conventions/references/writing.md` §1–§4 并按其执行（涵盖正文可读性、数字密度、`[假设]` 按句或按格豁免、数据缺口披露位置与跨章节去重规范）。
+- **阶段 5（独立审稿、最多两轮修订复审、终审三轮封顶与终稿语言审查）**：
+  1. **首轮语言审查与独立审稿**：成稿先经第 1 轮 `check_language`，再由 `dalton-reviewer` 审阅 `questions.md` 重点题（Q1–Q5、Q7、Q8、Q12）及报告正文、估值分解、赔率一致性（`no_view` 分支不核对赔率数字，改核对缺口、重启条件和复核日期）与 `## 引用` 表（首轮须一次列全所有 `must_fix`〔必改项〕；后续轮次只核对上轮 `must_fix` 是否解决、只对新改动处提出新问题）。
+  2. **修订 → 复审循环（单次运行最多 2 轮，终审封顶 3 轮）**：审稿返回 `"revise"` 时执行修订并同步更新 `questions.md` 与 `knowledge-proposal.json`，修订子任务在 `files` 中声明 `underwriting-summary.md` 并填写 `underwriting_version` 与 `needs_reunderwrite`：
+     - **无需改赔率**：改好后设 `needs_reunderwrite=false` 进入复审；若第 1 轮复审仍 `"revise"` 且无需改赔率，在同一次运行内直接做第 2 轮修订与复审，不交回主智能体；
+     - **需要改赔率（`needs_reunderwrite=true`）**：更新 `knowledge-proposal.json` 后立刻停在复审之前，主智能体按上述步骤正式保存新版 `thesis` 并更新 `underwriting-summary.md` 后用原参数加 `resume` 续跑。续跑走普通缓存重放：取证支线、估值取数与初筛成稿沿用缓存，由修订步骤按新摘要更新正文受赔率影响的数字与段落（设 `needs_reunderwrite=false` 与新 `underwriting_version`）后进入复审；
+     - **单次运行终审满 3 轮仍未 `pass`（交 PM 结束）**：第 3 轮仍未通过时，工作流将最后一轮 `must_fix` 写入 `research/<D>-ic/review-open-items.md` 并以交 PM（`handoff_to_pm=true`）结束；主智能体**不要再续跑**，直接读取该文件向用户报告剩余问题。
+  3. **笔记语言审查、第 2 轮正文语言审查与赔率版本复核**：进入第 3 轮（最后一次）审稿前先完成正文第 2 轮 `check_language`（让 `pass` 直接对应终稿，不触发第 4 轮审稿）；若在更早轮次已 `pass`，则在通过后跑一次支线与底稿笔记语言审查（已有同哈希 `round=2` 记录的文件自动跳过）与正文第 2 轮 `check_language`，再由 `赔率摘要复核` 核对最终稿 `underwriting_version` 与 `underwriting-summary.md` 首行版本一致；仅在通过后改了正文哈希且未达 3 轮上限时补一次 `终稿审稿`，随后执行产物核验。
+
+## 手动执行（`workflow.enabled` 已关闭）
+
+主智能体按上述阶段 1→5 的顺序手动执行（依次派发 `dalton-evidence` / `general-purpose` 子智能体或亲自执行）：
+  1. **阶段 1–3（取证、知识层正式落库与赔率摘要）**：完成阶段 1–2 取证后生成 `research/<D>-ic/knowledge-proposal.json`；先对 `agenda`、`debate`、`company`、`drivers`、`management` 调用 `knowledge_update(..., dry_run=True)` 校验、通过后以 `dry_run=False` 正式写入，再对 `thesis` 先 `dry_run=True` 校验、通过后以 `dry_run=False` 正式写入，按固定格式写入 `research/<D>-ic/underwriting-summary.md`（第一行固定写 `已保存 thesis 版本 N`，`house_view.stance="no_view"` 时写 `已保存 thesis 版本 N；暂不表态，不计算赔率`，首行之后只贴正式保存后的赔率摘要，不要贴试写的返回）。
+  2. **阶段 4 与第 1 轮语言审查**：完成 `research/<D>-ic/questions.md` 与 `drafts/<D>-initial-coverage.md` 成稿后，先按 `.agents/skills/dalton-conventions/references/writing.md` §3 通读全文完成跨章节去重，再调用 `check_language(draft_path="drafts/<D>-initial-coverage.md", round=1)` 并按 `<草稿>.language.md` 清单修改语言（只改语言表达，不动事实、数字、术语、引用编号与判断强度；完整细则见 `.agents/skills/dalton-language/SKILL.md`）。
+  3. **阶段 5 独立审稿与一轮修订**：每次派 `dalton-reviewer` 审稿均按三步执行——（1）先计算当前草稿的 sha256（`sha256sum drafts/<D>-initial-coverage.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕、`summary`、`items` 逐项覆盖 1–9 项检查、`must_fix`〔必改项〕、`nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-ic/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入 `draft_sha256` 字段。若首次审稿结论为 `"revise"`，执行一轮修订（若需改赔率输入，先把有变化的 `agenda`、`debate`、`company`、`drivers`、`management` 以 `dry_run=False` 正式写入，再对 `thesis` 先 `dry_run=True` 校验、后 `dry_run=False` 正式写入新版本，然后更新 `underwriting-summary.md` 与正文赔率数字；修订后通读全文，同一缺口、同一限定、同一改判条件只保留最合适的一处），改稿后重新计算草稿哈希并派 `dalton-reviewer` 复审。
+  4. **笔记语言审查、第 2 轮正文语言审查与终稿审稿**：本次产出的其他给人读的 `.md` 笔记（`drafts/<D>-background.md`、`drafts/<D>-lenses.md` 及 `research/<D>-ic/` 下的 `industry.md`、`valuation.md`、`bullbear-quick.md`、`questions.md`）各审两轮 `check_language`（第 1 轮审完按清单改，第 2 轮复核，改过就再调一次 `round=2` 确认；`underwriting-summary.md`、`.json`/`.xlsx` 等机器文件、`bg_data/`、`data/`、`lenses_work/`、`model_dump/`、知识层渲染文件及 `.audit`/`.annotated`/`.language` 附属文件不审；完整细则见 `.agents/skills/dalton-language/SKILL.md`）。报告正文定稿后调用 `check_language(round=2)` 完成终稿语言修改，若草稿有改动则再调用一次 `check_language(round=2)` 复核，随后补一次终稿审稿（将结论为 `"pass"` 的 JSON 覆盖存入 `research/<D>-ic/review.json`；若第 2 轮语言审查未改动草稿且已有绑定当前哈希的 `"pass"` 记录则无需重审）。
+  5. **数字核验与完成检查**：调用 `check_draft(draft_path="drafts/<D>-initial-coverage.md")`，收尾调用 `dalton_check_done(workflow="initial-coverage", params={"ticker": "<TICKER>", "workspace_dir": "<当前工作区路径>", "as_of": "<D>", "manual": true})`（不传 `run_id`）。
+
 
 ===== SKILL: dalton-knowledge =====
 --- FILE: dalton-knowledge/SKILL.md ---
@@ -10112,14 +10113,14 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - **关联议程**：写入模型共用假设的待复核问题时，`agenda.open_questions[].origin` 填 `model`（拥有方模型改版后，本模型复核是否继续采用）。
 - **`prior_forecast_check`**：业绩更新时的事后对账，核对上一版模型对刚披露期间的预测与实际值，结构为 `{period, prior_version, items[]}`（三项均必填，`prior_version` 填上一版本的 id，如 v1）。`items[]` 每项必填 `name`、`forecast`（上一版预测）、`actual`；按需填写 `consensus`（财报前一致预期）、`unit`，以及 `closer`（位置 `models.versions[].prior_forecast_check.items[].closer`）：`house` 表示本方模型更接近实际，`consensus` 表示一致预期更接近，`tie` 表示一样接近。
 
-## 1b. 行业工作区（sector profile，P1）
+## 1b. 行业工作区（sector profile）
 
 启用 `colleague_sharing` 的部署向内部成员和管理员开放覆盖单元；工作区绑定了 **active 的 sector 覆盖单元**时，知识层切换为**行业 profile**，否则一律按公司处理（§1 的公司文件地图）。判定特征：`knowledge_read(doc="sector")` 可读，写 `management`/`company` 会被工具拒绝并说明"行业覆盖单元（sector profile）"。
 
 | 路径 | 角色 | 与公司的差异 |
 |---|---|---|
 | `sector.md` / `data/sector.json` | 单元画像：定义、研究边界、地区/市场范围、产业链、wiki 标识、研究时区、覆盖阶段、**成员公司清单** | 替代 `company.json`；字段速查见 `.agents/skills/dalton-init-sector/references/sector-fields.md` |
-| `thesis.md` / `data/thesis.json` | 行业核心假设、周期位置、预期差、确认/证伪阈值、只追加证据台账 | 结构与不变量同公司；**不强制公司目标价等公司专属字段**（`house_view.target` 不写，首期不做行业 House View） |
+| `thesis.md` / `data/thesis.json` | 行业核心假设、周期位置、预期差、确认/证伪阈值、只追加证据台账 | 结构与不变量同公司；**不强制公司目标价等公司专属字段**（`house_view.target` 不写，行业层没有目标价） |
 | `drivers.md` / `data/drivers.json` | 行业供需/量价/产能/资本开支驱动与指标读数 | 行业指标看板从 drivers 生成，不另建指标账本 |
 | `debate` / `lessons` / `agenda` / `models` / `verdicts.md` | 同公司 | 行业议程用宏观/政策/数据发布语义；结论沿用五词结论 |
 | ~~`management.md` / `data/management.json`~~ | 公司专属，**行业工作区不创建**（调用即被拒） | — |
@@ -10127,12 +10128,12 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 成员清单维护规则：
 
-- **唯一权威来源是 `data/sector.json` 的 `members`**（P2 的行业—公司关联表 `dalton_sector_members` 是它在同一事务内的查询投影）；不要在别处另抄一份名单。
+- **唯一权威来源是 `data/sector.json` 的 `members`**（行业—公司关联表 `dalton_sector_members` 是它在同一事务内的查询投影）；不要在别处另抄一份名单。
 - 成员只登记 `name`（必填）、可选 `ticker` / `unit_id` / `note` / `scope`（关联范围，如"只计 AI 加速卡收入"）/ `reason`（为什么关联）/ `valid_until`（有效期）与 `workspace_created`；**登记成员不自动创建公司工作区**——由 Home 决定是否建，建好后把该成员 `workspace_created` 改为 true。一家公司可以出现在多个行业的成员清单里（各关系可标不同 scope），但公司知识和自动化只有一套。
 - **不得给行业编 ticker**：`ticker` 只用于确有证券代码的成员公司；行业单元本身永远没有 ticker，也不会被证券类跟踪/探针当成公司（身份由覆盖单元注册表决定，不是名字）。
 - 初始化一个行业工作区用 `.agents/skills/dalton-init-sector/`。
 
-### 跨知识引用（行业层 P2，可选字段）
+### 跨知识引用（可选字段）
 
 `thesis` 的支柱和证据条目可带 `knowledge_refs` 数组，每项指向另一覆盖单元/工作区某个知识版本里的条目：`{unit_id?, workspace_id, doc_key, version_no, entry_id, relation}`，`relation` ∈ `supports` / `contradicts` / `assumes` / `derived_from`（目标未登记覆盖单元时省略 `unit_id`）。引用是带版本的稳定锚点：被引方后续改版不改动已写的引用。规则：
 
@@ -10167,7 +10168,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 4. `knowledge_update` 操作语言（Ops）示例
 
-调用前先调用 `knowledge_read(doc=...)`，取返回的 `latest_version_no` 作为 `base_version`（返回 `null`＝库里没有该文档，就传 `null`）；**不猜、不复用旧值，也不要去读 `data/<doc>.json` 找版本号（那个文件里没有版本号）**。对于 `thesis`（含 `underwriting` 赔率卡）或批量更新草案，**必须先传 `dry_run=True` 查看赔率计算摘要与校验结果**（不保存版本、不渲染文件；当 `doc="thesis"` 且含 `underwriting` 时，工具会直接返回赔率计算摘要，含三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期；`knowledge_read(doc="thesis")` 也会在 `underwriting_summary` 字段返回同一份摘要），核对 `breakeven_verdict` 与 `conviction` 上限无误后再传 `dry_run=False` 正式提交。注意：**一旦往 `thesis` 写任何一个 v2 字段（`market_view`、`underwriting` 或 `house_view` 的 `actionability` / `horizon_months` / `binding_constraint` / `flip_conditions`），整份 `thesis` 就会按 v2 规则校验，必须把 `market_view`、`house_view`、`underwriting` 的必填字段一次写齐**；完整字段路径、枚举值与过检 JSON 样例统一见 `references/structured-write-example.md`。**不要用"试一次看报什么错"来探测 schema**（2026-10-30 复盘：NOW 给 `lessons` 根级多传 `as_of` 被拒、GOOGL 直接改 append-only 记录后又猜版本号、DASH 一次 16 条校验错误）：每个 doc 的根级字段是封闭集合（`additionalProperties=false`），校验错误里的 `Expected structure` 就是 schema，按它改，不要换字段名再猜；只追加的记录（如 `thesis.evidence`）不能原地修改，更正走 `append` + `supersedes`。所有列表元素按 `id` 寻址；新增元素省略 `id` 时由服务端自动分配（如 `P1`、`E-20261018-01`、`D1`、`K1`、`G-001`、`L-001`、`Q-001`、`V-001`）。
+调用前先调用 `knowledge_read(doc=...)`，取返回的 `latest_version_no` 作为 `base_version`（返回 `null`＝库里没有该文档，就传 `null`）；**不猜、不复用旧值，也不要去读 `data/<doc>.json` 找版本号（那个文件里没有版本号）**。对于 `thesis`（含 `underwriting` 赔率卡）或批量更新草案，**必须先传 `dry_run=True` 查看赔率计算摘要与校验结果**（不保存版本、不渲染文件；当 `doc="thesis"` 且含 `underwriting` 时，工具会直接返回赔率计算摘要，含三情景价格区间、达标终值、两行测试权重所需概率、全部权重组合是否都过最低回报要求、最不利情景相对基准股价的不利变动幅度、估值倍数变动占目标回报比例与基准股价是否过期；`knowledge_read(doc="thesis")` 也会在 `underwriting_summary` 字段返回同一份摘要），核对 `breakeven_verdict` 与 `conviction` 上限无误后再传 `dry_run=False` 正式提交。注意：**一旦往 `thesis` 写任何一个 v2 字段（`market_view`、`underwriting` 或 `house_view` 的 `actionability` / `horizon_months` / `binding_constraint` / `flip_conditions`），整份 `thesis` 就会按 v2 规则校验，必须把 `market_view`、`house_view`、`underwriting` 的必填字段一次写齐**；完整字段路径、枚举值与过检 JSON 样例统一见 `references/structured-write-example.md`。**不要用"试一次看报什么错"来探测 schema**：每个 doc 的根级字段是封闭集合（`additionalProperties=false`），校验错误里的 `Expected structure` 就是 schema，按它改，不要换字段名再猜；只追加的记录（如 `thesis.evidence`）不能原地修改，更正走 `append` + `supersedes`。所有列表元素按 `id` 寻址；新增元素省略 `id` 时由服务端自动分配（如 `P1`、`E-20261018-01`、`D1`、`K1`、`G-001`、`L-001`、`Q-001`、`V-001`）。
 
 ```json
 [
@@ -10929,7 +10930,7 @@ profile_scope: platform
 - （`translationese`）英文直译腔：照搬英文结构或动词、在中文里不自然的说法——"3Q 打印"（print，应为"3Q 财报 / 3Q 数据"）、"落地在 X"（landed at，应为"为 X / 达到 X"）、"指引的上修"（应为"上调指引"）、"beat 了预期 / miss 了预期"（应为"超出预期 / 不及预期"）、"这对于……来说是一个积极的信号"（直接说影响）、滥用的"在……的基础上 / 基于……"套嵌与名词化堆叠（"进行了……的提升"）。**不算问题**：Dalton 约定保留的英文术语本身（capex、backlog、TPU、EPS、guidance、bull/bear、beat/miss 作术语使用等）——要标的是句子结构和动词的直译，不是术语。
 - （`internal_identifier`）用户可见文字里出现应当隐藏的内部标识：知识层编号（如 `P1`、`D1`、`T25`、`V-013`、`E-...`）、工具名、函数或脚本名、机器字段、枚举值、任务或线程编号、内部文件路径与知识文件名、模型单元格坐标、知识文件版本号、原始错误码或报错原文、思考过程或自我审查记录。进度消息、任务卡标题、最终回复、报告、推送和外部渠道正文都属用户可见文字。建议改成具体内容和自然语言状态；失败时写明失败的操作、实际影响和可执行的处理方式。**不算问题**：用户明确要求的技术细节、代码、命令或内部标识；交付链接目标和规定引用格式（`## 引用`、`## 来源`）里核查来源所必需的路径、核验前缀与文档编号；报告内部给读者看的章节序号（如“Debate 1：……”）；专业术语及所引原文。
 
-这些之外，默认不是问题。注意：`check_language` 工具每次只看一节，跨章节重复由写稿人在成稿和每次修订时通读全文处理（同一缺口、同一限定、同一改判条件全文只保留最合适的一处；单节内发现不影响结论的缺口或口径说明时，建议报告移到 `## 附注`、推送稿没有附注则移到 `## 来源`）。判断能否删除时，以具体词语或分句承担的作用为准，不把整个开场、宣传句、邀请或结束语归为套话：只要其中还在交代事物、背景、定位、评价、条件或行动，就保留这些内容及其修饰；抽象、缺数据和宣传口气都不构成删除许可。修饰词不能仅因像渲染而报问题。词语、句式、列表或对比结构本身不构成错误，不能按命中次数替换，“否定词数量下降”也不是通过标准。没有明确问题就直说"无问题"，不为凑条数挑错。
+这些之外，默认不是问题。注意：`check_language` 工具每次只看一节，跨章节重复由写稿人在成稿和每次修订时通读全文处理（同一缺口、同一限定、同一改判条件全文只保留最合适的一处）。判断能否删除时，以具体词语或分句承担的作用为准，不把整个开场、宣传句、邀请或结束语归为套话：只要其中还在交代事物、背景、定位、评价、条件或行动，就保留这些内容及其修饰；抽象、缺数据和宣传口气都不构成删除许可。修饰词不能仅因像渲染而报问题。词语、句式、列表或对比结构本身不构成错误，不能按命中次数替换。没有明确问题就直说"无问题"，不为凑条数挑错。
 
 ## 投研写作豁免（这些不是问题，不得建议修改）
 
@@ -11824,7 +11825,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 4. **本轮范围检查与最多两轮修改回路**：
    - 运行 `python3 .agents/skills/dalton-model/scripts/model_check.py check --workspace . --ticker <TICKER> --research-dir <R> --candidate <当前候选路径> --baseline <起点模型> --fingerprint <fingerprint.json> --coord-map <R>/model_dump/coord_map.json --workflow company-model --mode <build|update> --fix-round <0|1|2>`，在免语言审查目录 `<R>/model_dump/` 输出 `model-check.md`、`model-review-pack.md`、`model-verification.json` 与（存在未决项时）`remaining-issues.md`：
      - **基线参数**：新建模型尚无起点原模型时，省略 `--baseline` 与 `--fingerprint`（按全量新模型检查）；有起点原模型时，首查与各轮复查的 `--baseline` 与 `--fingerprint` 始终指向本轮开始前的起点原模型及其初次指纹（定点修改时生成的 `<TICKER>-fix<N>-fingerprint.json` 仅供 `model_edit.py apply --in-place` 使用）。
-     - **从多公司整本拆出单家**：在 `model_check.py check` 的首查与各轮复查命令末尾均补充 `--extract-single`（目标即 `--ticker`，复查保持与首查同一组参数），归属其他公司的被移除工作表汇总为一条说明，保留工作表照常检查；目标公司工作表与共享工作表被移除时照常按缺失工作表报告。
+     - **从多公司整本拆出单家**：首查与各轮复查都带 `--extract-single`（见第一节）；目标公司工作表或共享工作表被移除时仍按缺失工作表报告。
    - 检查只对本轮改动单元格、转实际值列、新增期间列与预测区做判定，结果分为「本轮可修 / 基线遗留 / 缺证据 / 不适用」四类，仅「本轮可修」交回建模方定点修改，最多两轮。定点修改必须以当前候选为基础应用增量（切勿把增量计划重新应用到起点原模型）：
      1) 对当前候选重提指纹：`python3 .agents/skills/dalton-model/scripts/model_fingerprint.py <当前候选路径> --ticker <TICKER> --out <R>/model_dump/<TICKER>-fix<N>-fingerprint.json`；
      2) 以当前候选同时作为 `--baseline` 与 `--out` 执行增量修改：`python3 .agents/skills/dalton-model/scripts/model_edit.py apply --baseline <当前候选路径> --ticker <TICKER> --plan <fix_plan.json> --out <当前候选路径> --in-place --workspace-dir . --fingerprint <R>/model_dump/<TICKER>-fix<N>-fingerprint.json --prior-coord-map <R>/model_dump/coord_map.json --coord-map-out <R>/model_dump/coord_map.json --expected-baseline-sha256 <当前候选64位SHA-256> --mode <build|update>`；
@@ -11841,7 +11842,6 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - **已有工作流运行的续做路径（本线程存在工作流运行记录，`<R>/.progress.json` 记有 `run_id`）**：
   - 优先用 `RunWorkflow(..., resume="<run_id>")` 续跑至 `completed`；续跑会生成新的已完成运行，收尾传入该已完成运行的 `run_id` 调用 `dalton_check_done`（不加 `"manual": true`）。
   - 若该工作流运行已在本线程终止（`failed` / `cancelled` / `timed_out`）且无法续跑、改由主智能体手动补跑脚本与账本：执行 `model_check.py check` 或 `write-ledger` 时以该已终止运行的 `run_id` 为准（可显式传 `--run-id`，脚本亦优先读取当前 `<R>/.progress.json`），收尾调用 `dalton_check_done` 时**同时传 `run_id="<该已终止运行的 run_id>"` 与 `params` 中的 `"manual": true`**，由核对器核实该 `run_id` 属本线程已终止的同名工作流并核验全部产物。
-- 若 `workflow.enabled` 开启但工具列表暂未出现 `RunWorkflow`，先用 Read 工具读取 `.agents/skills/run-workflow/SKILL.md` 后重试。
 - 生成候选文件后，先对候选运行一次 `python3 .agents/skills/dalton-model/scripts/model_style.py fix-view <候选文件> --ticker <TICKER> --coord-map <R>/model_dump/coord_map.json --in-place`（或用 `--out <新候选路径>` 输出后以它继续），再执行首次检查。
 
 ### 运行开头看模型是否落后
@@ -11915,7 +11915,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **纯手动路径（工作流关闭且本线程未启动过工作流运行）**：不传 `run_id`，在 `params` 中加 `"manual": true`。
    - `<R>/model_dump/` 下的机器报告免语言审查，核对器直接按终态账本核验模型可读性、哈希与阶段证据。
 3. **回复用户的固定顺序**：
-   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」；回报里不写「独立审查通过」这类说法。**
+   - **存在 `<R>/model_dump/remaining-issues.md` 时，在回复最顶部原样贴出其中的摘要段；只有账本 `final_status == pass` 时，回复里才写「全部通过」「无冲突」。**
    - **模型文件链接 + 约 10 行关键数字变更摘要**（基于最新模型与 `consensus-diff.json`）：新版本路径与基线哈希前 8 位、核心指标新旧版本与一致预期对比简表、本轮调整的关键驱动假设及每项明显差异的一句理由。本轮使用自动填充时，在此处加 2–3 行：写明自动填充的期间、写入格数（其中多少格由累计数差分得出）、填充报告 `<R>/model_dump/actuals-fill-report.md` 路径，并列出待定清单（最多列 20 条，其余给出总条数与填充报告路径，覆盖待确认映射、失效映射、口径变化、与模型现有值不同或币种不同的行）供分析师查阅，直接列出并继续交付（分析师后续可直接回复说明或修改 `data/actuals/<TICKER>/mapping.json`，固定手工填的行可将 `status` 设为 `skip`）；未使用自动填充时简写一句原因。
    - **折叠附于回复末尾的检查报告摘要**：四类问题统计表、复算引擎说明（注明单引擎复算）与扩展条件格式变动提示（如有）。
 
@@ -12744,7 +12744,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 ## 5. Home（研究总监）路由规则
 
 当投资经理在 **Home 工作区**向研究总监提问时：
-1. **单公司已有结论查询**：直接只读读取 `../<TICKER>/` 下的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md` 作答，说明依据哪一天更新的既有研究，必要时给出报告链接。知识文件名、知识文件版本号和模型单元格位置不在正文出现，仅用于知识层写入及文末 ## 引用。
+1. **单公司已有结论查询**：直接只读读取 `../<TICKER>/` 下的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md` 作答，说明依据哪一天更新的既有研究，必要时给出报告链接。
 2. **跨公司横向对比 / 组合层面提问**：先调用 `dalton_coverage_board` 获取全覆盖面板，再按需读取相关公司的知识层文件做横向对比表。
 3. **需要单公司新分析或更新知识层**：先基于现有知识层给出初步回答，随后调用 `delegate_to_analyst` 将深挖任务或知识层修改提案派发给对应 `<TICKER>` 分析师工作区，并在【下一步】中告知投资经理已交办。
 4. **投资经理下达研究优先级变更**：调用 `dalton_agenda_note` 写入对应公司的议程。
@@ -12885,7 +12885,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 - 生成数字核验报告 `drafts/<slug>.audit.md`，按「已核实 / 冲突 / 未核实 / 不需核实」统计，按行号列出未核实与冲突数字及原因分类：`unverified`（未核实，无来源）、`source_conflict`（数值与来源冲突，超容差）、`no_source_found`（未找到匹配来源），另有「未能判断」单独一节交由 PM 决定（不自动拦截）；
 - 生成带标注副本 `drafts/<slug>.annotated.md`（未核实与冲突数字标为 `**27.10 美元**⟨未核实⟩`）；
 - **工具返回核验摘要和报告路径，打开报告查看核验状态与各项数量**：日常交付（研究结论、回答、内部报告）可在明确列出未核实与冲突项后交付；**正式发布（`publish_report`）必须先把 `unverified`（未核实）与 `contradicted`（冲突，原因 `source_conflict`）清零**（`uncertain`〔未能判断〕不自动拦截，交由 PM 决定）；
-- 根据 `.audit.md` 补齐句末 `[引用N]` 与文末 `## 引用` 条目，或修正数字，直到 `unverified`（未核实）与 `contradicted`（冲突）降为 0（正式发布的硬门槛；日常交付达不到时按上一条列明）。
+- 根据 `.audit.md` 补齐句末 `[引用N]` 与文末 `## 引用` 条目，或修正数字，直到 `unverified`（未核实）与 `contradicted`（冲突）降为 0。
 
 正式发布的稿子必须完成两轮语言审查（`check_language`，只标问题；中间产物不审）：
 1. **第 1 轮（初稿）**：初稿写完、`check_draft` 完成初稿数字核验后，调用 `check_language(draft_path="drafts/<slug>.md", round=1)`，读 `drafts/<slug>.md.language.md` 清单并逐条修改草稿（只改语言表达，不动事实、数字、术语、引用编号与判断强度）。
@@ -12896,7 +12896,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 3. 正式发布：`publish_report(...)`
 
-草稿定稿且 `check_draft` 中未核实（`unverified`）与冲突（`contradicted`）均为 0 即可提交（未能判断的数字交由 PM 决定）：
+草稿定稿并过了上面的核验门槛即可提交：
 1. **数字核验**：仍有未核实（`unverified`）或冲突（`contradicted`）数字时返回 `audit_failed`，按 `.audit.md` 修正后重新调用。
 2. **独立审稿（`dalton-reviewer`）**：服务端自动选择与作者不同模型家族的审稿人，按 `dalton-reviewer` 规范逐项覆盖 1–9 项检查并输出审稿结论（`verdict` 三值：`pass`〔通过，进入 PM 审批〕、`revise`〔需修订〕、`block`〔不得发布〕）。结论为 `revise` 时返回 `review_revise`，按 `must_fix`（必改项）修改草稿后再次调用（`nice_to_have`〔可选改进项〕可酌情采纳）；结论为 `block` 时同样停在 `review_revise` 状态，属于事实错误、数字对不上或结论缺乏证据支撑等常规修订解决不了的问题，停止发布、向 PM 说明，等人工处理后再重新提交（不传 `request_id`〔发布请求编号〕）；审稿服务不可用时返回 `review_unavailable`，草稿保留在 `drafts/`，并在 `agenda.json` 登记 `pm_handoffs`。
 3. **PM 审批**：
@@ -12908,7 +12908,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 - 汇报“发布完成”或“已提交、停在 `awaiting_pm`”之前，必须调用 `dalton_check_done(workflow="dalton-publish", params={"draft_path": "<本稿草稿路径，如 drafts/2026-10-23-call-META.md>", "slug": "<本稿 slug，如 call-META>", "as_of": "<发布日期 YYYY-MM-DD>"})`。`draft_path` 按草稿实际路径传（草稿名通常带日期前缀），`slug` 只用来拼归档路径 `published/<as_of>-<slug>.md`，两者不要混用。
 - 契约要求：`draft_path` 指向的草稿及 `check_draft` 生成的侧车（同目录同名，后缀换成 `.annotated.md`、`.audit.md`），且侧车记录的草稿哈希与当前稿一致；`<draft_path>.language.json` 含第 1、2 轮语言审查且最后一条第 2 轮的哈希与当前稿一致；发布状态二选一——`published/<as_of>-<slug>.md` 已归档，或本工作区有该草稿（`draft_path`，相对/`./`/工作区内绝对路径均可）的 `awaiting_pm` 发布请求。
-- `done=false` 时按 `missing` 先补齐再查：侧车缺失就对当前稿重跑 `check_draft`；**侧车记录的草稿哈希与当前稿不一致（check_draft 用的是旧草稿）必须对最终稿重跑 `check_draft`**；语言审查缺轮次就按第 2 节补跑 `check_language`（第 2 轮哈希对不上就对终稿再跑一次 round=2 复核）；既无归档也无 `awaiting_pm` 请求就按第 3 节调用 `publish_report` 并处理其返回（`audit_failed` 按工具返回的核验反馈修正后重提，结论为 `revise` 的 `review_revise` 按 `must_fix` 修订后重提；结论为 `block` 时停止发布、草稿留在 `drafts/`，向 PM 说明原因并汇报“未完成”（待人工处理后再重新提交，不传 `request_id`）；`review_unavailable` 时草稿留在 `drafts/`，汇报“未完成”并说明原因）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 
 
 ===== SKILL: dalton-research-director =====
@@ -12940,19 +12940,18 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 当由每日定时任务（`dalton-director-daily`）或用户手动唤醒时，按以下 6 步顺序执行：
 
 ### Step 1：拉取全覆盖看板（`dalton_coverage_board`）
-调用 `dalton_coverage_board()` 获取全覆盖公司实时状态与服务端已算好的优先级候选列表，返回结构包括：
-- `companies`：各公司的 `workspace_id`、`ticker`、`company_name`、`tier`（小写 `"core"` / `"watch"`）、`sector`、`aggregate_status`、`house_view`（`{stance, conviction}`）、`stance`、`conviction`、`one_liner`、`thesis_version`、`official_version`、`last_verdict`（`{id, verdict_id, word, verdict, at, event_date, summary, thread_id}`）、`open_questions`（每项 `{id, question, value, urgency, backoff_until, waiting_pm, decision_impact}`）、`open_signals`（每项 `{id, kind, summary}`）、`next_events`（每项 `{type, title, date, date_status}`）、`next_catalyst`、`waiting_pm`（每项 `{id, what, since}`）、`publish_awaiting_pm`（每项 `{request_id, title}`）、`last_publication`（`{publication_id, title, report_type, published_at}`）、`last_scan_at`（最近扫描）、`last_revaluation_at`（最近投资重估）、`scan_staleness`（最近扫描权重）、`revaluation_staleness`（最近投资重估权重）、`scan_only_stale`（仅扫描而长期未投资重估；已用最近扫描与最近投资重估替代旧版混在一起的 `last_research_at`）、`pending_signals`、`sec_probe_degraded`、`model`（本方模型状态，见下）。
-  - **本方模型（`model`）**：`{has_model, version, actuals_through, lagging, age_days}`。`has_model` 表示知识层登记了当前模型版本；`version` 是当前模型版本号（如 `v02`）；`actuals_through` 是模型里实际值已到的期间；`lagging=true` 表示模型实际值落后于财报日历里最新已披露的季度，`null` 表示无法判断；`age_days` 是当前版本登记距今天数。`model` 为 `null` 时表示这次没读到模型登记，按其他字段照常排期。
-  - **最近扫描（`last_scan_at`）**：该公司最近一次有任何研究运行落下 `verdict`（含 `NO_CHANGE`）或 `thesis` 的 `underwriting.scenario_version` 递增的时间（`dalton-thesis-delta` 每条分支都会写 `verdict`，已覆盖在内）。
-  - **最近投资重估（`last_revaluation_at`）**：最近一次 `thesis` 的 `underwriting.scenario_version` 递增的时间，或者最近一次五词结论不是 `NO_CHANGE`（`NEW_THESIS`、`THESIS_STRENGTHENED`、`THESIS_WEAKENED`、`THESIS_BROKEN`）的时间，取两者较晚的；不含 `underwriting` 块的旧版 `thesis` 只看五词结论。
-  - **仅扫描而长期未投资重估（`scan_only_stale`）**：看板和排期都分别使用最近扫描（`last_scan_at`）与最近投资重估（`last_revaluation_at`），不再用一个混在一起的“最近更新”；只做扫描（连续 `NO_CHANGE`）、长期未投资重估的公司（`scan_only_stale=true`）会被单独标出并抬高最近投资重估权重（`revaluation_staleness`）。
-- `candidates`：服务端已按紧迫度与两种新鲜度权重算好并排好序的候选任务列表，每项包含 `rank`、`workspace_id`、`ticker`、`task`、`kind`（候选任务来源类型，仅允许 `"open_question"`、`"validation_check"`、`"event_note"` 三种）、`score`、`est_usd`、`decision_impact`（这个问题解决后会改变哪个决定）、`last_scan_at`、`last_revaluation_at`、`scan_staleness`、`revaluation_staleness`、`scan_only_stale`、`why`。
+调用 `dalton_coverage_board()` 获取全覆盖公司实时状态与服务端已算好的优先级候选列表。返回的键名见工具说明，下面只写需要解释的几项：
+- `companies[].model`（本方模型）：`lagging=true` 表示模型实际值落后于财报日历里最新已披露的季度，`null` 表示无法判断；`model` 为 `null` 表示这次没读到模型登记，按其他字段照常排期。
+- `last_scan_at`（最近扫描）：最近一次研究运行落下 `verdict`（含 `NO_CHANGE`）或 `underwriting.scenario_version` 递增的时间。
+- `last_revaluation_at`（最近投资重估）：最近一次 `underwriting.scenario_version` 递增，或五词结论不是 `NO_CHANGE` 的时间，取较晚者。
+- `scan_only_stale=true`：只做扫描、长期未投资重估的公司，排期时已被抬高权重。
+- `candidates`：服务端已算好并排好序的候选任务；`kind` 只有 `open_question`、`validation_check`、`event_note` 三种；`decision_impact` 是这个问题解决后会改变哪个决定。
 - `units`（启用 `colleague_sharing` 能力的部署向内部成员和管理员返回此键）：已登记覆盖单元视图，行业与公司各一条，每项 `{unit_id, kind(company|sector), slug, display_name, owner_user_id, workspace_id, readable, delegatable, auto_tracked}`；行业单元另有 `members`：每项 `{member_id, name, ticker, company_unit_id, workspace_created, workspace_id, scope, reason, valid_until}`。三态含义：`readable`=可读（按共享权限可见）；`delegatable`=可派发（本人工作区，或部署已启用同事派发且共享权限为 `rw`〔读写〕的同事工作区，以工具返回的当前状态为准）；`auto_tracked`=纳入本人自动调度（本人有 `dalton-*` 自动化挂在该工作区）。**同事共享的行业/公司可以是资料来源（readable），但不会因为可见就成为本人调度对象**；`workspace_created=false` 的成员表示尚未建公司工作区，是否建由用户决定，不要擅自初始化。
-- `budget`：今日额度与剩余可分配预算（`cap_usd`、`spent_usd`、`open_reserved_usd`、`remaining_usd`、`reserve_for_events_usd`、`allocatable_usd`）。
-- `est_cost_by_kind`、`pending_approvals`（每项 `{request_id, publish_request_id, workspace_id, thread_id, kind, title, draft_path, review, created_at}`，通过 `workspace_id` 去 `companies` 里对应到公司）、`pm_handoffs`（每项 `{ticker, workspace_id, id, what, since}`）。
+- `budget.allocatable_usd`：本轮可分配预算。
+- `pending_approvals`、`pm_handoffs`：通过 `workspace_id` 到 `companies` 里对应公司。
 
 ### Step 2：按 `candidates` 的 `score` / `rank` 与“这个问题解决后会改变哪个决定”选择任务
-直接使用 `dalton_coverage_board()` 返回的 `candidates` 列表（已综合未消费信号 `event_note`、到期验证节点 `validation_check`、待验证问题 `open_question` 与最近扫描权重 `scan_staleness` / 最近投资重估权重 `revaluation_staleness` 算出 `score` 并按 `rank` 排序；无需也不应自行手算 `days_since_last_verdict` 等不存在的字段）：
+直接使用 `dalton_coverage_board()` 返回的 `candidates` 列表（已综合未消费信号 `event_note`、到期验证节点 `validation_check`、待验证问题 `open_question` 与最近扫描权重 `scan_staleness` / 最近投资重估权重 `revaluation_staleness` 算出 `score` 并按 `rank` 排序）：
 - 按 `candidates` 的 `rank`（`score` 从高到低）依次评估，重点关注 `scan_only_stale=true`（最近扫描新、但最近投资重估旧）的公司。
 - `companies[].model.lagging=true` 的公司也要在同一轮考虑：更新模型实际值的任务不在 `candidates` 里，也没有 `rank`，与 `candidates` 的优先级和预算规则对照取舍，同样写明「这个问题解决后会改变哪个决定」；`open_questions` 里以「【模型】」开头的模型待办按普通待验证问题排期。巡检摘要里列出没有模型（`has_model=false`）和模型落后（`lagging=true`）的公司。
 - **排期里每个待办必须写明“这个问题解决后会改变哪个决定”**（`decision_impact`，例如会不会改变方向 `stance`、可执行度 `actionability` 或仓位）；未写明“这个问题解决后会改变哪个决定”的待办不排入计划。
@@ -13024,7 +13023,7 @@ python3 .agents/skills/dalton-research-director/scripts/render_coverage.py \
    - 每周末（`dalton-director-weekly`）调用 `dalton-weekly-review` 技能及 `weekly-coverage-review` 工作流。
    - 对周报筛出的异动标的（Movers）与 Watch 命中项，生成下周研究提案（Proposals），并在配额内通过 `delegate_to_analyst` 下发或通过 `dalton_agenda_note` 写入各公司 `agenda.md`。
 2. **跨公司专题研究（Topic Research）**：
-   - 当识别到影响 $\ge 2$ 家覆盖公司的行业级变化（如供应链涨价、监管新规、技术路线切换），选定与该专题最核心相关的一家覆盖公司工作空间，调用 `delegate_to_analyst(question=..., workspace_id=..., report_back=True)` 把专题交给该公司工作区的分析师运行 `dalton-topic-research`（在 `question` 中写明专题名称、`slug`、关联公司 `related_tickers` 与核心可证伪问题）。
+   - 当识别到影响 2 家及以上覆盖公司的行业级变化（如供应链涨价、监管新规、技术路线切换），选定与该专题最核心相关的一家覆盖公司工作空间，调用 `delegate_to_analyst(question=..., workspace_id=..., report_back=True)` 把专题交给该公司工作区的分析师运行 `dalton-topic-research`（在 `question` 中写明专题名称、`slug`、关联公司 `related_tickers` 与核心可证伪问题）。
    - 专题完成后，将《对覆盖公司的含义》章节中涉及其他覆盖公司的验证点通过 `dalton_agenda_note` 或 `delegate_to_analyst` 分发至对应公司工作空间。
 
 ## 3b. 行业层跨层研究协调（Cross-Layer Coordination）
@@ -13056,8 +13055,8 @@ python3 .agents/skills/dalton-research-director/scripts/render_coverage.py \
 ## 4. Home 空间 PM 问答路由规则（Home PM QA Routing，对齐 `dalton-pm-qa`）
 
 当 PM 在 **Dalton Home** 空间直接向你提问时：
-1. **单公司问题**：先读取该公司工作空间的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md`（只读）。若现有知识账本足以回答，直接按 `dalton-pm-qa` 五段式结构作答；若需要拉取新财报/新数据并更新该公司知识层，调用 `delegate_to_analyst` 交由该公司分析师核实并更新知识库后再汇总回答。
-2. **跨公司对比 / 组合层问题**（如“比较 NVDA 与 AVGO 的 AI ASIC 竞争与股东回报”）：在 Home 空间横向读取多家公司的 `thesis.md`、`drivers.md` 与财务透镜数据，在同一张对比表中对齐口径（币种、财年期间、GAAP/Non-GAAP）后按 `dalton-pm-qa` 五段式结构作答；若暴露某家公司存在未覆盖的证据缺口，调用 `dalton_agenda_note` 记入该公司 `agenda.md`。
+1. **单公司问题**：先读取该公司工作空间的 `thesis.md`、`debate.md`、`drivers.md`、`verdicts.md`（只读）。若现有知识账本足以回答，直接按 `dalton-pm-qa` 作答；若需要拉取新财报/新数据并更新该公司知识层，调用 `delegate_to_analyst` 交由该公司分析师核实并更新知识库后再汇总回答。
+2. **跨公司对比 / 组合层问题**（如“比较 NVDA 与 AVGO 的 AI ASIC 竞争与股东回报”）：在 Home 空间横向读取多家公司的 `thesis.md`、`drivers.md` 与财务透镜数据，在同一张对比表中对齐口径（币种、财年期间、GAAP/Non-GAAP）后按 `dalton-pm-qa` 作答；若暴露某家公司存在未覆盖的证据缺口，调用 `dalton_agenda_note` 记入该公司 `agenda.md`。
 3. **覆盖名单与财报日历维护（`dalton_coverage`）**：
    - 当用户说“把 X 加进覆盖或财报日历”“把某类股票加进来”“把 X 调成 Core/Watch”“不再跟踪 X”或“查看我的覆盖名单”时，调用 `dalton_coverage` 工具维护当前用户独立的覆盖名单与规则组。
    - 用户点名具体股票时，直接调用 `dalton_coverage(action="add", tickers=[...], tier=...)`；用户说的是一类股票（如“美股半导体大票”）时，必须先调用 `dalton_coverage(action="preview_group", label=..., criteria=...)` 把解析出的公司名单展示给用户确认，确认后再调用 `add_group`。
@@ -13194,7 +13193,7 @@ dalton_sec.search_smart_facts(ticker="{TICKER}", query="contract assets and cont
 
 ### 维度 2：高管薪酬与激励分析（`DEF 14A` / 外国发行人 `20-F Item 6.B`）
 
-- **数据源**：最新 Proxy Statement（`DEF 14A`）；**外国私人发行人无 `DEF 14A` 时改查 `20-F` 的 `Item 6.B`（Compensation）**。`DEF 14A` 篇幅较长时先用 `search-text` 定位 CD&A 与 Summary Compensation Table，禁止用 `WebFetch` 猜 SEC URL。
+- **数据源**：最新 Proxy Statement（`DEF 14A`）；**外国私人发行人无 `DEF 14A` 时改查 `20-F` 的 `Item 6.B`（Compensation）**。`DEF 14A` 篇幅较长时先用 `dalton_sec.search_filing_text` 定位 CD&A 与 Summary Compensation Table，禁止用 `WebFetch` 猜 SEC URL。
 - **Dalton 取数调用**：
 
 ```python
@@ -13568,11 +13567,9 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 目标与原则
 
-股价异动时，**第 0 步必须先量化分解并定位知识层**：跑 `move_quant.py`（对比同组中位数、板块 ETF 与指数期货，分清是板块/宏观 beta、个股 alpha 还是两者兼有，以及放量程度），同时读工作区 `thesis.md` / `debate.md`，**冻结 2–3 个竞争解释，各写一个可证伪点**（出现什么证据就排除它），防止被第一条新闻锚定；**第 1 步锁定事件窗口（历史问题禁止搜今天）并查一手公告（Filing / 公司公告）；第 2 步查新闻、同业联动与卖方研报 / 销售台点评（sales color）（AlphaEngine / Sales Notes / TMTB / Guidepoint）；第 3 步查社媒（X / 雪球，只作辅助）**，最后给出归因判断、对本公司 thesis/debate 的含义、收尾三问与事件五词结论。
-
 - **硬性门槛**：量化脚本 `move_quant.py` 必须成功且 `data_ok=true` 才能下结论；若最新日线/盘外分钟线未出或数据缺失，立即停止归因并写明原因，严禁凭训练记忆补全。
 - **全部定性线索带出处**：每条新闻、社媒讨论、filing、卖方观点、专家访谈必须带日期、链接或 `doc_id`，且核对发布时间在检索窗口内。
-- **价格触发自动任务的不打扰原则（Beta No-Push Rule）**：当由价格触发自动任务（`dalton-<t>-move-up.json` / `dalton-<t>-move-down.json`）唤醒，且量化判定为 `sector_beta`、同时新闻/X/公告/卖方确认无个股层面事件时，只用 `knowledge_append_verdict` 写一条 `NO_CHANGE`（`progress="none"`，仍必填 `payoff_assessment`），**不向 PM 推送通知**——唯一例外是收尾三问判定赔率变了（`payoff_assessment.changed=true`，典型如板块普跌使股价越过三情景或买点价带）：此时按下方第 7 步写入推送稿、完成两轮 `check_language`，并以推送稿全文作为最后回复。
+- **价格触发自动任务的不打扰原则**：由价格触发任务唤醒时，是否推送只看第 7 步第 3 项（最终 `verdict` 与 `payoff_assessment.changed`）。
 
 ---
 
@@ -13591,7 +13588,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 4. **完整精读当天的收盘总结与交易台评论（TMTB / Sales Notes）**：
    - 先用 `dalton_tmtb.search(query=..., start=..., end=...)` 与 `dalton_sales_notes.search(query=..., start=..., end=...)` 搜索当日与前一日的科技/宏观收盘总结及交易台晨报/晚报；
    - **命中后必须调用 `dalton_tmtb.read(document=...)` 或 `dalton_sales_notes.read(document=...)` 读取全文**，绝不能只看搜索列表的标题或片段摘要。
-5. **去 Beta 与持续性检验方法（参照中国消费周报口径）**：
+5. **去 Beta 与持续性检验方法**：
    - **先除各自市场基准再取同组中位数**：当同组包含跨市场标的（或需剥离大盘指数影响）时，先用每只股票收益除以各自所属市场基准（`(1 + r_stock) / (1 + r_MarketBench) - 1`，如美股对 `SPY`/`QQQ`、港股对恒指/恒科、A 股对沪深 300）得到去市场 beta 后的相对收益，再取同组中位数；
    - **检查是否单一驱动**：对比去 beta 前后的同组离散度与方向一致性，判断异动是由单一宏观/行业因子统一下杀，还是由公司个体事件驱动；
    - **持续性看 4 周与 13 周**：除当前异动窗口外，同步拉取 `4w`（约 1 个月）与 `13w`（约 1 个季度）的去 beta 累计超额表现，判断本次异动是短期情绪冲击/均值回归，还是 4 周与 13 周持续强弱趋势的延续。
@@ -13647,14 +13644,14 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 - **在美上市外国私人发行人（ADR）**：`forms` 额外包含 `,6-K,20-F`。
 - 若有新 filing，用 `dalton_sec`（如 `dalton_sec.read_filing_item(ticker=TICKER, form="8-K", item="2.02")`、`dalton_sec.list_eight_k_events(ticker=TICKER)`）或 `get_sec_filing` 读取对应 Item / 附件正文（如 8-K EX-99.1），列出 filing 类型、提交日期、Item 号、accession 与链接。
 - **港股与 A 股公司（`dalton_cnhk`）**：
-  1. **法定公告检索（`dalton_cnhk.filings`）**：在 PTC 中调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`，否则整次调用失败；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），调取巨潮资讯（cninfo）公告标题、日期、类别与 `pdf_link` 原文链接；查不到，或者需要仅英文版的公告时，再用 `WebSearch(query=f"site:hkexnews.hk {TICKER}", start_date=SEARCH_START, end_date=SEARCH_END)`。
+  1. **法定公告检索（`dalton_cnhk.filings`）**：在代码执行里调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=SEARCH_START, end=min(SEARCH_END, TODAY), limit=20)`（`end` 不得晚于当天 `TODAY`，否则整次调用失败；港股传 5 位零填充纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`，不带 `.HK`/`.SS`/`.SZ` 后缀），调取巨潮资讯（cninfo）公告标题、日期、类别与 `pdf_link` 原文链接；查不到，或者需要仅英文版的公告时，再用 `WebSearch(query=f"site:hkexnews.hk {TICKER}", start_date=SEARCH_START, end_date=SEARCH_END)`。
   2. **场内资金流、两融、龙虎榜、回购与 AH 溢价核查（`dalton_cnhk.ask`）**：每次调用只查**单一意图**（严禁把多个意图拼成一条 query）：资金流类查询必须带上具体异动日/窗口日期（例如 `dalton_cnhk.ask(query="宁德时代 300750 2026-10-21 主力资金净流入和成交额", limit=20)`）；两融（`query=f"{code_or_name} {event_date} 两融"`）、龙虎榜（`query=f"{code_or_name} {event_date} 龙虎榜"`）、回购（`query=f"{code_or_name} 回购"`）、AH 溢价（`query="AH溢价"`）各自单独调用一条 `ask`。必须检查返回的 `summary` 与实际来源：若东财接口失败回退至同花顺当日即时口径，成稿必须标明口径，拿不到指定历史日数据则如实写明缺口，不得把即时/最新值当作窗口内历史日终数。若涉及财务数字，平台返回表仅作二手初值线索，核心财务数字必须回法定公告原文核实；回报计算须核对复权、分红、拆股与交易/报表币种（完整细则见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` §12）。
 - 若窗口内无新公告，明确写“窗口内无新 filing / 公告”。
 
 ### 第 2 步：新闻、同业与卖方研报 / 销售台点评（sales color）
 
 1. **最新新闻检索（`WebSearch`，日期范围传入事件窗口 `[NEWS_START, NEWS_END]`）**：
-   调用直连工具 `WebSearch`（定义见 `src/dalton/web_search/gemini_grounding.py`）：
+   调用直连工具 `WebSearch`：
    ```python
    WebSearch(
        query=f"{TICKER} {COMPANY_NAME} stock move news",
@@ -13671,7 +13668,7 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
    - **读市场状态快照（`dalton_market_regime`）**：在沙箱中调用 `dalton_market_regime.snapshot()` 读取最新市场状态（美股顶部/底部框架 `stage` 与 `summary`、`put_hedge` 提醒、动量 `momentum.reading`、A 股/港股/亚洲读数及 `as_of` 日期），把当前所处的市场阶段与情绪/拥挤度读数写进“大盘/板块 beta”的判断依据；若返回 `stale=true`，必须在归因中显式注明数据滞后及 `as_of` / `warnings` 说明。**历史异动归因只能用事件时点附近的市场状态快照**（当时的读数或报告记录）；拿不到就把“当时市场状态”列为缺口，**当前快照只能另列为“当前背景”，不得用来解释历史异动**。
    - **排查同组同行财报与公告联动**：按上文“盘前 / 盘后 / 盘中异动的取证方法与去 Beta 方法”第 3 点核查同组核心公司前晚至当日的财报/8-K 与股价联动。
 
-3. **卖方观点、专家访谈与内部研究库**（通过 PTC，在沙箱代码中调用对应研究连接器）：
+3. **卖方观点、专家访谈与内部研究库**（在代码执行里调用对应研究连接器）：
    1. **AlphaEngine 卖方研报、点评与机构会议**：
       卖方研报/点评/纪要可传 `params={"document_categories": ["sell_side_report", "sell_side_comment", "foreign_report", "meeting_minutes"], "sort": "relevance"}`，本机构录制会议必须拆成独立调用 `params={"meeting_scope": "institution", "sort": "relevance"}`（`institution_meetings` / `personal_meetings` 不能与卖方研报等非会议分类混在同一调用里，否则触发 `E_SCOPE_CONFLICT`）；若需细粒度 `type_ids`，必须显式调 `dalton_alphaengine.list_filters(params={"filter_type": "document_types", "document_code": "summary"})`（无参 `list_filters()` 只返回友好 `categories`，不返回 `type_ids`）：
       ```python
@@ -13706,8 +13703,7 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 
 ### 第 3 步：社媒与社区讨论（最后辅助）
 
-1. **X（推特）讨论检索（有 `x_search` 工具时用它 及 PTC `x-timeline`，没有时用网页搜索，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
-   有 `x_search` 工具时用它，没有时用网页搜索：
+1. **X（推特）讨论检索（有 `x_search` 工具时用它 及代码执行里的 `x_timeline`，没有时用网页搜索，限定事件窗口 `[NEWS_START, NEWS_END]`）**：
    ```python
    x_search(
        query=f"{TICKER} OR {COMPANY_NAME}",
@@ -13716,7 +13712,7 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
        handles=HANDLES,
    )
    ```
-   或在 PTC 沙箱中调用 `dalton_community.x_timeline`：
+   或在代码执行里调用 `dalton_community.x_timeline`：
    ```python
    dalton_community.x_timeline(
        operation="search",
@@ -13734,7 +13730,7 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 ### 第 4 步：跨资产时间线、去 Beta 持续性检验与历史窗口补检
 
 1. **跨资产时间线与去 Beta 持续性检验**：当需要进一步拆解盘内拐点或多周持续性时，按上文“盘前 / 盘后 / 盘中异动的取证方法与去 Beta 方法”第 1、2、5 点完成盘外分钟线对比、隔夜宏观 30 分钟时间线对齐及去市场基准后的 `4w`、`13w` 持续性检验。
-2. **历史单日与多日窗口的新闻/X 补检**：若分析对象为历史单日（“昨天”或指定某一天 `YYYY-MM-DD`，事件窗口 `NEWS_START = end - 1d` 至 `NEWS_END = end`）或多日区间（如 `1w`、`1m`，事件窗口 `NEWS_START` 至 `NEWS_END` 为区间起点前 1 天至终点），核对第 2、3 步的检索确实按事件窗口（而非检索当日）执行；有遗漏时必须用 `WebSearch(query=f"{TICKER} {COMPANY_NAME} news", start_date=NEWS_START, end_date=NEWS_END, topic="news")` 补搜新闻，并按事件窗口补搜 X（有 `x_search` 时用它，参数 `query=f"{TICKER} OR {COMPANY_NAME}", from_date=NEWS_START, to_date=NEWS_END, handles=HANDLES`，没有时用网页搜索）。
+2. **历史单日与多日窗口的新闻/X 补检**：核对第 2、3 步的检索确实按事件窗口 `[NEWS_START, NEWS_END]`（而非检索当日）执行；有遗漏就按第 2、3 步的调用方式在事件窗口内补搜。
 
 ### 第 5 步：并行组织原则
 
@@ -13746,7 +13742,7 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 
 1. 结合第 0 步已读的 `thesis.md`、`debate.md`（及按需 `drivers.md`、`verdicts.md`），综合第 0–4 步证据，回答：
    - **主要驱动**：个股事件 / 板块共振 / 宏观与利率 / 资金面与仓位挤压 / 原因暂缺，并给出催化剂主次排序；
-   - **主要归因与关键竞争解释**：第 0 步冻结的 2–3 个竞争解释逐条核验记在内部底稿；报告正文写主要归因，以及会改变结论的竞争解释（不逐条罗列已排除的无关解释）；
+   - **主要归因与关键竞争解释**：报告正文写主要归因，以及会改变结论的竞争解释（不逐条罗列已排除的无关解释）；
    - **对 thesis 的含义**：这次异动背后的事实是否触及某个核心支柱（确认/警告/证伪阈值）或某条关键 debate？当前市场定价是对还是错（过度反应 / 反应不足 / 合理反映了基本面变化）？
    - **收尾三问（报告正文必答，并把第三问的结论写进 `verdict` 的 `payoff_assessment` 字段）**：经营变了吗？预期变了吗？赔率变了吗？——分别回答事件是否改变经营事实、是否改变市场预期（当前定价水平），以及是否改变当前价格下的赔率。赔率比较的**基准是上一份带日期、锚价和期限的报告里的三情景价带与所需胜率**。没有这份历史基准时，正文写「尚未评估」，不得写成赔率没变，也不得声称已经比较出了变化。有基准且预期收益或所需胜率发生变化时，正文列出变动前后的数值与差额（例如预期收益从 +17.3% 到 +21.8%，差额 +4.5 个百分点；所需熊市权重从约 34% 到约 24%，差额约 -10 个百分点）。若仅因股价在原价带内波动产生差额、未触发下列五种情形之一，则 `changed` 仍填 `false`、`reason` 仍填 `"none"`。是否推送仍按第 7 步规则判定。除「尚未评估」外，赔率变好、变差或没变都要写明方向与依据。
      - `payoff_assessment` 的填法（完整细则见 `.agents/skills/dalton-conventions/references/event-verdicts.md` §5）：尚未评估填 `{"comparable": false, "changed": false, "reason": "none"}`；比过之后赔率没变填 `{"changed": false, "reason": "none"}`（有差额就带上 `expected_return_delta` 与 `required_probability_delta`）；赔率变了填 `{"changed": true, "reason": "<枚举值>"}`，`reason` 按本次赔率变化的主因从以下五个枚举值中选一个：
@@ -13782,24 +13778,9 @@ python3 .agents/skills/dalton-stock-move/scripts/move_quant.py analyze \
 
 ### 收尾门禁：汇报完成前必须过完成契约（`dalton_check_done`）
 
-- 向 PM 汇报“完成”（或静默 beta 轮次记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-stock-move", params={"ticker": ..., "as_of": "<异动日 YYYY-MM-DD>"})`（`as_of` 传本次异动发生的那一天——美东交易日，与归因笔记 `research/<异动日 YYYY-MM-DD>-stock-move.md` 的日期一致；新近度按本轮运行开始时间核对）。
+- 向 PM 汇报“完成”（或静默 beta 轮次记 `NO_CHANGE` 收尾）前，必须调用 `dalton_check_done(workflow="dalton-stock-move", params={"ticker": ..., "as_of": "<异动日 YYYY-MM-DD>"})`（`as_of` 传本次异动发生的那一天——美东交易日，与归因笔记 `research/<异动日 YYYY-MM-DD>-stock-move.md` 的日期一致）。
 - 契约要求：`research/<异动日>-stock-move.md` 归因笔记、本轮 `trigger.kind="price_move"` 且带 `payoff_assessment` 的 `verdict`（工具会在保存时拒绝缺 `payoff_assessment` 的 `price_move` 结论，漏存时按报错补上字段重试；契约只看本轮最新一条）；`verdict` 不是 `NO_CHANGE` 时，`thesis`/`debate`/`drivers`/`management` 至少一份须有本轮 `knowledge_update` 写入的新版本；`verdict` 不是 `NO_CHANGE`、或虽是 `NO_CHANGE` 但 `payoff_assessment.changed=true` 时，本轮写入的 `research/push/<异动日>-stock-move.md` 须完成两轮 `check_language`。
-- `done=false` 时按 `missing` 先补齐再查（归因笔记缺失就补写、`verdict` 未写或缺少 `payoff_assessment` 就按第 6 步填法调用 `knowledge_append_verdict` **再追加一条**带 `payoff_assessment` 的 `verdict`、非 `NO_CHANGE` 却没有知识更新就对受影响的文档 `knowledge_update`、需要推送稿（非 `NO_CHANGE`，或 `NO_CHANGE` 但 `payoff_assessment.changed=true`）而推送稿未在本轮重写或缺语言审查轮次就补写并跑 `check_language`）；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
-
----
-
-## 附：开启与管理 Core 价格触发及跨工作区自动任务
-
-- **开启标准价格触发与跟踪套件**：研究总监从 Home 为覆盖公司启用价格异动触发（`dalton-<t>-move-up` / `dalton-<t>-move-down`）及持续跟踪任务时，直接调用 `dalton_coverage_tracking(action="enable", workspace_id=..., ticker=...)`。
-- **研究总监从 Home 跨工作区调度自定义自动任务**：调用 `dalton_schedule_automation(action="upsert", workspace_id=..., name=..., instruction=..., trigger_type=..., ...)`（严禁从沙箱直接调需要用户登录态的后端 REST 接口，也不跨工作区直接写文件）。
-- **分析师在本公司工作区内生成或修改自动任务**：可直接运行 `make_price_triggers.py` 或写 `.agents/user/automations/`（常设授权，写入后检查工具返回不含 `NOT SAVED`）：
-
-```bash
-python3 .agents/skills/dalton-stock-move/scripts/make_price_triggers.py \
-  --coverage ../Home/dalton/coverage.yaml \
-  --tier Core \
-  --out-dir .agents/user/automations
-```
+- `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。缺 `payoff_assessment` 时再追加一条带该字段的 `verdict`。
 
 --- FILE: dalton-stock-move/references/peer-groups.md ---
 # 同组（Peer Group）与板块 ETF 解析规则
@@ -13950,19 +13931,7 @@ python3 .agents/skills/dalton-thesis-delta/scripts/collect.py collect \
    - 公开新闻与公开披露：用当前可用的公开来源，复用本轮已查结果，核查采集包窗口（`since` / `until`）内的公开新闻、公司动态与公开卖方评级/目标价调整，挑带新数字的关键报道读取全文；
    - SEC / 港股与 A 股新公告：若当日 `dalton-filing-review` 或 `dalton-earnings-flash` 已经在 `verdicts.md` 写过同一份公告的结论，直接引用，不重复拆解；否则美股读取对应 SEC Item 或附件，港股与 A 股调用 `dalton_cnhk.filings(ticker=CODE_5_OR_6, start=..., end=..., limit=20)` 读取巨潮法定公告原文（港股未覆盖时用 `WebSearch` 查披露易 `site:hkexnews.hk` 原文链接），并可调用 `dalton_cnhk.ask(query=..., limit=20)` 辅助核查资金流、两融、回购或股东变动（平台财务表仅作初值，核心数字回公告核实）。
    - 公众号文章库（可选来源 `wechat-mp`，按需补充）：完成以上原有来源核查后，若增量含 `wechat-mp` 条目，可按需调用 `dalton_wechat_mp.read`（或 `dalton_research_all.read`）读全文，引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
-3. 严格按 `.agents/skills/dalton-thesis-delta/references/materiality.md` 的十条标准判定本轮是否为**重要变化（`material=yes`）**：
-   - **重要（任一命中即 `material=yes`）**：
-     1. 自动提示命中下一财年 EPS、下一财年/下一季收入或目标价均值变化阈值，且经核查非单纯口径噪音；
-     2. 主要券商评级变化、目标价变动 ≥10%，或下一财年 EPS / 费用 / capex 预测发生实质调整，且不在已有观点池中；
-     3. 公司事实变化：业绩、指引、8-K 重大事项、融资（股权/可转债/大额发债）、管理层新表态、金额重大的法律或监管事项或时间表变化；
-     4. 某条 `debate` 的当前倾向或置信度发生改变，或浮现新分歧；
-     5. 某个核心 KPI 越过 `data/thesis.json`（`thesis.md`）中的确认、警告或证伪阈值；
-     6. 买方持仓、拥挤度或 whisper 发生明显变化（来自 `dalton_sales_notes` 或 `dalton_tmtb`）；
-     7. 催化剂新增、改期或取消；
-     8. 两个互不相关的专业 X 账号提出同一个新基本面论据，或 X 上的新数据点被第二个独立来源证实；
-     9. 价格自动提示命中（单日 ≥4% 或 5 日 ≥8%）并找到基本面/事件原因（若价格触发任务已跑过 `/dalton-stock-move`，直接引用其结论，不重复归因）；
-     10. 财报 8-K（Item 2.02）首次出现总是重要（若 `/dalton-earnings-flash` 已跑，引用其结论并聚焦卖方修正）。
-   - **不重要（`material=no`）**：已有观点的重复转述、单条孤立 X 帖、泛泛的常规财报前瞻、小券商微调目标价且无新论据。
+3. 严格按 `.agents/skills/dalton-thesis-delta/references/materiality.md` 的十条标准判定本轮是否为**重要变化（`material=yes`）**（先读该文件；其中同时列了不算重要的情形）。
 
 ### 第 3 步：分支处理（更新知识层 / 写增量笔记 / 决定是否推送）
 
@@ -14089,11 +14058,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 >
 > **`subject_kind` 由工作区覆盖身份决定，不信任调用方**：启动时 RunWorkflow 按 P0 覆盖身份自动补齐（行业工作区=sector，公司工作区=company），与身份冲突的取值会被直接拒绝（不会静默纠正）。行业工作区**可以不传** `subject_kind`；完成检查 `dalton_check_done` 同样按工作区身份核对行业产物（行业分支加查 thesis/agenda/drivers），不读参数里的 `subject_kind`。
 
-### 开始前：检查未完成的 run（中断续跑）
-
-- 读 `research/<D>-topic-<slug>/.progress.json`（及 `research/` 下其他 `*/.progress.json`；`<D>` 未定时目录用 `latest`），看是否有本 workflow 的 `status` 不是终态（`completed`/`failed`/`cancelled`）的 run。
-- 有未完成的 run 时不要新开 run：用**原参数**调用 `RunWorkflow(workflow="topic-research", params={...原参数..., "progress_path": "research/<D>-topic-<slug>/.progress.json"}, resume="<.progress.json 里的 run_id>")` 续跑；label、prompt 哈希与产物哈希都一致的已完派发会直接复用，不重复派子任务。若前一次 run 因审稿 `block` 等原因提前停止，补齐问题后同样用**原参数**加 `resume` 重跑（workflow 返回值里已提供 `resume_hint`）。
-- 全新启动时也在 `params` 里带上 `"progress_path": "research/<D>-topic-<slug>/.progress.json"`，让中断后的 run 可被发现与续跑。
+开始前读 `research/<D>-topic-<slug>/.progress.json`（及同一 `<slug>` 在其他日期的目录；`<D>` 未定时目录用 `latest`）：有本工作流未到终态（`completed`/`failed`/`cancelled`）的 run 时，用原参数加 `resume="<该 run_id>"` 续跑，不新开 run；审稿 `block` 停下的 run 补齐问题后同样续跑（规则见 `dalton-conventions` §9）。
 
 1. **先用 Read 工具读 `.agents/skills/run-workflow/SKILL.md`**，了解 workflow 规范（workflow 启用时，加载本 skill 会自动解锁 `RunWorkflow`）。
 2. **范围确认与锁定**：
@@ -14122,98 +14087,18 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    )
    ```
    Workflow 不可用时：
-   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按下述 Phase 的顺序手动执行，生成各阶段要求的契约产物文件（`research/<D>-topic-<slug>/plan.md`、`primary.md`、至少 3 个 `cluster-*.md`、`internal-memory.md`、`guidepoint.md`、含 `盲区检查完成` 的 `cross-check.md`、`number-audit.md`、`knowledge-revision.json` 及 `drafts/<D>-topic-<slug>.md`），并逐阶段核对产物。Phase 6 派 `dalton-reviewer` 审稿按三步执行：（1）主智能体先计算草稿的 sha256（`sha256sum drafts/<D>-topic-<slug>.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-topic-<slug>/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入该 JSON 的 `draft_sha256` 字段（多轮复审时保存最后一轮；改稿后必须重新计算哈希、重新审稿并覆盖）。收尾调用 `dalton_check_done(workflow="topic-research", params={"topic": "<专题名称>", "slug": "<kebab-case-slug>", "workspace_dir": "<当前工作区路径>", "as_of": "<D>", "manual": true})`（不传 `run_id`），审稿据此文件核对。语言审查两轮（顺序不可颠倒，与 workflow 相同）：成稿后先调用 `check_language(draft_path=<草稿>, round=1)` 并按 `<草稿>.language.md` 清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），再派 `dalton-reviewer` 首次审稿；修订循环结束、终稿内容定稿后调用 `check_language(round=2)` 按清单完成终稿语言修改，草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核，然后做最后一次审稿（pass 的 JSON 存 review.json）与 `check_draft`；第一次审稿就 pass 时：第 2 轮照常执行；改了稿就补一次终稿审稿（pass 的 JSON 覆盖存 review.json），哈希未变则无需重审。本次产出中其他给人读的 .md 笔记（research/ 支线、背景、快讯、异动、公告点评、专题章节等）同样各审两轮：第 1 轮审完按清单改，第 2 轮复核，改过就再跑一次 round=2 确认；json/xlsx 等机器文件、bg_data/、data/、lenses_work/、model_dump/、知识层渲染文件与 .audit/.annotated/.language 侧车不审。
+   - **`workflow.enabled` 已关闭**（工具列表本来就不会有 `RunWorkflow`）：主智能体按 `references/workflow-stages.md` 完成各阶段。
    - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 ---
 
-> **第 1–6 节是 workflow 内部各阶段说明（Phase 0–6，由 `RunWorkflow` 执行）。** 仅当 `workflow.enabled` 已关闭时，才由主智能体按这些阶段手动执行并落盘各阶段产物文件。第 7 节（Phase 7）由主智能体在 workflow 结束后亲自完成。
+## 1. 工作流各阶段
 
-## 1. Phase 0 — 研究规划（Research Planning，产出 `research/<D>-topic-<slug>/plan.md`）
-
-1. **先读现有知识层与公司 Wiki（只读）**：
-   - 公司工作区：先读当前工作区的 `thesis.md`、`debate.md`、`drivers.md`、`management.md`、`lessons.md`；若涉及其他覆盖公司，跨目录读取 `../<TICKER>/thesis.md` 与 `drivers.md`。
-   - 行业工作区（`subject_kind=sector`）：先读 `sector.md`（定义、边界与成员清单）、`thesis.md`、`debate.md`、`drivers.md`、`lessons.md`、`agenda.md`；涉及成员公司时按 `.agents/skills/dalton-knowledge/SKILL.md` 的读序跨目录读其公司知识（只读，修改走提案）。
-   - 用 `dalton_company_wiki.search(query="<专题关键词>")` 或 `dalton_company_wiki.list(params={"company": "<TICKER>"})` 查阅公司 Wiki 中已有的行业/技术/供应链条目（**公司 Wiki 默认只读，仅在用户明确要求入库〔"入库/存一下/加到 wiki"〕时，按入库流程调用 `ingest_company_wiki` 写入**）。
-2. **拆解 3–6 个信息集群（Clusters）并写入 `research/<D>-topic-<slug>/plan.md`**：
-   - 参考 [references/clusters-investment.md](references/clusters-investment.md)。
-   - 为每个集群生成 **5–8 条中英文检索词**（含精确机构名、产品代号、供应链术语、时间限定词）。
-   - 明确 **5–8 个核心可证伪问题**（每个问题绑定需验证的指标与来源类型），将完整研究规划保存至 `research/<D>-topic-<slug>/plan.md`。
+工作流依次自动执行：研究规划 → 一手锚点采集 → 多集群并行取证 → 交叉验证与盲区检查 → 撰写报告 → 数字核验与独立审稿，并生成 `research/<D>-topic-<slug>/knowledge-revision.json`。各阶段细节见 `references/workflow-stages.md`。出现 `research/<D>-topic-<slug>/review-open-items.md` 时说明第 3 轮审稿仍未通过，主智能体**不要再续跑**，向用户报告剩余问题；审稿结论为 `block` 时停下并向 PM 汇报原因与缺口。
 
 ---
 
-## 2. Phase 0.5 — 一手锚点采集（Primary Source Anchoring，产出 `research/<D>-topic-<slug>/primary.md`）
-
-在派发并行搜索前，先锁定一手基准数据作为锚点并写入 `research/<D>-topic-<slug>/primary.md`：
-- **公司 / 竞争专题**：拉取相关公司最新 10-K / 10-Q / 20-F（`dalton_sec.list_filings` / `dalton_sec.get_company_facts`）、近 1–2 个季度电话会纪要（`dalton_alphaengine.transcript`）、近 6 个月 AlphaEngine 卖方深度报告（`dalton_alphaengine.search_library`）。
-- **行业 / 技术 / 政策专题**：拉取监管原文、行业协会统计、头部公司披露口径及内部共享资料库（`dalton_sales_notes.search`、`dalton_tmtb.search`、`dalton_funda_ai.search`）。可按需补充检索公众号文章库（`dalton_wechat_mp.search`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
-
----
-
-## 3. Phase 2 — 多集群并行证据收集（Parallel Cluster Evidence，产出至少 3 个 `cluster-*.md`、`internal-memory.md`、`guidepoint.md`）
-
-按集群并行派发 3–6 个 `dalton-evidence` 子代理，将各集群证据分别写入 `research/<D>-topic-<slug>/cluster-*.md`（至少 3 个文件，如 `cluster-1.md`…`cluster-5.md`），同时将研究库检索汇总写入 `research/<D>-topic-<slug>/internal-memory.md`，并将专家访谈专项汇总写入 `research/<D>-topic-<slug>/guidepoint.md`。每个集群遵守以下硬约束：
-
-1. **精读全文与港 A 股交叉核对**：
-   - 每个集群在广度搜索（5–8 轮中英查询）后，挑选 **3–5 篇最高质量长文 / 原始文件调用全文读取**（`dalton_alphaengine.get_document`、`web_fetch`、公司 IR 公告或 SEC 原文 `dalton_sec` / `get_sec_filing`），基于正文全文提取结论。
-   - **港股、A 股公司的财务和经营数字**，必须用 `dalton_cnhk` 交叉核对：`ask` 取平台值，`filings` 回公告原文；具体规则直接遵循 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` 的 A/H（`dalton_cnhk`）一节，不重复展开。
-2. **研究库（`internal-memory.md`）、专家网络（`guidepoint.md`）与社区情绪/线索层**：
-   - 检索已启用的研究连接器（`dalton_sales_notes.search`、`dalton_tmtb.search`、`dalton_funda_ai.search`、`dalton_company_wiki.search`，或 `dalton_research_all.search`），汇总输出至 `research/<D>-topic-<slug>/internal-memory.md`。可按需补充检索公众号文章库（`dalton_wechat_mp.search`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
-   - 检索 `dalton_guidepoint.search_library` 相关专家访谈，汇总输出至 `research/<D>-topic-<slug>/guidepoint.md`。**合规红线：Guidepoint 内容以提炼观点为主，直接引用原文每篇不超过 20 个英文词，不将完整访谈全文贴入报告。**
-   - **社区层（雪球、员工评论、`last30days`）作为情绪和线索层**：对照 `<data_map>`，如果数据地图里有这些路由就调用采集情绪与一线线索；如果没有（或路由不可用），直接写进报告的“未查来源与缺口”。
-3. **结构化证据包与时效性纪律**：
-   - **每条数字证据都要同时带“数据所属期”（如 `2026Q2`）和“发布日期”（如 `2026-08-15`）**，并附完整 `[引用N]` 来源（标题、机构/作者、发布日期、URL/doc_id）及原文关键数字。
-   - **发布日期超过 6 个月的证据标 `【陈旧】`**：只能作背景，不能作核心论据；用作核心论据之前，必须找到 6 个月内的更新，或者明确写明找不到。
-
----
-
-## 4. Phase 3 & Phase 3.5 — 交叉验证与盲区检查（Cross-Verification & Blind Spot Gate，产出 `research/<D>-topic-<slug>/cross-check.md`）
-
-将跨集群交叉验证与盲区核查结果写入 `research/<D>-topic-<slug>/cross-check.md`：
-
-1. **逐条标注置信度与时效（遵循 [references/principles.md](references/principles.md)）**：
-   - `【高】`：≥3 个独立可信来源相互印证（同一来源被多家媒体转述只算 1 个）。
-   - `【中】`：2 个独立来源印证，或 1 个权威一手来源（如 SEC 10-K 原文）。
-   - `【低】`：单一非一手来源、管理层单方口径、或搜索合成推断（**必须写明低置信原因**）。
-   - `【冲突】`：不同可信来源给出矛盾数字或相反结论——**原样保留各方口径与来源（如“来源 A 称‘数千人’[引用15]，来源 B 称‘数百人’[引用16]”），不折中合并成“数百至数千人”**。
-   - `【更正】`：修正过往报告或市场流传的错误数据时，必须写明：**原错误值 → 更正后值 → 更正依据**。
-   - `【陈旧】`：每条数字证据都必须带“数据所属期”和“发布日期”；发布日期超过 6 个月的证据必须标 `【陈旧】`，只能作背景，不能作核心论据（用作核心论据前必须找到 6 个月内的更新，或写明找不到）。
-2. **Phase 3.5 盲区检查硬门禁**：
-   - 对照 Phase 0 的 5–8 个核心问题逐一核查：是否有问题尚无一手数据？是否有反方最强论据未被检索？是否有发布日期超过 6 个月的陈旧数据未标 `【陈旧】` 或未找 6 个月内更新？港股与 A 股财务/经营数字是否已按 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` 的 A/H 一节通过 `dalton_cnhk`（`ask` + `filings`）交叉核对？
-   - **对照 `<data_map>` 盘点未查来源**：写结论之前必须对照 `<data_map>`，在报告“未查来源与缺口”小节列出“相关但未查的来源”并说明原因（含社区层雪球、员工评论、`last30days` 等在数据地图中缺失或未用的情况）。
-   - 若存在关键缺口，最多追加派发 **≤2 个补漏 `dalton-evidence` 子代理**定向补齐。
-   - 补齐后（或确认无盲区后），必须在 `research/<D>-topic-<slug>/cross-check.md` 末尾明确写下 **`盲区检查完成`**（未写下“盲区检查完成”不得进入 Phase 4 写作）。
-
----
-
-## 5. Phase 4 — 撰写报告与脚本校验（Writing & Validation，产出 `drafts/<D>-topic-<slug>.md`）
-
-1. 按 [templates/topic.md](templates/topic.md) 撰写 `drafts/<D>-topic-<slug>.md`（`<D>` 为 `as_of` 日期 `YYYY-MM-DD`）。
-   - **重深度、反凑字数**：不设 300/400/500 行机械字数下限，以证据密度、因果机制与对覆盖公司判断的实质贡献为准。
-   - **数据缺口诚实声明**：找不到可靠数据的维度直接写 **`目前缺乏数据`**，不估算编造。
-   - **人物首次出现带全名+职务**，所有关键数字带具体日期/季度。
-   - **分析口径一致性**：链式指数、份额与预测差额比较直接遵循 `.agents/skills/dalton-conventions/SKILL.md` §3 第 10 条（口径一致才能比较），不重复展开。
-2. **运行置信度与引用闭环校验脚本**：
-   ```bash
-   python3 .agents/skills/dalton-topic-research/scripts/validate_topic.py \
-     --input drafts/<D>-topic-<slug>.md --json
-   ```
-   - 修复所有 `INFLATED_HIGH`（标`【高】`但引用 <3）、`INFLATED_MEDIUM`（标`【中】`但引用 <2）、未定义引用或缺失章节错误。
-   - 若脚本提示 `LOW_RATIO_WARNING`（`【低】`占比 < 15%），检查是否存在把单一来源拔高为`【中】`/`【高】`的置信度注水，并在送审时提请审稿人重点复核。
-
----
-
-## 6. Phase 5 & Phase 6 — 数字核验、独立审稿与知识层修订草案（Verification & Independent Review）
-
-1. **Phase 5 数字核验表（产出 `research/<D>-topic-<slug>/number-audit.md`）**：将正文中所有核心财务/行业数字与 SEC 原始文件或行情源逐一核对，输出核验记录至 `research/<D>-topic-<slug>/number-audit.md`，并在报告末尾填写 `## 数字核验表`（指标｜报告数值｜原始来源｜核验状态 `PASS`/`FAIL`）。存在任何 `FAIL` 不得送审。
-2. **Phase 6 独立审稿（`dalton-reviewer`，产出 `research/<D>-topic-<slug>/review.json` 与 `knowledge-revision.json`）**：
-   - 将草稿、`validate_topic.py` 输出与 `number-audit.md` 交给 `dalton-reviewer` 审阅（含核查“`## 引用` 表存在且每个 `[引用N]` 都能在表里找到”；手动路径下先计算被审草稿的 `sha256` 写进审稿提示词，审稿人不回填任何哈希，将返回的 JSON 原样保存（含 `verdict` / `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix` / `nice_to_have`，若有 `files` 随回复保存）到 `research/<D>-topic-<slug>/review.json`，并把这个被审草稿的 `sha256` 写入其 `draft_sha256` 字段；改稿后必须重新计算哈希、重新审稿并覆盖该文件）。
-   - 审稿结论统一为 `pass`（审稿通过）/ `revise`（需修订）/ `block`（不得发布）三值：返回 `pass` 后能否正式发布仍按第 7 节归档步骤（完成契约通过、PM 要求正式发布后再 `check_draft` 与 `publish_report`）；返回 `revise` 时按 `must_fix`（必改项）补证据或修订后复审（单次运行最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<D>-topic-<slug>/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）；返回 `block` 时停下并向 PM 汇报原因与缺口，暂缓发起发布。
-   - 审稿通过后，汇总对当前公司及关联覆盖公司的知识层更新建议，生成 `research/<D>-topic-<slug>/knowledge-revision.json`。
-
----
-
-## 7. Phase 7 — 知识层回写与收盘三步（Knowledge Layer Update & Handoff，workflow 结束后主智能体必做）
+## 2. 知识层回写与收盘三步（Knowledge Layer Update & Handoff，workflow 结束后主智能体必做）
 
 1. **更新当前工作区知识层**：
    - 公司工作区：读取 `research/<D>-topic-<slug>/knowledge-revision.json`，将专题沉淀的结构性变化通过 `knowledge_update` 写入当前公司工作区的 `drivers` 或 `debate`。
@@ -14324,6 +14209,97 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 3. **人物首次出现规范**：正文中首次提及高管、专家、分析师或监管官员时，必须写出**全名 + 完整职务/机构**（如 `Jensen Huang（NVIDIA 创始人兼 CEO）`）。
 4. **Guidepoint 专家纪要引用红线**：检索 `guidepoint` 专家库时，以归纳提炼行业逻辑为主；**任何直接引用原文每篇不得超过 20 个英文词**，严禁大段复制专家访谈原文。
 5. **反机械字数凑数**：取消任何 300/400/500 行的机械行数门槛。报告质量完全由一手证据密度、因果链条深度及对覆盖公司 `drivers`/`debate` 的可操作含义决定。
+
+--- FILE: dalton-topic-research/references/workflow-stages.md ---
+# 专题研究：工作流各阶段与手动执行
+
+工作流开启时第 1–6 节由 `RunWorkflow` 执行，本文件供查阅；工作流关闭时主智能体按「手动执行」依次完成第 1–6 节。
+
+## 手动执行（`workflow.enabled` 已关闭）
+
+主智能体按下列各节的顺序手动执行，生成各阶段要求的契约产物文件（`research/<D>-topic-<slug>/plan.md`、`primary.md`、至少 3 个 `cluster-*.md`、`internal-memory.md`、`guidepoint.md`、含 `盲区检查完成` 的 `cross-check.md`、`number-audit.md`、`knowledge-revision.json` 及 `drafts/<D>-topic-<slug>.md`），并逐阶段核对产物。Phase 6 派 `dalton-reviewer` 审稿按三步执行：（1）主智能体先计算草稿的 sha256（`sha256sum drafts/<D>-topic-<slug>.md` 或等价的 Python `hashlib.sha256`）；（2）把该哈希写进派给 `dalton-reviewer` 的提示词；（3）将返回的 JSON 原样保存（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕/ `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix`〔必改项〕/ `nice_to_have`〔可选改进项〕，若有 `files` 随回复保存，审稿人不回填任何哈希）到 `research/<D>-topic-<slug>/review.json`，保存时把第（1）步算出的被审草稿 sha256 写入该 JSON 的 `draft_sha256` 字段（多轮复审时保存最后一轮；改稿后必须重新计算哈希、重新审稿并覆盖）。收尾调用 `dalton_check_done(workflow="topic-research", params={"topic": "<专题名称>", "slug": "<kebab-case-slug>", "workspace_dir": "<当前工作区路径>", "as_of": "<D>", "manual": true})`（不传 `run_id`），审稿据此文件核对。语言审查两轮（顺序不可颠倒，与 workflow 相同）：成稿后先调用 `check_language(draft_path=<草稿>, round=1)` 并按 `<草稿>.language.md` 清单修改（只改语言，不动事实、数字、术语、引用编号与判断强度），再派 `dalton-reviewer` 首次审稿；修订循环结束、终稿内容定稿后调用 `check_language(round=2)` 按清单完成终稿语言修改，草稿有改动就再调用一次 `check_language(round=2)` 对终稿复核，然后做最后一次审稿（pass 的 JSON 存 review.json）与 `check_draft`；第一次审稿就 pass 时：第 2 轮照常执行；改了稿就补一次终稿审稿（pass 的 JSON 覆盖存 review.json），哈希未变则无需重审。本次产出中其他给人读的 .md 笔记（research/ 支线、背景、快讯、异动、公告点评、专题章节等）同样各审两轮：第 1 轮审完按清单改，第 2 轮复核，改过就再跑一次 round=2 确认；json/xlsx 等机器文件、bg_data/、data/、lenses_work/、model_dump/、知识层渲染文件与 .audit/.annotated/.language 侧车不审。
+
+## 1. Phase 0 — 研究规划（Research Planning，产出 `research/<D>-topic-<slug>/plan.md`）
+
+1. **先读现有知识层与公司 Wiki（只读）**：
+   - 公司工作区：先读当前工作区的 `thesis.md`、`debate.md`、`drivers.md`、`management.md`、`lessons.md`；若涉及其他覆盖公司，跨目录读取 `../<TICKER>/thesis.md` 与 `drivers.md`。
+   - 行业工作区（`subject_kind=sector`）：先读 `sector.md`（定义、边界与成员清单）、`thesis.md`、`debate.md`、`drivers.md`、`lessons.md`、`agenda.md`；涉及成员公司时按 `.agents/skills/dalton-knowledge/SKILL.md` 的读序跨目录读其公司知识（只读，修改走提案）。
+   - 用 `dalton_company_wiki.search(query="<专题关键词>")` 或 `dalton_company_wiki.list(params={"company": "<TICKER>"})` 查阅公司 Wiki 中已有的行业/技术/供应链条目（**公司 Wiki 默认只读，仅在用户明确要求入库〔"入库/存一下/加到 wiki"〕时，按入库流程调用 `ingest_company_wiki` 写入**）。
+2. **拆解 3–6 个信息集群（Clusters）并写入 `research/<D>-topic-<slug>/plan.md`**：
+   - 参考 [references/clusters-investment.md](clusters-investment.md)。
+   - 为每个集群生成 **5–8 条中英文检索词**（含精确机构名、产品代号、供应链术语、时间限定词）。
+   - 明确 **5–8 个核心可证伪问题**（每个问题绑定需验证的指标与来源类型），将完整研究规划保存至 `research/<D>-topic-<slug>/plan.md`。
+
+---
+
+## 2. Phase 0.5 — 一手锚点采集（Primary Source Anchoring，产出 `research/<D>-topic-<slug>/primary.md`）
+
+在派发并行搜索前，先锁定一手基准数据作为锚点并写入 `research/<D>-topic-<slug>/primary.md`：
+- **公司 / 竞争专题**：拉取相关公司最新 10-K / 10-Q / 20-F（`dalton_sec.list_filings` / `dalton_sec.get_company_facts`）、近 1–2 个季度电话会纪要（`dalton_alphaengine.transcript`）、近 6 个月 AlphaEngine 卖方深度报告（`dalton_alphaengine.search_library`）。
+- **行业 / 技术 / 政策专题**：拉取监管原文、行业协会统计、头部公司披露口径及内部共享资料库（`dalton_sales_notes.search`、`dalton_tmtb.search`、`dalton_funda_ai.search`）。可按需补充检索公众号文章库（`dalton_wechat_mp.search`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
+
+---
+
+## 3. Phase 2 — 多集群并行证据收集（Parallel Cluster Evidence，产出至少 3 个 `cluster-*.md`、`internal-memory.md`、`guidepoint.md`）
+
+按集群并行派发 3–6 个 `dalton-evidence` 子代理，将各集群证据分别写入 `research/<D>-topic-<slug>/cluster-*.md`（至少 3 个文件，如 `cluster-1.md`…`cluster-5.md`），同时将研究库检索汇总写入 `research/<D>-topic-<slug>/internal-memory.md`，并将专家访谈专项汇总写入 `research/<D>-topic-<slug>/guidepoint.md`。每个集群遵守以下硬约束：
+
+1. **精读全文与港 A 股交叉核对**：
+   - 每个集群在广度搜索（5–8 轮中英查询）后，挑选 **3–5 篇最高质量长文 / 原始文件调用全文读取**（`dalton_alphaengine.get_document`、`WebFetch`、公司 IR 公告或 SEC 原文 `dalton_sec` / `get_sec_filing`），基于正文全文提取结论。
+   - **港股、A 股公司的财务和经营数字**，必须用 `dalton_cnhk` 交叉核对：`ask` 取平台值，`filings` 回公告原文；具体规则直接遵循 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` 的 A/H（`dalton_cnhk`）一节，不重复展开。
+2. **研究库（`internal-memory.md`）、专家网络（`guidepoint.md`）与社区情绪/线索层**：
+   - 检索已启用的研究连接器（`dalton_sales_notes.search`、`dalton_tmtb.search`、`dalton_funda_ai.search`、`dalton_company_wiki.search`，或 `dalton_research_all.search`），汇总输出至 `research/<D>-topic-<slug>/internal-memory.md`。可按需补充检索公众号文章库（`dalton_wechat_mp.search`），引用与来源口径见 `.agents/skills/dalton-conventions/references/evidence-and-sources.md`。
+   - 检索 `dalton_guidepoint.search_library` 相关专家访谈，汇总输出至 `research/<D>-topic-<slug>/guidepoint.md`。**合规红线：Guidepoint 内容以提炼观点为主，直接引用原文每篇不超过 20 个英文词，不将完整访谈全文贴入报告。**
+   - **社区层（雪球、员工评论、`last30days`）作为情绪和线索层**：对照 `<data_map>`，如果数据地图里有这些路由就调用采集情绪与一线线索；如果没有（或路由不可用），直接写进报告的“未查来源与缺口”。
+3. **结构化证据包与时效性纪律**：
+   - **每条数字证据都要同时带“数据所属期”（如 `2026Q2`）和“发布日期”（如 `2026-08-15`）**，并附完整 `[引用N]` 来源（标题、机构/作者、发布日期、URL/doc_id）及原文关键数字。
+   - **发布日期超过 6 个月的证据标 `【陈旧】`**：只能作背景，不能作核心论据；用作核心论据之前，必须找到 6 个月内的更新，或者明确写明找不到。
+
+---
+
+## 4. Phase 3 & Phase 3.5 — 交叉验证与盲区检查（Cross-Verification & Blind Spot Gate，产出 `research/<D>-topic-<slug>/cross-check.md`）
+
+将跨集群交叉验证与盲区核查结果写入 `research/<D>-topic-<slug>/cross-check.md`：
+
+1. **逐条标注置信度与时效（遵循 [references/principles.md](principles.md)）**：
+   - `【高】`：≥3 个独立可信来源相互印证（同一来源被多家媒体转述只算 1 个）。
+   - `【中】`：2 个独立来源印证，或 1 个权威一手来源（如 SEC 10-K 原文）。
+   - `【低】`：单一非一手来源、管理层单方口径、或搜索合成推断（**必须写明低置信原因**）。
+   - `【冲突】`：不同可信来源给出矛盾数字或相反结论——**原样保留各方口径与来源（如“来源 A 称‘数千人’[引用15]，来源 B 称‘数百人’[引用16]”），不折中合并成“数百至数千人”**。
+   - `【更正】`：修正过往报告或市场流传的错误数据时，必须写明：**原错误值 → 更正后值 → 更正依据**。
+   - `【陈旧】`：每条数字证据都必须带“数据所属期”和“发布日期”；发布日期超过 6 个月的证据必须标 `【陈旧】`，只能作背景，不能作核心论据（用作核心论据前必须找到 6 个月内的更新，或写明找不到）。
+2. **Phase 3.5 盲区检查硬门禁**：
+   - 对照 Phase 0 的 5–8 个核心问题逐一核查：是否有问题尚无一手数据？是否有反方最强论据未被检索？是否有发布日期超过 6 个月的陈旧数据未标 `【陈旧】` 或未找 6 个月内更新？港股与 A 股财务/经营数字是否已按 `.agents/skills/dalton-conventions/references/evidence-and-sources.md` 的 A/H 一节通过 `dalton_cnhk`（`ask` + `filings`）交叉核对？
+   - **对照 `<data_map>` 盘点未查来源**：写结论之前必须对照 `<data_map>`，在报告“未查来源与缺口”小节列出“相关但未查的来源”并说明原因（含社区层雪球、员工评论、`last30days` 等在数据地图中缺失或未用的情况）。
+   - 若存在关键缺口，最多追加派发 **≤2 个补漏 `dalton-evidence` 子代理**定向补齐。
+   - 补齐后（或确认无盲区后），必须在 `research/<D>-topic-<slug>/cross-check.md` 末尾明确写下 **`盲区检查完成`**（未写下“盲区检查完成”不得进入 Phase 4 写作）。
+
+---
+
+## 5. Phase 4 — 撰写报告与脚本校验（Writing & Validation，产出 `drafts/<D>-topic-<slug>.md`）
+
+1. 按 [templates/topic.md](../templates/topic.md) 撰写 `drafts/<D>-topic-<slug>.md`（`<D>` 为 `as_of` 日期 `YYYY-MM-DD`）。
+   - **重深度、反凑字数**：不设 300/400/500 行机械字数下限，以证据密度、因果机制与对覆盖公司判断的实质贡献为准。
+   - **数据缺口诚实声明**：找不到可靠数据的维度直接写 **`目前缺乏数据`**，不估算编造。
+   - **人物首次出现带全名+职务**，所有关键数字带具体日期/季度。
+   - **分析口径一致性**：链式指数、份额与预测差额比较直接遵循 `.agents/skills/dalton-conventions/SKILL.md` §3 第 10 条（口径一致才能比较），不重复展开。
+2. **运行置信度与引用闭环校验脚本**：
+   ```bash
+   python3 .agents/skills/dalton-topic-research/scripts/validate_topic.py \
+     --input drafts/<D>-topic-<slug>.md --json
+   ```
+   - 修复所有 `INFLATED_HIGH`（标`【高】`但引用 <3）、`INFLATED_MEDIUM`（标`【中】`但引用 <2）、未定义引用或缺失章节错误。
+   - 若脚本提示 `LOW_RATIO_WARNING`（`【低】`占比 < 15%），检查是否存在把单一来源拔高为`【中】`/`【高】`的置信度注水，并在送审时提请审稿人重点复核。
+
+---
+
+## 6. Phase 5 & Phase 6 — 数字核验、独立审稿与知识层修订草案（Verification & Independent Review）
+
+1. **Phase 5 数字核验表（产出 `research/<D>-topic-<slug>/number-audit.md`）**：将正文中所有核心财务/行业数字与 SEC 原始文件或行情源逐一核对，输出核验记录至 `research/<D>-topic-<slug>/number-audit.md`，并在报告末尾填写 `## 数字核验表`（指标｜报告数值｜原始来源｜核验状态 `PASS`/`FAIL`）。存在任何 `FAIL` 不得送审。
+2. **Phase 6 独立审稿（`dalton-reviewer`，产出 `research/<D>-topic-<slug>/review.json` 与 `knowledge-revision.json`）**：
+   - 将草稿、`validate_topic.py` 输出与 `number-audit.md` 交给 `dalton-reviewer` 审阅（含核查“`## 引用` 表存在且每个 `[引用N]` 都能在表里找到”；手动路径下先计算被审草稿的 `sha256` 写进审稿提示词，审稿人不回填任何哈希，将返回的 JSON 原样保存（含 `verdict` / `summary` / `items` 逐项覆盖 1–9 项检查 / `must_fix` / `nice_to_have`，若有 `files` 随回复保存）到 `research/<D>-topic-<slug>/review.json`，并把这个被审草稿的 `sha256` 写入其 `draft_sha256` 字段；改稿后必须重新计算哈希、重新审稿并覆盖该文件）。
+   - 审稿结论统一为 `pass`（审稿通过）/ `revise`（需修订）/ `block`（不得发布）三值：返回 `pass` 后能否正式发布仍按SKILL.md 第 2 节的发布归档步骤（完成契约通过、PM 要求正式发布后再 `check_draft` 与 `publish_report`）；返回 `revise` 时按 `must_fix`（必改项）补证据或修订后复审（单次运行最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<D>-topic-<slug>/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）；返回 `block` 时停下并向 PM 汇报原因与缺口，暂缓发起发布。
+   - 审稿通过后，汇总对当前公司及关联覆盖公司的知识层更新建议，生成 `research/<D>-topic-<slug>/knowledge-revision.json`。
 
 
 ===== SKILL: dalton-transcript-polish =====
@@ -14959,9 +14935,9 @@ Workflow 完成后，研究总监在 Home 执行收尾动作：
 3. **汇报完成前必须过完成契约（`dalton_check_done`）**：
    - **推送稿两轮语言审查与原样回复**：按 `.agents/skills/dalton-conventions/SKILL.md` §8 在调 `dalton_check_done` 前将推送正文写入 Home 工作区下的 `research/push/<end>-director-weekly.md` 并完成两轮 `check_language`，最后回复与该推送稿逐字相同。个人推送卡片按该节要求写作：`## 结论` 一两句话说清「本周组合最值得关注的变化、对我们看法的影响」（不新增原文没有的操作建议；已有行动分类时按原规则转述），术语、结论词与数字精简按对照表执行，其余放 `## 要点`；
    - 在 Home 调用 `dalton_check_done(workflow="weekly-coverage-review", run_id=<`dalton/research/weekly-<end>/.progress.json` 里的 run_id>, params={"home_dir": "dalton", "end": "<YYYY-MM-DD>", "coverage_path": "dalton/coverage.yaml"})`（研究总监角色可核对 `weekly-coverage-review` 与 `dalton-earnings-calendar`；`workflow.enabled` 已关闭、手动执行时不传 `run_id`，在 `params` 中加 `"manual": true`）；
-   - `done=false` 时按 `missing` 先补齐再查（`screen.json`、`attribution.json`、`core-*.md`、周会稿、当月第一期周报〔本期 `end` 所在自然月内尚无更早日期的已完成周会稿 `dalton/drafts/<YYYY-MM-DD>-weekly.md`〕时的上月月度复盘归档 `dalton/drafts/<YYYY-MM>-monthly-review.md`〔必须存在且非空〕，以及推送稿两轮语言审查均须通过）；补不了的只能汇报“未完成”并列出缺项，不得汇报“完成”。
+   - `done=false` 时按返回的 `missing` 逐项补齐后再查；补不了的缺项只能汇报“未完成”并列出缺项与原因，不得汇报“完成”。
 4. **统计与推送 PM**（完成契约通过后）：
-   - 统计全覆盖公司本周事件五词分布（周会稿写中文：无变化 / 强化 / 削弱 / 证伪 / 新论点；个人推送卡片统一按 `.agents/skills/dalton-conventions/SKILL.md` §8 对照表写：维持原看法 / 原看法增强 / 原看法削弱 / 原看法失效 / 形成新看法；均不写 `NO_CHANGE` 等英文枚举）；
+   - 统计全覆盖公司本周事件五词分布（周会稿写中文：无变化 / 强化 / 削弱 / 证伪 / 新论点；个人推送卡片按 `.agents/skills/dalton-conventions/references/push-cards.md` 对照表）；
    - 将周会稿中的**“本周判断（3–6 条）”**与**“高确信推荐”**推送给 PM；若本周没有高确信推荐，写明在等什么，并附当前价格下的盈亏比（预期回报与所需胜率）及下行保护（生存、价值、路径风险）摘要，保留支撑原判断的关键项。个人推送卡片正文只写「高确信推荐」，不夹带英文；
    - 周会稿保留在 `Home/dalton/drafts/<end>-weekly.md` 供 PM 周会阅读（Home 不调 `publish_report`；若某条 conviction call 需作为正式报告发布，由对应公司分析师在公司工作区走 `dalton-call` 的 `publish_report(kind="conviction_call")`）。
 
@@ -14979,7 +14955,6 @@ Workflow 完成后，研究总监在 Home 执行收尾动作：
   2. **漏提醒次数**：改判条件已经满足、却没有发出提醒的次数。
   3. **模型关键驱动预测兑现度**：运行 `python3 .agents/skills/dalton-model/scripts/model_forecast_check.py summary --workspace-dir ../<TICKER1> --workspace-dir ../<TICKER2> … --quarters 4 --md`（列出所有 Core 公司工作区），把输出的表贴进复盘。表中按公司统计最近 1–4 个已对账季度内，本方模型比一致预期更接近实际的比例以及方向判断正确的比例；尚未对账的公司在表中显示为「暂无对账」。
 - **不考核**赚没赚钱，也不考核高 conviction（高确信）判断的占比。
-- **完成前检查（`dalton_check_done`）**：本期是当月第一期周报（本期 `end` 所在月份内在本期之前尚无已完成的周报 `dalton/drafts/<YYYY-MM-DD>-weekly.md`）时，完成契约会核对上月归档文件 `dalton/drafts/<YYYY-MM>-monthly-review.md` 必须存在且非空（只认上月 `<YYYY-MM>` 的归档文件）；未写或为空时会被拒绝收尾。
 
 --- FILE: dalton-weekly-review/references/attribution.md ---
 # EPS 预期修正 vs 估值倍数归因方法论（`attribution.md`）

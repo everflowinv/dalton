@@ -241,12 +241,11 @@ _DISPATCH_REQUIRED = (
     "只有成功结束但交付不完整",
     "报告状态并等待指示",
     "用户主动停止的，报告状态并等待指示",
-    "按工具给出的恢复或重试说明处理",
+    "按返回的原因和恢复说明处理",
     "保持任务未完成",
     "发现未解决差异时",
     "后台任务",
-    "不通过循环查询或休眠等待",
-    "sleep …; ls …",
+    "不用 `sleep` 或循环查询等待子代理",
     "Launch up to",
 )
 
@@ -268,14 +267,9 @@ _DISPATCH_ABSENT = (
 
 _SUMMARY_REQUIRED = (
     "结构化或批量",
-    "原始数据路径",
     "覆盖范围",
     "核对状态",
-    "未核实项",
-    "重要差异",
-    "父代理（主代理）",
-    "用户可见文字",
-    "不展开内部路径",
+    "代码输出只打印摘要",
 )
 
 _SUMMARY_ABSENT = (
@@ -332,13 +326,18 @@ class TestDispatchAndDeliveryPrompt:
         detailed = loader.get_system_prompt(**guidance_template_vars("detailed"), **kwargs)
         lean = loader.get_system_prompt(**guidance_template_vars("lean"), **kwargs)
         status = (
-            '更新（`action="update"`）用于向正在运行的任务追加指令；'
-            '停止（`action="stop"`）用于终止正在运行的任务；'
-            '恢复（`action="resume"`）用于从断点继续已完成或已停止的任务。'
-            "用户取消的任务未经用户明确要求不自动恢复或重新派发。"
+            "用户取消的任务未经用户明确要求不自动恢复或重新派发；"
             "因超时、额度或执行中断而停止的任务，按返回的原因和恢复说明处理。"
         )
-        assert status in detailed
-        assert status in lean
+        for phrase in (
+            '更新（`action="update"`）向正在运行的任务追加指令，不能代替停止；',
+            '恢复（`action="resume"`）从断点继续已完成或已停止的任务。',
+            'Task(action="stop", task_id="...")',
+            "返回已停止才报告已停止",
+            "停止本对话所有运行中的任务",
+            status,
+        ):
+            assert phrase in detailed
+            assert phrase in lean
         assert "Add regulatory analysis" not in detailed
         assert "Add regulatory analysis" not in lean

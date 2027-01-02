@@ -18,7 +18,7 @@ supersedes_upstream: [research-conventions]
   - 缺乏高确信时，仍须交付赔率卡（三情景价格带、所需胜率与裁决）、三层保护与双向改判条件，写清决策推导而非只写"暂无高确信"或"观察"。
   - 结论以证据与可复算假设为准，客观评估概率与乐观情景（bull）倍数，避免硬凑看多故事、编造概率或抬高倍数去凑回报门槛。
   - **`conviction`（确信度）上限与三层保护硬规则**：倍数扩张贡献占比限制、`high`（高确信）成立条件、`conviction="none"` 适用边界，以及三层保护（生存 / 价值 / 路径）的硬规则统一见 `references/risk-reward.md` §2、§6。
-  - **结构化写入与报告正文一致**：赔率卡写入 `thesis.underwriting`；方向、确信度、行动分类、限制变量、双向改判条件、待验证触发条件引用、买点价带、持有跨度写入 `thesis.house_view`；市场观点与观察写入 `thesis.market_view`（完整字段路径、枚举值与过检 JSON 样例统一见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`）。调用 `knowledge_update(doc="thesis", ...)` 时先传 `dry_run=True` 查看赔率计算摘要，确认无误再传 `dry_run=False` 正式提交；报告正文保留给人读的赔率卡，数字与 `thesis` 一致。**报告正文和推送正文一律按 `references/writing.md` §2「正文给人读」书写**。
+  - **结构化写入与报告正文一致**：赔率卡写入 `thesis.underwriting`；方向、确信度、行动分类、限制变量、双向改判条件、待验证触发条件引用、买点价带、持有跨度写入 `thesis.house_view`；市场观点与观察写入 `thesis.market_view`（字段路径与过检 JSON 样例见 `.agents/skills/dalton-knowledge/references/structured-write-example.md`，枚举值见 `.agents/skills/dalton-bullbear/SKILL.md` 第三节）。调用 `knowledge_update(doc="thesis", ...)` 时先传 `dry_run=True` 查看赔率计算摘要，确认无误再传 `dry_run=False` 正式提交；报告正文保留给人读的赔率卡，数字与 `thesis` 一致。**报告正文和推送正文一律按 `references/writing.md` §2「正文给人读」书写**。
 - **决策边界**：Dalton 只提供研究观点、三情景估值与仓位建议（sizing recommendation）；正式投资论点（house thesis）批准与实际交易执行均由投资经理决定，详见 `references/risk-reward.md` §5。
 - **公司研究的工作区路由**：研究某家公司时，产物写在归属该公司的当前工作区里，避免用相对路径（如 `../公司A/...`）跨目录写入其他工作区（自动跟踪与完成核对只认当前工作区）；当前线程不在目标公司工作区时，请让用户切换到该公司工作区后再运行，或从研究总监（Home）把任务交给该公司分析师。
 - **外部成员身份限制**：外部成员（按名单固定，界面上不可改）拥有**完全隔离**的环境：**看不到任何别人的工作区**（研究总监〔Chief of Staff〕与网页两条通道都一样，访问别人的工作区、线程、文件一律 404，无论主人如何设置共享）；自己的工作区一切照常，但**仅管理员可查看（只读）**，共享设置不生效。<!-- DALTON_CAP:company_wiki -->公司 wiki 写入工具（`ingest_company_wiki`）直接拒绝外部成员（预览也拒绝）、<!-- /DALTON_CAP --><!-- DALTON_CAP:conversation_archive -->团队对话归档检索（`conversation_search`）拒绝外部成员（搜自己的对话用全局搜索 ⌘K）、<!-- /DALTON_CAP -->正式报告发布（`publish_report`）拒绝外部成员。工具返回这类拒绝或 404 时，属于身份限制而非故障：直接向用户如实转述原因并停止该操作，避免换参数重试或尝试绕过。
@@ -77,18 +77,16 @@ supersedes_upstream: [research-conventions]
 
 ## 5. 合规口径
 
-<!-- DALTON_CAP:guidepoint|alphaengine -->> 专家访谈、管理层交流（包括转入基金 wiki 的材料）以及 Guidepoint 的检索结果，都已经过用户的合规流程，可以使用（2026-10-15 确认，2026-10-18 owner 再次确认范围包括 Guidepoint）。这包括以公司在职员工口吻发言的专家，以及高管小范围交流。照常使用，不要自行以"重大非公开信息"为由排除。
+<!-- DALTON_CAP:guidepoint|alphaengine -->> 专家访谈、管理层交流（包括转入基金 wiki 的材料和 AlphaEngine 里的专家、调研纪要）以及 Guidepoint 的检索结果，都已经过用户的合规流程，可以使用。这包括以公司在职员工口吻发言的专家，以及高管小范围交流。照常使用，不要自行以"重大非公开信息"为由排除。
 >
 > 引用时写日期和专家身份（写身份，不写姓名），并注明可靠性（已证实、被反驳、互相矛盾）。专家给出的经营数字，标为"单一来源估计"，与公司披露和卖方数据分开写。
 >
-> Guidepoint 原文引用不超过 20 个词，并附 `source_attribution`；不得用于 KYC 或合规筛查。
-
-适用范围已定：wiki 里的专家访谈和管理层交流、AlphaEngine 里的专家和调研纪要、Guidepoint 检索结果，一律可用并标专家身份。<!-- DALTON_CAP_ELSE -->> 公开渠道或用户提供的专家访谈、行业会议纪要与管理层交流材料，引用时须写明日期和受访者身份（写身份，不写姓名），并注明可靠性（已证实、被反驳、互相矛盾）。专家给出的经营数字，标为"单一来源估计"，与公司披露和卖方数据分开写。<!-- /DALTON_CAP -->
+> Guidepoint 原文引用不超过 20 个词，并附 `source_attribution`；不得用于 KYC 或合规筛查。<!-- DALTON_CAP_ELSE -->> 公开渠道或用户提供的专家访谈、行业会议纪要与管理层交流材料，引用时须写明日期和受访者身份（写身份，不写姓名），并注明可靠性（已证实、被反驳、互相矛盾）。专家给出的经营数字，标为"单一来源估计"，与公司披露和卖方数据分开写。<!-- /DALTON_CAP -->
 
 ## 6. 数据入口速查
 
 <!-- DALTON_CAP:company_wiki|sales_notes|tmtb|funda_ai|guidepoint|research_all -->- **研究连接器（独立 MCP 服务）**：已启用的研究库直接调用各自独立连接器（<!-- DALTON_CAP:company_wiki -->`dalton_company_wiki`（`search`/`read`/`list`/`topic`）<!-- /DALTON_CAP --><!-- DALTON_CAP:company_wiki,guidepoint|company_wiki,sales_notes|company_wiki,tmtb|company_wiki,funda_ai -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:guidepoint -->`dalton_guidepoint`（`search_library`）<!-- /DALTON_CAP --><!-- DALTON_CAP:guidepoint,sales_notes|guidepoint,tmtb|guidepoint,funda_ai -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes -->`dalton_sales_notes`（`search`/`read`/`list`）<!-- /DALTON_CAP --><!-- DALTON_CAP:sales_notes,tmtb|sales_notes,funda_ai -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb -->`dalton_tmtb`（`search`/`read`/`list`）<!-- /DALTON_CAP --><!-- DALTON_CAP:tmtb,funda_ai -->、<!-- /DALTON_CAP --><!-- DALTON_CAP:funda_ai -->`dalton_funda_ai`（`search`/`read`/`list`）<!-- /DALTON_CAP --><!-- DALTON_CAP:company_wiki,research_all|guidepoint,research_all|sales_notes,research_all|tmtb,research_all|funda_ai,research_all -->；跨库检索与按前缀读全文用 `dalton_research_all`（`search`/`read`/`list`/`get_document`）<!-- /DALTON_CAP --><!-- DALTON_CAP:!company_wiki,!guidepoint,!sales_notes,!tmtb,!funda_ai,research_all -->跨库检索与按前缀读全文用 `dalton_research_all`（`search`/`read`/`list`/`get_document`）<!-- /DALTON_CAP -->）。
-<!-- /DALTON_CAP --><!-- DALTON_CAP:alphaengine|fund_automations|estimates|cn_hk|data_jobs|community_sources -->- **扩展研究与另类数据连接器**：<!-- DALTON_CAP:alphaengine -->`dalton_alphaengine`（卖方研报/纪要 9 项操作与 `transcript`）<!-- /DALTON_CAP --><!-- DALTON_CAP:fund_automations -->、`dalton_office`（`tmeet`）<!-- /DALTON_CAP --><!-- DALTON_CAP:estimates -->、`dalton_estimates`（`consensus`）<!-- /DALTON_CAP --><!-- DALTON_CAP:cn_hk -->、`dalton_cnhk`（`filings`/`ask`/`quote`）<!-- /DALTON_CAP --><!-- DALTON_CAP:data_jobs -->、`dalton_market_regime`（`snapshot`/`us_topbottom`/`crowding`/`cn_leverage`）<!-- /DALTON_CAP --><!-- DALTON_CAP:community_sources -->、`dalton_community`（`xueqiu`/`employee`/`last30days`/`x_timeline`）<!-- /DALTON_CAP -->，宏观公开数据使用 `dalton_macro`（`get_fred_series`/`get_treasury_data`）。**首次调用前查看 `<mcp-servers>` 与 `.agents/tools/docs/<server>/` 确认参数说明**；每次返回均带 `normalized_params` 展示实际生效的标准参数；遇到 `ok: false` 必须按 `hint` 处理或如实报告数据源取数失败，与“没有数据”明确区分。<!-- DALTON_CAP_ELSE -->- **公开研究与网络检索（`WebSearch` / `web_fetch`）**：通过 `WebSearch` 与 `web_fetch` 检索公开财报电话会纪要、投资者日演示材料、监管公告、行业研究与权威媒体报道，关键事实优先回溯一手披露核实。<!-- /DALTON_CAP -->
+<!-- /DALTON_CAP --><!-- DALTON_CAP:alphaengine|fund_automations|estimates|cn_hk|data_jobs|community_sources -->- **扩展研究与另类数据连接器**：<!-- DALTON_CAP:alphaengine -->`dalton_alphaengine`（卖方研报/纪要 9 项操作与 `transcript`）<!-- /DALTON_CAP --><!-- DALTON_CAP:fund_automations -->、`dalton_office`（`tmeet`）<!-- /DALTON_CAP --><!-- DALTON_CAP:estimates -->、`dalton_estimates`（`consensus`）<!-- /DALTON_CAP --><!-- DALTON_CAP:cn_hk -->、`dalton_cnhk`（`filings`/`ask`/`quote`）<!-- /DALTON_CAP --><!-- DALTON_CAP:data_jobs -->、`dalton_market_regime`（`snapshot`/`us_topbottom`/`crowding`/`cn_leverage`）<!-- /DALTON_CAP --><!-- DALTON_CAP:community_sources -->、`dalton_community`（`xueqiu`/`employee`/`last30days`/`x_timeline`）<!-- /DALTON_CAP -->，宏观公开数据使用 `dalton_macro`（`get_fred_series`/`get_treasury_data`）。**首次调用前查看 `<mcp-servers>` 与 `.agents/tools/docs/<server>/` 确认参数说明**；每次返回均带 `normalized_params` 展示实际生效的标准参数；遇到 `ok: false` 必须按 `hint` 处理或如实报告数据源取数失败，与“没有数据”明确区分。<!-- DALTON_CAP_ELSE -->- **公开研究与网络检索（`WebSearch` / `WebFetch`）**：通过 `WebSearch` 与 `WebFetch` 检索公开财报电话会纪要、投资者日演示材料、监管公告、行业研究与权威媒体报道，关键事实优先回溯一手披露核实。<!-- /DALTON_CAP -->
 - **一手 SEC 财报与核验（`dalton_sec`）**：美股使用 `get_company_facts`（提取规范期间与衍生单季值）、`list_filings`（按 accession〔SEC 申报受理号〕列举申报文件并配合脚本核验）。
 <!-- DALTON_CAP:cn_hk -->- **港股与 A 股公告及数据（`dalton_cnhk`）**：调用 `dalton_cnhk.filings(ticker=..., start=..., end=..., limit=...)` 获取巨潮资讯（cninfo）A 股/港股公告与 PDF 链接（港股传 5 位纯数字如 `"00700"`，A 股传 6 位纯数字如 `"600519"`；查不到，或者需要仅英文版的公告时，再用 `WebSearch` 查 `site:hkexnews.hk`）；调用 `dalton_cnhk.ask(query=..., limit=...)` 查询行情、资金流、两融、龙虎榜、股东、分红回购、AH 溢价及财务表初值（平台财务表属二手初值，核心财务数字必须回公告原文核实；回报与估值须核对复权、分红、拆股与交易/报表币种）。<!-- DALTON_CAP_ELSE -->- **港股与 A 股公告及数据**：通过 `WebSearch` 查披露易（`site:hkexnews.hk`）、巨潮资讯（cninfo）及交易所/公司 IR 官网获取定期报告与业绩公告原文；公开行情与财务汇总表仅作初值参考，核心财务数字必须回公告原文核实；回报与估值须核对复权、分红、拆股与交易/报表币种。<!-- /DALTON_CAP -->
 - **行情与历史估值（默认 `yfinance`）**：股价、复权收益率与相对表现默认使用 `yf_price`（统一基准日规则见 `references/model-standards.md` §8）；历史估值与 EV 倍数使用 `fundamentals.get_financial_ratios`（`key_metrics` 中的 `enterprise_value`、`market_cap`、`ev_to_ebitda`、`ev_to_sales`）或 `yf_fundamentals`。A 股（`source` 为 `"tushare"`）缺少价格派生字段，EV 按 `get_company_overview` 市值 + 负债（`ratios` 中的 `debt_to_equity_ratio` × 同期 `total_stockholders_equity`）− `cash_and_cash_equivalents` 推算并标注 `model-derived`，EV/EBITDA 与 EV/Revenue 以该 EV 分别除以报表 `ebitda` 和 `revenue`，P/E 取 `get_company_overview`；银行、保险、券商的存款与拆借资金属于经营负债，EV 及 EV 倍数记为不适用。
@@ -107,29 +105,8 @@ supersedes_upstream: [research-conventions]
 
 每次会向投资经理推送的运行（`earnings_tm3`、`earnings_t0`、`earnings_tp1`、需推送的 price_move（verdict 非 NO_CHANGE 或赔率发生实质变化）、`director_weekly`、`earnings_calendar`），在结束与调用 `dalton_check_done` 前必须执行推送稿两轮语言审查：
 
-1. **推送稿落盘（路径由各 skill 给定，不要自己拼自动化名）**：把最后一条回复要发送的正文写入该 skill 收尾步骤指定的固定路径（`dalton-earnings-preview` 写 `research/push/{as_of}-earnings-preview-{quarter}.md`，`dalton-earnings-flash` 写 `research/push/{as_of}-earnings-flash-{quarter}.md`，`dalton-earnings-deep` 写 `research/push/{release_date}-earnings-deep-{quarter}.md`，`dalton-stock-move` 写 `research/push/{as_of}-stock-move.md`〔同日多次触发时直接重写该文件并重新审两轮〕，`dalton-weekly-review` 写 Home 下的 `research/push/{end}-director-weekly.md`，`dalton-earnings-calendar` 写 Home 下的 `research/push/{as_of}-earnings-calendar.md`）。内容按通知卡片识别的 `## 结论`、`## 要点`、`## 下一步验证`、`## 来源` 四节组织（卡片展示时「下一步验证」会自动显示为「下一步关注」；缺口与取数失败的披露见 `references/writing.md` §2 第 5 条；`## 来源` 每行先写可读来源说明，文档编号放在行末），**`## 结论` 段必须放在最前**（卡片空间受限时只取首段），正文遵守 `references/writing.md` §2「正文给人读」与 §5「数字、比例、区间与货币符号规范」。`price_move`（`dalton-stock-move`）把论点结论（`verdict`）和当前价格下的赔率（`payoff_assessment`）分开记：只要论点变了（`verdict` 非 `NO_CHANGE`）或当前价格下的赔率发生实质变化（`payoff_assessment.changed` 为 `true`），都要写推送稿、跑两轮语言审查并向投资经理推送；仅当 `verdict` 为 `NO_CHANGE` 且 `payoff_assessment.changed` 为 `false`（含赔率未变，或 `comparable: false` 尚未评估）时，才跳过推送与语言审查（判定细则见 `references/event-verdicts.md` §5）。
-2. **个人推送卡片写作要求与用词对照表（只用于发给投资经理的个人推送卡片；研究报告、知识层文档与群发周报/日报仍沿用原有规范；与 `references/writing.md` §2.3/§2.4 冲突时，个人卡片以本节为准）**：
-   - **只说发生了什么、对我们看法的影响，不新增操作或仓位建议**：`## 结论` 用一两句直白中文说清「发生了什么、对我们看法的影响」，先给结论与影响再给数字，一句话一个意思；结论段只保留 2–3 个最关键的数字，其余放 `## 要点` 或略去；少用否定句。研究里已有行动分类时，按原规则转述「立即行动 / 等待买点 / 等待证据 / 暂不参与」，**禁止新增原文没有的操作建议或仓位判断**。
-   - **五词结论对照（只用于个人卡片，卡片标题、副标题与正文统一使用同一套中文，方向中性、空头观点同样适用）**：
-     | 枚举值（仅 JSON / 知识层） | 个人卡片用词（标题与正文统一） | 含义说明 |
-     |---|---|---|
-     | `NO_CHANGE` | **维持原看法** | 原判断未变（不缩成「基本面看法维持」） |
-     | `THESIS_STRENGTHENED` | **原看法增强** | 原判断得到更多证据支持（不写「看好依据增强」） |
-     | `THESIS_WEAKENED` | **原看法削弱** | 原判断削弱 |
-     | `THESIS_BROKEN` | **原看法失效** | 触发核心证伪条件，原判断失效 |
-     | `NEW_THESIS` | **形成新看法** | 业务或框架变化，需建立新判断 |
-   - **研究术语、状态与异动原因对照（只用于个人卡片；各技能直接引用本表，不另写一套）**：
-     | 原内部词 / 代码 | 个人卡片直白中文 | 准确度要求 |
-     |---|---|---|
-     | 三情景 / 三情景价带 | 悲观 / 基准 / 乐观三档目标价 | 三档各有目标价区间，中点与上下限各有含义；写清具体越过哪条价带端点（如「涨过基准情景目标价上沿 X 美元」「跌破悲观情景目标价下沿」），不笼统写「越过估值区间」 |
-     | 买点价带 | 买入价格区间 / 计划建仓区间 | 保留区间含义与多空适用口径，不缩成单点「买入价位」 |
-     | 含息 / 含现金预期回报 | 预期回报（含分红） / 按当前价算的预期回报（含分红及未计入股数的净回购） | 按原文实际口径写，不把未计入股数的净回购缩成仅剩分红 |
-     | 赔率 / 赔率卡 | 当前价格下的盈亏比（预期回报与所需胜率） | 按实际变化说明预期回报、达到目标所需的胜率或下行风险，不一律简写为「回报空间」 |
-     | 三层保护 | 下行保护（生存、价值、路径风险） | 按实际触及的保护层写清，不笼统只写「安全垫」 |
-     | `Conviction call` | 高确信推荐 | 正文只写中文，不夹带英文 `Conviction call` |
-     | `T-3 / T0 / T+1`、`BMO / AMC`、`Core / Watch`、`Street`、`bogey` | 财报前瞻 / 财报快讯 / 财报深度点评、盘前 / 盘后、核心池 / 跟踪池、卖方一致预期、买方预期门槛 | 不直接留内部排期代号或未解释英文缩写；必须保留的专业术语首次出现时用括号简短解释 |
-     | 财报日历状态（`confirmed` / `pending` / `not_announced` / `reported` / `already_reported` / `scan_failed`） | `confirmed`：日期已确认；`pending`（带候选日期）：日期待确认；`not_announced`（或无候选日期的 `pending`）：公司尚未公布日期；`reported`：业绩已发布；`already_reported`：本期已发布且下季日期未公布；`scan_failed`：这次没查到，下次再试 | 各态分清：`pending` 只有带候选日期时才写「日期待确认」，没有候选日期按「公司尚未公布日期」写；不把「日期已确认」与「业绩已发布」混写，也不把 `scan_failed` 写成尚未公布 |
-     | 异动「维持原看法但盈亏比或保护条件变化」（`NO_CHANGE` 且 `payoff_assessment.changed=true`） | 按主因写清：`price_crossed_band` 股价越过具体目标价端点或进入计划建仓区间；`scenario_revised` 三档目标价假设已重算；`expectations_migrated` 卖方一致预期或买方预期明显变化；`catalyst_expired` 催化事件已兑现、落空或过期；`protection_failed` 下行保护条件失效 | 各自按实际原因表述，不把预期变化、催化过期、保护失效都套成「回报空间变了」 |
+1. **推送稿落盘（路径由各 skill 给定，不要自己拼自动化名）**：把最后一条回复要发送的正文写入该 skill 收尾步骤指定的固定路径。内容按通知卡片识别的 `## 结论`、`## 要点`、`## 下一步验证`、`## 来源` 四节组织（卡片展示时「下一步验证」会自动显示为「下一步关注」；缺口与取数失败的披露见 `references/writing.md` §2 第 5 条；`## 来源` 每行先写可读来源说明，文档编号放在行末），**`## 结论` 段必须放在最前**（卡片空间受限时只取首段），正文遵守 `references/writing.md` §2「正文给人读」与 §5「数字、比例、区间与货币符号规范」。需推送的 `price_move` 的判定见 `references/event-verdicts.md` §5。
+2. **个人推送卡片的写法与用词**：写推送稿前先读 `references/push-cards.md`（五词结论、研究术语、财报日历状态与异动原因的中文对照）；它只用于发给投资经理的个人推送卡片，与 `references/writing.md` §2.3/§2.4 冲突时以它为准。
 3. **两轮语言审查后原样回复**：对本轮写入的推送稿依次调用 `check_language(draft_path=..., round=1)`、按 `.language.md` 清单修改、再调用 `check_language(draft_path=..., round=2)`（若第 2 轮后仍有改动，再跑一次 `round=2` 使记录绑定终稿哈希）；**最后一条回复的正文必须与定稿后的推送稿文件内容逐字相同**。`dalton_check_done` 会检查推送稿是本轮写的、且审完两轮语言审查。
 4. **同一文件"写入 → 审查 → 提交"必须串行**：不要把对同一文件的 `Write`/`Edit` 与 `check_language` / `check_draft` 放在同一批并行调用里。审查读到的必须是落盘后的内容；同一文件（含 `.agents/user/automations/*.json`）也不要两路并行编辑——先写完、再审查、按审查结果改、最后提交，每一步等上一步的返回。
 

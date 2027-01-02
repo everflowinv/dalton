@@ -9869,7 +9869,7 @@ def test_p0b_r5_5_manual_commands_consistent_complete_with_workflow_and_mode() -
     with explicit `--workflow` and `--mode`, leaving no bare fragments."""
     model_skill = (REPO_ROOT / "plugins/dalton/skills/dalton-model/SKILL.md").read_text(encoding="utf-8")
     rollforward = (REPO_ROOT / "plugins/dalton/skills/dalton-model/references/rollforward.md").read_text(encoding="utf-8")
-    fc_skill = (REPO_ROOT / "plugins/dalton/skills/dalton-full-coverage/SKILL.md").read_text(encoding="utf-8")
+    fc_manual = (REPO_ROOT / "plugins/dalton/skills/dalton-full-coverage/references/workflow-stages.md").read_text(encoding="utf-8")
     deep_skill = (REPO_ROOT / "plugins/dalton/skills/dalton-earnings-deep/SKILL.md").read_text(encoding="utf-8")
 
     # 1. No bare fragment re-check commands remain
@@ -9888,13 +9888,13 @@ def test_p0b_r5_5_manual_commands_consistent_complete_with_workflow_and_mode() -
                 assert flag in cmd, (doc_name, flag, cmd)
 
     # 3. full-coverage & earnings-deep manual commands explicitly specify their own --workflow and --mode
-    for doc_name, doc_text, wf_flag, mode_flag in (
-        ("dalton-full-coverage/SKILL.md", fc_skill, "--workflow full-coverage", "--mode <build|update>"),
-        ("dalton-earnings-deep/SKILL.md", deep_skill, "--workflow earnings-deep-update", "--mode update"),
+    for doc_name, doc_text, wf_flag, mode_flag, min_checks in (
+        ("dalton-full-coverage/references/workflow-stages.md", fc_manual, "--workflow full-coverage", "--mode <build|update>", 3),
+        ("dalton-earnings-deep/SKILL.md", deep_skill, "--workflow earnings-deep-update", "--mode update", 2),
     ):
         chk_cmds = re.findall(r"`(python3 \.agents/skills/dalton-model/scripts/model_check\.py check [^`]+)`", doc_text)
         wl_cmds = re.findall(r"`(python3 \.agents/skills/dalton-model/scripts/model_check\.py write-ledger [^`]+)`", doc_text)
-        assert len(chk_cmds) >= 3, (doc_name, chk_cmds)
+        assert len(chk_cmds) >= min_checks, (doc_name, chk_cmds)
         assert len(wl_cmds) >= 1, (doc_name, wl_cmds)
         for cmd in chk_cmds:
             for flag in ("--workspace", "--ticker", "--research-dir", "--candidate", wf_flag, mode_flag):

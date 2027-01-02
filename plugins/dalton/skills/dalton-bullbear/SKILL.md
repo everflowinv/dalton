@@ -13,7 +13,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 本 skill 提供两种交付形态，共用同一套买方分析链：**市场共识（price in 了什么）→ 真正的分歧（Top Debates）→ 盈利预测修正地图（含隐含费用空间与敏感度）→ 催化剂与 KPI → 改判条件**：
 
 1. **对话快速版（默认路径）**：PM 问“X 的多空在争什么 / earnings revision / 近期催化剂”且未要求完整文档，或输入 `/bullbear {TICKER}` 时，由主智能体直接在对话中完成取证与判断，不派发 workflow、不跑财务体检和股东回报支线。
-2. **v4.2 完整成稿（`bullbear-doc` workflow）**：PM 要求正式多空长稿、或按研究议程需要产出完整 v4.2 文档时，启动 `bullbear-doc` workflow（6 个子任务阶段：准备 → 股东回报支线 → 主稿 → 合并 → 独立审稿 → 修订）。
+2. **v4.2 完整成稿（`bullbear-doc` workflow）**：PM 要求正式多空长稿、或按研究议程需要产出完整 v4.2 文档时，启动 `bullbear-doc` workflow（子任务阶段：准备 → 股东回报支线 → 主稿 → 合并 → 独立审稿 → 修订）。
 
 ---
 
@@ -29,7 +29,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
    - **首次覆盖时执行叙事收敛（全列 → 删减 → 下挖底层驱动）**：初次覆盖一家公司、知识层尚无 `debate`（分歧档案）时，先把市场上流传的叙事**全部列出**（不加筛选，含互相矛盾的说法）；再**删减到 2–3 个可研究、真正决定价值的驱动变量（driver）**，逐条写明删除理由；每个驱动变量再**往下挖一层底层驱动**，写明观察指标与数据来源。收敛结果作为本轮"主要分歧"段的输入，并写入知识层 `debate` 与 `drivers`（驱动变量档案）初稿；后续季度重估只做增量更新，不再重跑全量收敛。
 
 2. **一致预期与隐含费用空间**
-   - <!-- DALTON_CAP:estimates -->在 PTC（`execute_code`）中调用 `dalton_estimates.consensus(ticker=T)`<!-- DALTON_CAP_ELSE -->通过公开市场数据工具（行情与一致预期接口或 `WebSearch`）<!-- /DALTON_CAP -->，获取本财年（`0y`）与下一财年（`+1y`）EPS、收入一致预期、7/30/90 天 EPS 修正轨迹、近 30 天上调/下调次数，以及近 4 次财报次日涨跌。
+   - <!-- DALTON_CAP:estimates -->在代码执行里调用 `dalton_estimates.consensus(ticker=T)`<!-- DALTON_CAP_ELSE -->通过公开市场数据工具（行情与一致预期接口或 `WebSearch`）<!-- /DALTON_CAP -->，获取本财年（`0y`）与下一财年（`+1y`）EPS、收入一致预期、7/30/90 天 EPS 修正轨迹、近 30 天上调/下调次数，以及近 4 次财报次日涨跌。
    - 每次取数将原始 JSON（附 `_meta{route, fetched_at, source}`）存盘到 `data/consensus/<YYYY-MM-DD_HHMM>.json`。
    - 运行隐含费用测算脚本（或调用同名函数）：
      ```bash
@@ -80,11 +80,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 当 PM 要求完整文档、深度多空成稿，或议程自动任务触发完整成稿时：
 
-### 开始前：检查未完成的 run（中断续跑）
-
-- 读 `research/<as_of>-bullbear/.progress.json`（及 `research/` 下其他 `*/.progress.json`），看是否有本 workflow 的 `status` 不是终态（`completed`/`failed`/`cancelled`）的 run。
-- 有未完成的 run 时不要新开 run：用**原参数**调用 `RunWorkflow(workflow="bullbear-doc", params={...原参数..., "progress_path": "research/<as_of>-bullbear/.progress.json"}, resume="<.progress.json 里的 run_id>")` 续跑；label、prompt 哈希与产物哈希都一致的已完派发会直接复用，不重复派子任务。若前一次 run 因审稿 `block` 等原因提前停止，补齐问题后同样用**原参数**加 `resume` 重跑（workflow 返回值里已提供 `resume_hint`）。
-- 全新启动时也在 `params` 里带上 `"progress_path": "research/<as_of>-bullbear/.progress.json"`，让中断后的 run 可被发现与续跑。
+开始前读 `research/<as_of>-bullbear/.progress.json`（及 `research/` 下其他日期的 `*/.progress.json`）：有本工作流未到终态（`completed`/`failed`/`cancelled`）的 run 时，用原参数加 `resume="<该 run_id>"` 续跑，不新开 run；审稿 `block` 停下的 run 补齐问题后同样续跑（规则见 `dalton-conventions` §9）。
 
 1. **加载 workflow 工具**
    - 用 Read 工具读 `.agents/skills/run-workflow/SKILL.md` 了解 workflow 规范（workflow 启用时，加载本 skill 会自动解锁 `RunWorkflow`）。
@@ -108,14 +104,14 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
        }
      }
      ```
-   - Workflow 内部自动执行 6 个派发阶段：
+   - Workflow 内部自动执行以下派发阶段：
      - **阶段 1（准备）**：跑 `.agents/skills/dalton-financial-lenses/scripts/anchors.py` 锁定市值与汇率（`anchors.json`）；跑 `.agents/skills/dalton-bullbear/scripts/fincheck.py` 生成资产负债表触发项与 Capex 体检（`fincheck.md`）；存一致预期快照并跑 `implied_model.py`（`consensus.md`，倒推结果标为「一致预期倒推」）；跑 `python3 .agents/skills/dalton-model/scripts/model_status.py --workspace-dir .`（已知最新已披露季度时传 `--latest-disclosed <季度>`）读取本方模型状态（存 `model-status.json`，读不到时照常运行；模型落后处理见 `.agents/skills/dalton-model/SKILL.md`「运行开头看模型是否落后」）；锁定价格锚（`price.md`）。
      - **阶段 2（股东回报支线）**：按 `references/return-branch.md` 与 `return_score.py` 产出第一节（`return.md`，≤40 行）、第九节附录（`return_appendix.md`，≤30 行）与 5 条摘要（`return_summary.md`）。
      - **阶段 3（主稿）**：按 `references/v42-structure.md` 和 `templates/bullbear.md` 撰写 `main.md`，跑 `scripts/bb_check.py` 修到 0 WARN。
      - **阶段 4（合并与审稿）**：把 `return.md` 插入 `<!-- INSERT:return -->`、`return_appendix.md` 插入 `<!-- INSERT:return_appendix -->`，生成 `drafts/<as_of>-bullbear.md`，复跑 `bb_check.py` 到 0 WARN，并派 `dalton-reviewer` 独立审稿（含核查“`## 引用` 表存在且每个 `[引用N]` / `[回报引用N]` 都能在表里找到”）。
      - **阶段 5（修订）**：按审稿意见处理全部 `must_fix`（必改项）与可改的 `nice_to_have`（可选改进项），复跑 `bb_check.py` 确认 0 WARN（单次运行内最多 2 轮修订→复审、终审封顶 3 轮；第 3 轮仍未通过时写 `research/<as_of>-bullbear/review-open-items.md` 并以交 PM 结束，主智能体**不要再续跑**，向用户报告剩余问题）。
    - **Workflow 不可用时的降级路径**：
-     - **`workflow.enabled` 已关闭**（工具列表不含 `RunWorkflow`）：主智能体手工按阶段 1 到 5 执行并输出 `drafts/<as_of>-bullbear.md`。草稿及本次产出中其他给人读的 `.md` 笔记均须完成两轮语言审查（细则、不审文件范围与可选 `check_draft` 见 `dalton-publish`），顺序不可颠倒：成稿后先运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=1)` 并按清单改语言，再首次派 `dalton-reviewer` 审稿；修订定稿后运行 `check_language(draft_path="drafts/<as_of>-bullbear.md", round=2)` 并按清单改语言。若尚未取得结论为 `pass`（通过）的审稿，或当前草稿与最近一次 `pass` 审稿时的草稿不同（无论是按审稿意见修订，还是第 2 轮语言审查改了字），均须重新计算哈希并重新派 `dalton-reviewer` 审稿，覆盖 `review.json`；仅当最近一次审稿已为 `pass` 且草稿哈希未变时无需重审。每次派 `dalton-reviewer` 前，先计算被审草稿的 SHA-256 哈希写入派发提示词，再将返回的审稿 JSON（含 `verdict`〔审稿结论：`pass` 通过 / `revise` 需修订 / `block` 不得发布〕、`summary`、`items` 逐项覆盖 1–9 项检查、`must_fix`、`nice_to_have`，若有 `files` 随回复保存，审稿人不回填哈希）原样保存到 `research/<as_of>-bullbear/review.json`，并写入 `draft_sha256` 字段。收尾调用 `dalton_check_done(workflow="bullbear-doc", params={"ticker": "<TICKER>", "workspace_dir": "<当前工作区路径>", "as_of": "<as_of>", "manual": true})`（省略 `run_id`），由该工具核对 `review.json` 中的审稿结果。
+     - **`workflow.enabled` 已关闭**（工具列表不含 `RunWorkflow`）：主智能体按上述阶段 1 到 5 手工执行，审稿与语言审查顺序见 `references/manual-path.md`。
      - **否则**（`workflow.enabled` 未关闭）：`RunWorkflow` 不在工具列表时，先用 **Read 工具**（不要用 Bash `cat`）读 `.agents/skills/run-workflow/SKILL.md` 后重试；仍没有就停下，告诉 PM「RunWorkflow 不可用」，不要自行手动派发 Task 子智能体代跑。
 
 3. **主智能体核查与收尾**
@@ -156,6 +152,7 @@ Fund methodology: .agents/skills/dalton-conventions/SKILL.md — read before the
 
 ## 四、本 Skill 目录文件
 
+- `references/manual-path.md`：工作流关闭时手工执行的审稿与语言审查步骤。
 - `references/v42-structure.md`：v4.2 完整成稿章节结构、写作与引用规则、信源检索细则。
 - `references/return-branch.md`：股东回报支线（第一节 ≤40 行、第九节附录 ≤30 行、5 条摘要）规则。
 - `references/ai-revenue-rules.md`：AI 收入口径（已确认收入 vs ARR vs TCV/RPO）与 AI 提效费用核查规则。

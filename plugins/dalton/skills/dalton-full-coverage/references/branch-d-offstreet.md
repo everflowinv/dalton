@@ -15,11 +15,11 @@
 - **逻辑边界**：合成式或公开检索不保证枚举完整，**严禁用“X 上没搜到某负面消息”来证明该风险不存在**。
 
 ### D2. 雪球与中文投资社区讨论（中概股、港股、A 股及全球科技龙头适用）
-- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.xueqiu(operation="posts", ticker=..., pages=2)`（港股传 5 位如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`）与 `dalton_community.xueqiu(operation="search", query=f"{公司名/TICKER}", pages=2)` 检索关于目标公司的深度分析帖与高赞财报拆解，对关键长帖调用 `operation="post"` 读全文、调用 `operation="comments"` 读高赞评论<!-- DALTON_CAP:cn_hk -->（若目标公司为港股或 A 股，按单一意图分别调用 `dalton_cnhk.ask(query=f"{code_or_name} 机构调研", limit=50)` 与 `dalton_cnhk.ask(query=f"{code_or_name} 股东户数", limit=50)` 采集机构调研纪要与股东户数变化）<!-- /DALTON_CAP -->。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与 `web_fetch` 检索雪球及中文投资社区关于目标公司的深度分析帖与财报拆解（若为港股或 A 股，同步检索公开机构调研纪要与定期报告股东户数变化）。<!-- /DALTON_CAP -->
+- <!-- DALTON_CAP:community_sources -->调用 `dalton_community.xueqiu(operation="posts", ticker=..., pages=2)`（港股传 5 位如 `"00700"`、`"06181"`，A 股传 `"SH600519"` / `"SZ300750"`）与 `dalton_community.xueqiu(operation="search", query=f"{公司名/TICKER}", pages=2)` 检索关于目标公司的深度分析帖与高赞财报拆解，对关键长帖调用 `operation="post"` 读全文、调用 `operation="comments"` 读高赞评论<!-- DALTON_CAP:cn_hk -->（若目标公司为港股或 A 股，按单一意图分别调用 `dalton_cnhk.ask(query=f"{code_or_name} 机构调研", limit=50)` 与 `dalton_cnhk.ask(query=f"{code_or_name} 股东户数", limit=50)` 采集机构调研纪要与股东户数变化）<!-- /DALTON_CAP -->。<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与 `WebFetch` 检索雪球及中文投资社区关于目标公司的深度分析帖与财报拆解（若为港股或 A 股，同步检索公开机构调研纪要与定期报告股东户数变化）。<!-- /DALTON_CAP -->
 - 重点提取：高水平个人/机构投资者对公司商业模式细节、渠道调研、分部拆算的独立推演，以及散户情绪拥挤度；引用时必须带平台、日期与原帖 URL。
 
 ### D3. 员工评价与组织文化信号（Glassdoor / Blind / 职场社区）
-- <!-- DALTON_CAP:community_sources -->默认调用免费的 `dalton_community.employee(operation="blind", company=..., pages=2)` 与 `dalton_community.employee(operation="summary", company=..., pages=40)` 采集员工评价与聚合趋势（注意：Blind 第 31 条以后的锁死占位正文 `body_locked: true` / lorem ipsum 不得作为证据；付费源 `operation="indeed"` 与 `operation="glassdoor"` 默认关闭，**只有在用户明确要求时**才传 `allow_paid=True` 调用），<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与 `web_fetch` 检索 Glassdoor、Blind、Levels.fyi 等职场社区公开可见的员工评分与聚合评价趋势，<!-- /DALTON_CAP -->重点服务 **Q4（Good People：管理层与企业文化）**：
+- <!-- DALTON_CAP:community_sources -->默认调用免费的 `dalton_community.employee(operation="blind", company=..., pages=2)` 与 `dalton_community.employee(operation="summary", company=..., pages=40)` 采集员工评价与聚合趋势（注意：Blind 第 31 条以后的锁死占位正文 `body_locked: true` / lorem ipsum 不得作为证据；付费源 `operation="indeed"` 与 `operation="glassdoor"` 默认关闭，**只有在用户明确要求时**才传 `allow_paid=True` 调用），<!-- DALTON_CAP_ELSE -->通过 `WebSearch` 与 `WebFetch` 检索 Glassdoor、Blind、Levels.fyi 等职场社区公开可见的员工评分与聚合评价趋势，<!-- /DALTON_CAP -->重点服务 **Q4（Good People：管理层与企业文化）**：
   - CEO 支持率、商业前景评分、薪酬与激励兑现度；
   - 研发与销售团队的人员流动方向（核心人才流向哪家竞对，或从哪家竞对挖人）；
   - 内部组织架构重组、官僚化/大公司病、一线员工对管理层战略（如 AI 转型、降本增效）真实执行情况的反馈。

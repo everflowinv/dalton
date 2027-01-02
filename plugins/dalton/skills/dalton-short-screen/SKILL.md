@@ -65,7 +65,7 @@ dalton_sec.search_smart_facts(ticker="{TICKER}", query="contract assets and cont
 
 ### 维度 2：高管薪酬与激励分析（`DEF 14A` / 外国发行人 `20-F Item 6.B`）
 
-- **数据源**：最新 Proxy Statement（`DEF 14A`）；**外国私人发行人无 `DEF 14A` 时改查 `20-F` 的 `Item 6.B`（Compensation）**。`DEF 14A` 篇幅较长时先用 `search-text` 定位 CD&A 与 Summary Compensation Table，禁止用 `WebFetch` 猜 SEC URL。
+- **数据源**：最新 Proxy Statement（`DEF 14A`）；**外国私人发行人无 `DEF 14A` 时改查 `20-F` 的 `Item 6.B`（Compensation）**。`DEF 14A` 篇幅较长时先用 `dalton_sec.search_filing_text` 定位 CD&A 与 Summary Compensation Table，禁止用 `WebFetch` 猜 SEC URL。
 - **Dalton 取数调用**：
 
 ```python

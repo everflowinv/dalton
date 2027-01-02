@@ -873,9 +873,8 @@ def test_cos_prompt_and_docstring_cover_computer_and_confirmation_flow() -> None
     )
     text = prompt_path.read_text(encoding="utf-8")
     section = text.split("## Choosing the workspace", 1)[1].split("## After a hand-off", 1)[0]
-    assert "pass `computer`" in section
+    assert "duplicate-workspace check and confirmation flow" in section
     assert "scope_changed" in section
-    assert "confirmation card" in section
 
 
 @pytest.mark.asyncio

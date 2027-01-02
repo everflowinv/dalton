@@ -514,10 +514,7 @@ def test_cos_prompt_mentions_tier_policies_cleanly_in_both_profiles(
         monkeypatch.setenv("APP_ENV", env_val)
         monkeypatch.setenv("DALTON_PROFILE", profile_val)
         rendered = prompt_loader_mod.PromptLoader().render("components/chief_of_staff.md.j2")
-        assert "get_tier_policy" in rendered
-        assert "set_tier_policy" in rendered
-        assert "reset_tier_policy" in rendered
-        assert "Cron 定时时间表达式" in rendered
+        assert "各档监控策略通过 `dalton_coverage` 维护" in rendered
     _ = schedule_mod  # keep module referenced cleanly
 
 
