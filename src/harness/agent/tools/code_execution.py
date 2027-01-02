@@ -31,6 +31,7 @@ from harness.core.paths import (
 from harness.core.sandbox import livefs_mount
 from harness.core.sandbox.execution import JobExecFailed
 from harness.core.sandbox.jobs.runner import Arrival, Ended, Failed, JobContext, JobOutcome
+from src.dalton.own_computer_commands import confirm_on_own_machine  # DALTON-HOOK(own-computers)
 from src.observability import (
     TOOL_CHANNEL,
     TOOL_PROVIDER,
@@ -161,6 +162,10 @@ def create_execute_code_tool(
         config: RunnableConfig,
         tool_call_id: Annotated[str, InjectedToolCallId],
     ) -> tuple[str, dict[str, Any]]:
+        # DALTON-HOOK(own-computers): formatting a disk or deleting a whole home waits for the user
+        answers = hand_off.user_id if hand_off is not None and hand_off.background else None
+        if stopped := await confirm_on_own_machine(code, backend.provider, config, user_id=answers):
+            return stopped
         call = CommandCall("ExecuteCode", code, description, config, tool_call_id, session)
         return await _guarded(code, config, lambda call_id: _run(call, call_id))
 

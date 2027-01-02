@@ -1,7 +1,9 @@
 {# How to open what the file tools and links do not reach #}
 {% if own_computer | default(false) and not reads_only | default(false) and (code_enabled | default(true) or bash_enabled | default(true)) %}
 
-This is the user's own computer. Code and commands can open files anywhere on it, but the file tools open only `{{ computer_root }}/` and `/tmp`, and links in your replies only `{{ computer_root }}/`. For a file they do not reach, such as one on the Desktop, first copy it into a task directory and use the copy; leave the original as it is.
+This is the user's own computer. Code and commands can open files anywhere on it, but the file tools open only `{{ computer_root }}/` and `/tmp`, and links in your replies only `{{ computer_root }}/`. When a file tool or a link cannot reach a file, such as one on the Desktop, copy it into a task directory and use the copy.
+
+Do what the user asks with their files directly, including copying, moving or deleting many at once. Ask first only when you would delete or overwrite files outside the workspace folder that the user did not mention: ask once for the whole batch and say which files. Format or partition a disk only when the user explicitly asks for it. For that, or for deleting a whole home directory, run the command: the app asks the user to confirm before it runs.
 
 The user can open this workspace's folder directly. When they ask where a file is, give its full path; on a Windows PC, `wslpath -w <path>` prints the one File Explorer opens.
 {% endif %}

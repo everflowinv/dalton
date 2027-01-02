@@ -52,6 +52,7 @@ from harness.agent.middleware.turn_end import ending_round, ends_turn
 from harness.agent.middleware.wakeups import WakeupCancelNoticeMiddleware
 from harness.agent.parts import DirectToolGuard
 from harness.core.claude_code_clis import CliQueue
+from src.dalton.own_computer_commands import may_ask  # DALTON-HOOK(own-computers)
 from src.llms.claude_code import ClaudeCodeTarget
 from src.tools.secretary._commands import puts_card  # DALTON-HOOK(cos-settings-tools)
 
@@ -70,7 +71,8 @@ def waits_for_user(held: frozenset[str]):
 
     def waits(name: str, args: Mapping[str, Any]) -> bool:
         # DALTON-HOOK(cos-settings-tools): route server-side CoS card calls (e.g. manage_workspaces create) to the resumable held node so approval_snapshots are persisted before interrupt
-        return name == ask_user.TOOL_NAME or puts_card(name, args) or name in held
+        # DALTON-HOOK(own-computers): so may a command that formats a disk or deletes a whole home
+        return name == ask_user.TOOL_NAME or puts_card(name, args) or name in held or may_ask(name, args)
 
     return waits
 
