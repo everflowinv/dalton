@@ -145,8 +145,8 @@ export function FeishuReadScopesCard({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 text-xs"
+            size="compact"
+            className="text-xs"
             disabled={!dirty || saveMutation.isPending}
             onClick={() => saveMutation.mutate()}
             data-testid="dalton-feishu-scopes-save"

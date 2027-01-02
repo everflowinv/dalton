@@ -461,8 +461,7 @@ export function KeyPoolField({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="tap-target h-7 text-xs"
+                size="xs"
                 data-testid={`${group}-discard-draft-btn`}
                 onClick={handleDiscardDraft}
               >
@@ -471,8 +470,7 @@ export function KeyPoolField({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="tap-target h-7 text-xs"
+                size="xs"
                 data-testid={`${group}-rebase-draft-btn`}
                 onClick={handleRebaseDraft}
               >
@@ -678,22 +676,22 @@ export function KeyPoolField({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="compact"
                         disabled={busy || isSlotProbing}
                         onClick={() => handleConfirmKeepSlot(row.rowId)}
                         data-testid={`${group}-confirm-keep-slot-${displaySlot}`}
-                        className="h-8 px-2.5 text-xs"
+                        className="px-2.5 text-xs"
                       >
                         {t('settings:dalton.deploymentCredentials.keyPoolConfirmKeepSlot')}
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
+                        size="compact"
                         disabled={busy || isSlotProbing}
                         onClick={() => handleRemoveSlot(row.rowId)}
                         data-testid={`${group}-confirm-delete-slot-${displaySlot}`}
-                        className="h-8 px-2.5 text-xs text-[var(--color-loss)]"
+                        className="px-2.5 text-xs text-[var(--color-loss)]"
                       >
                         {t('settings:dalton.deploymentCredentials.keyPoolConfirmDeleteSlot')}
                       </Button>

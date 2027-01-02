@@ -488,8 +488,8 @@ export function DaltonWeixinBotCard() {
                         type="button"
                         variant="outline"
                         tone="danger"
-                        size="sm"
-                        className="h-8 text-xs tap-target"
+                        size="compact"
+                        className="text-xs"
                         disabled={unbindMutation.isPending}
                         onClick={() => openUnbindDialog(member)}
                         data-testid={`dalton-weixin-admin-unbind-${member.user_id}`}
@@ -627,8 +627,8 @@ export function DaltonWeixinBotCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs tap-target"
+              size="compact"
+              className="text-xs"
               disabled={unbindMutation.isPending}
               onClick={() => {
                 setUnbindTarget(null);
@@ -641,8 +641,8 @@ export function DaltonWeixinBotCard() {
             <Button
               type="button"
               variant="destructive"
-              size="sm"
-              className="h-8 text-xs tap-target"
+              size="compact"
+              className="text-xs"
               disabled={!selectedReason || unbindMutation.isPending}
               onClick={handleConfirmUnbind}
               data-testid="dalton-weixin-admin-unbind-confirm"

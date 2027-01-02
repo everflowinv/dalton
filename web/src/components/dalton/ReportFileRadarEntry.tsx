@@ -220,8 +220,7 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="tap-target h-9 md:h-7 gap-1.5 text-xs"
+            size="xs"
           >
             <Radar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{t('automation:reportFileRadarEntry', { count: tickers.length })}</span>
@@ -257,9 +256,8 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    size="xs"
                     onClick={handleRetry}
-                    className="tap-target h-9 md:h-7 px-2.5 text-xs"
                   >
                     {t('common.retry')}
                   </Button>
@@ -349,19 +347,17 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
                       ref={confirmCancelRef}
                       type="button"
                       variant="outline"
-                      size="sm"
+                      size="xs"
                       disabled={isBusy}
                       onClick={cancelPending}
-                      className="tap-target h-9 md:h-7 px-2.5 text-xs"
                     >
                       {t('common.cancel')}
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       disabled={isBusy}
                       onClick={() => void confirmPending()}
-                      className="tap-target h-9 md:h-7 px-2.5 text-xs"
                     >
                       {t('automation:radarQuickAddConfirmBtn')}
                     </Button>
@@ -401,10 +397,10 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   disabled={addableTickers.length === 0 || isBusy || isConfirming}
                   onClick={handleToggleAll}
-                  className="tap-target h-9 md:h-7 px-2 text-xs"
+                  className="px-2"
                 >
                   {allAddableSelected
                     ? t('automation:reportFileRadarDeselectAll')
@@ -412,10 +408,10 @@ export function ReportFileRadarEntry({ content }: ReportFileRadarEntryProps): Re
                 </Button>
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   disabled={selectedCount === 0 || isBusy || isConfirming}
                   onClick={handleSubmit}
-                  className="tap-target h-9 md:h-7 px-3 text-xs"
+                  className="px-3"
                 >
                   {isBusy
                     ? t('automation:reportFileRadarAdding')

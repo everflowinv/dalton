@@ -714,8 +714,8 @@ export function DaltonNotifyTargetsCard() {
                               <Button
                                 type="button"
                                 variant="ghost"
-                                size="sm"
-                                className="h-8 gap-1 text-xs"
+                                size="compact"
+                                className="gap-1 text-xs"
                                 disabled={isTesting}
                                 onClick={() => testMutation.mutate(item.target)}
                                 data-testid={`dalton-notify-test-${item.platform}`}
@@ -809,8 +809,8 @@ export function DaltonNotifyTargetsCard() {
                     })}
                     <Button
                       type="button"
-                      size="sm"
-                      className="h-9 md:h-8 text-xs"
+                      size="compact"
+                      className="text-xs"
                       disabled={!shareCommentDirty || updatePrefs.isPending}
                       onClick={() => void handleShareCommentSave()}
                       data-testid="dalton-share-comment-notify-save"
@@ -850,8 +850,8 @@ export function DaltonNotifyTargetsCard() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-8 text-xs"
+                size="compact"
+                className="text-xs"
                 disabled={updatePrefs.isPending}
                 onClick={() => void handleManualAdd()}
                 data-testid="dalton-notify-manual-add"
@@ -900,8 +900,8 @@ export function DaltonNotifyTargetsCard() {
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
-                            className="h-8 gap-1 text-xs"
+                            size="compact"
+                            className="gap-1 text-xs"
                             disabled={isTesting}
                             onClick={() => testMutation.mutate(target)}
                           >

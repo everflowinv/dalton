@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useLocale } from '@/hooks/useLocale';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useCapabilities } from '@/hooks/useCapabilities';
@@ -136,15 +136,11 @@ export function DaltonSystemJobsCard({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
-                    className="h-8 gap-1 px-2 text-xs"
+                    size="compact"
+                    className="gap-1 px-2 text-xs"
                     onClick={() => toggleLog(job.key)}
                   >
-                    {logOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    )}
+                    <FoldArrow open={logOpen} />
                     <span>
                       {logOpen
                         ? t('dalton:systemJobs.hideLogs')

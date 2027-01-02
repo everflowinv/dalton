@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { ConfirmStrip } from '@/components/mcp/McpPrimitives';
 import ConfirmDialog from '@/components/ui/confirm-dialog';
+import { cn } from '@/lib/utils';
 
 export interface DaltonActionConfirmButtonProps {
   label: string;
@@ -16,7 +17,6 @@ export interface DaltonActionConfirmButtonProps {
   mode?: 'dialog' | 'strip';
   variant?: 'outline' | 'ghost' | 'destructive';
   tone?: 'danger';
-  size?: 'sm' | 'default';
   icon?: ReactNode;
   className?: string;
   ariaLabel?: string;
@@ -39,7 +39,6 @@ export function DaltonActionConfirmButton({
   mode = 'dialog',
   variant = 'outline',
   tone = 'danger',
-  size = 'sm',
   icon,
   className,
   ariaLabel,
@@ -75,12 +74,12 @@ export function DaltonActionConfirmButton({
         type="button"
         variant={variant}
         tone={variant === 'destructive' ? undefined : tone}
-        size={size}
+        size="compact"
         disabled={disabled || busy}
         onClick={() => setConfirming(true)}
         aria-label={ariaLabel}
         data-testid={testId}
-        className={className ?? 'h-8 text-xs gap-1'}
+        className={cn('gap-1 text-xs', className)}
       >
         {icon}
         <span>{label}</span>

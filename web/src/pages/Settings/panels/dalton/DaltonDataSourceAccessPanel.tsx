@@ -533,14 +533,14 @@ export function DaltonDataSourceAccessPanel() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
+            size="compact"
             disabled={!encryptionReady || !teamQuery.data}
             onClick={() => {
               if (!teamQuery.data) return;
               setTeamFeedback(null);
               setModalState({ mode: 'create', revision: teamQuery.data.revision });
             }}
-            className="tap-target h-9 gap-1 md:h-8"
+            className="gap-1"
             data-testid="team-connectors-add-button"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -581,14 +581,13 @@ export function DaltonDataSourceAccessPanel() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="compact"
                 disabled={!encryptionReady}
                 onClick={() => {
                   if (!teamQuery.data) return;
                   setTeamFeedback(null);
                   setModalState({ mode: 'create', revision: teamQuery.data.revision });
                 }}
-                className="tap-target h-9 gap-1.5 md:h-8"
                 data-testid="team-connectors-empty-add-button"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -677,7 +676,7 @@ export function DaltonDataSourceAccessPanel() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
+                          size="xs"
                           disabled={!encryptionReady || teamBusy}
                           onClick={() => {
                             if (!teamQuery.data) return;
@@ -689,7 +688,7 @@ export function DaltonDataSourceAccessPanel() {
                               revision: teamQuery.data.revision,
                             });
                           }}
-                          className="tap-target h-9 px-2 text-xs md:h-7"
+                          className="px-2"
                           data-testid={`team-connector-edit-${item.id}`}
                         >
                           {t('settings:dalton.teamConnectors.editButton')}
@@ -697,13 +696,13 @@ export function DaltonDataSourceAccessPanel() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
+                          size="xs"
                           disabled={!encryptionReady || teamBusy}
                           onClick={() => {
                             setTeamFeedback(null);
                             setDeleteTarget(item);
                           }}
-                          className="tap-target h-9 px-2 text-xs text-[var(--color-loss)] hover:text-[var(--color-loss)] md:h-7"
+                          className="px-2 text-[var(--color-loss)] hover:text-[var(--color-loss)]"
                           data-testid={`team-connector-delete-${item.id}`}
                         >
                           {t('settings:dalton.teamConnectors.deleteButton')}

@@ -273,8 +273,8 @@ export function MonitorsList(): React.ReactElement {
             {...buttonSlot('outline')}
             className={buttonClass({
               variant: 'outline',
-              size: 'sm',
-              className: 'tap-target h-8 shrink-0 gap-1.5 px-2.5 text-xs',
+              size: 'compact',
+              className: 'shrink-0 px-2.5 text-xs',
             })}
           >
             <ExternalLink className="h-3.5 w-3.5" />
@@ -284,8 +284,8 @@ export function MonitorsList(): React.ReactElement {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="tap-target h-8 gap-1.5 px-2.5 text-xs"
+              size="compact"
+              className="px-2.5 text-xs"
               disabled={isRevoking}
               onClick={() => setRevokeTarget(doc)}
             >
@@ -323,8 +323,8 @@ export function MonitorsList(): React.ReactElement {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="tap-target h-8 gap-1.5 text-xs shrink-0"
+            size="compact"
+            className="text-xs shrink-0"
             onClick={handleRefresh}
             disabled={refreshing}
           >

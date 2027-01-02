@@ -49,9 +49,9 @@ export function MobileWatchlistDrawer({
             <Button
               type="button"
               variant="ghost"
-              size="icon"
+              size="icon-xs"
               aria-label={t('common.close')}
-              className="tap-target h-7 w-7 text-(--color-text-secondary)"
+              className="text-(--color-text-secondary)"
             >
               <X className="h-4 w-4" />
             </Button>

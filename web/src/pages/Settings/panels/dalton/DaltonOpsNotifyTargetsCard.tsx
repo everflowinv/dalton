@@ -706,7 +706,7 @@ export function DaltonOpsNotifyTargetsCard() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-9 gap-1 text-xs"
+                  className="gap-1 text-xs"
                   disabled={!canWrite || !selectedCandidate}
                   onClick={handleAddCandidate}
                   data-testid="dalton-ops-notify-candidate-add"
@@ -747,7 +747,7 @@ export function DaltonOpsNotifyTargetsCard() {
                   type="submit"
                   variant="outline"
                   size="sm"
-                  className="h-9 gap-1 text-xs"
+                  className="gap-1 text-xs"
                   disabled={!canWrite || !manualInput.trim()}
                   data-testid="dalton-ops-notify-manual-add"
                 >
@@ -781,8 +781,7 @@ export function DaltonOpsNotifyTargetsCard() {
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="tap-target h-7 text-xs"
+                      size="xs"
                       disabled={opsQuery.isFetching}
                       onClick={() => void handleRefresh(true)}
                       data-testid="dalton-ops-notify-conflict-refresh"
@@ -875,8 +874,8 @@ export function DaltonOpsNotifyTargetsCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-8 gap-1 text-xs"
+                          size="compact"
+                          className="gap-1 text-xs"
                           disabled={test?.sending === true || !isSaved}
                           title={
                             isSaved
@@ -897,8 +896,8 @@ export function DaltonOpsNotifyTargetsCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="h-8 gap-1 text-xs"
+                          size="compact"
+                          className="gap-1 text-xs"
                           disabled={!canWrite}
                           aria-label={`${t('settings:dalton.opsNotifyTargets.removeButton')} ${displayTitle}`}
                           onClick={() => handleRemoveTarget(target)}
@@ -952,8 +951,8 @@ export function DaltonOpsNotifyTargetsCard() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-8 text-xs"
+                  size="compact"
+                  className="text-xs"
                   disabled={saveMutation.isPending}
                   onClick={handleDiscard}
                   data-testid="dalton-ops-notify-discard"
@@ -964,8 +963,8 @@ export function DaltonOpsNotifyTargetsCard() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-8 text-xs"
+                size="compact"
+                className="text-xs"
                 disabled={!canSave}
                 onClick={handleSave}
                 data-testid="dalton-ops-notify-save"

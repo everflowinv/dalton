@@ -751,8 +751,8 @@ export function DaltonTeamBudgetCard({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs"
+              size="compact"
+              className="text-xs"
               disabled={isSaving}
               onClick={() => void handleSaveTeamBudget()}
               data-testid="dalton-team-budget-save"

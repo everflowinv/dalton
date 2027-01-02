@@ -1289,8 +1289,8 @@ export function PersonalIntegrationsCard() {
                       {showConnect && (
                         <Button
                           type="button"
-                          size="sm"
-                          className="h-8 px-2 text-xs"
+                          size="compact"
+                          className="px-2 text-xs"
                           disabled={!canConnect || isBusy}
                           onClick={() =>
                             authorizeMutation.mutate({
@@ -1306,8 +1306,8 @@ export function PersonalIntegrationsCard() {
                       {showReauth && (
                         <Button
                           type="button"
-                          size="sm"
-                          className="h-8 px-2 text-xs"
+                          size="compact"
+                          className="px-2 text-xs"
                           disabled={!canConnect || isBusy}
                           onClick={() =>
                             authorizeMutation.mutate({
@@ -1323,9 +1323,9 @@ export function PersonalIntegrationsCard() {
                       {showCalendarWriteGrantBtn && (
                         <Button
                           type="button"
-                          size="sm"
+                          size="compact"
                           variant="outline"
-                          className="h-8 px-2 text-xs"
+                          className="px-2 text-xs"
                           disabled={!canConnect || isBusy}
                           data-testid="calendar-write-grant"
                           onClick={() =>
@@ -1343,9 +1343,9 @@ export function PersonalIntegrationsCard() {
                       {showSwitch && (
                         <Button
                           type="button"
-                          size="sm"
+                          size="compact"
                           variant="outline"
-                          className="h-8 px-2 text-xs"
+                          className="px-2 text-xs"
                           disabled={!canConnect || isBusy}
                           onClick={() =>
                             setPreSwitchTarget({
@@ -1361,9 +1361,9 @@ export function PersonalIntegrationsCard() {
                       {showDisconnect && conn && (
                         <Button
                           type="button"
-                          size="sm"
+                          size="compact"
                           variant="outline"
-                          className="h-8 px-2 text-xs"
+                          className="px-2 text-xs"
                           disabled={isBusy}
                           onClick={() =>
                             setDisconnectDialog({
@@ -1430,9 +1430,9 @@ export function PersonalIntegrationsCard() {
                 {purge.remote_revoke_status === 'failed_retryable' && (
                   <Button
                     type="button"
-                    size="sm"
+                    size="compact"
                     variant="outline"
-                    className="h-8 gap-1 text-xs"
+                    className="gap-1 text-xs"
                     disabled={retryRevokeMutation.isPending}
                     onClick={() => retryRevokeMutation.mutate(purge.purge_id)}
                   >

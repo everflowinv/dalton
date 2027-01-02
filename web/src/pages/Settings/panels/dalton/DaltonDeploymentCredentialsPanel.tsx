@@ -2,8 +2,6 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
-  ChevronDown,
-  ChevronRight,
   Copy,
   ExternalLink,
   Eye,
@@ -23,6 +21,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Loader } from '@/components/ui/loader';
 import { Select } from '@/components/ui/select';
 import { ToggleSwitch } from '@/components/ui/switch';
@@ -1103,13 +1102,13 @@ function CopyableUrlRow({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size="compact"
           disabled={!url}
           onClick={() => {
             void handleCopy();
           }}
           data-testid={`${testId}-copy`}
-          className="h-8 shrink-0 gap-1.5 text-xs"
+          className="shrink-0 text-xs"
         >
           {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
           <span>
@@ -2813,8 +2812,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="tap-target h-7 text-xs"
+                  size="xs"
                   onClick={() => setShowGatewayRestartHint(false)}
                   data-testid="dismiss-gateway-restart-banner-btn"
                 >
@@ -2843,8 +2841,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="tap-target h-7 text-xs"
+                  size="xs"
                   onClick={() => setShowTranscriptionRestartHint(false)}
                   data-testid="dismiss-transcription-restart-banner-btn"
                 >
@@ -2890,8 +2887,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="tap-target h-7 text-xs"
+                    size="xs"
                     onClick={() =>
                       refreshAfterRevisionConflict({
                         clearNotice: () => setStatusNotice(null),
@@ -3490,8 +3486,8 @@ export default function DaltonDeploymentCredentialsPanel() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="tap-target h-7 gap-1.5 text-xs shrink-0"
+                  size="xs"
+                  className="shrink-0"
                   data-testid="open-computers-panel-btn"
                   onClick={() => openComputersPanel({ view: 'list' })}
                 >
@@ -3796,11 +3792,10 @@ export default function DaltonDeploymentCredentialsPanel() {
                   className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
                 >
                   <div className="flex items-center gap-2">
-                    {marketplaceOpen ? (
-                      <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    )}
+                    <FoldArrow
+                      open={marketplaceOpen}
+                      className="size-4 text-[var(--color-text-tertiary)]"
+                    />
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">
                       {t('settings:dalton.deploymentCredentials.marketplaceGroupTitle')}
                     </span>
@@ -4135,7 +4130,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                             <Button
                               type="button"
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               disabled={saveMutation.isPending}
                               onClick={() => setApnsPrivateKeyRevealed((v) => !v)}
                               aria-pressed={apnsPrivateKeyRevealed}
@@ -4145,7 +4140,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                                   : t('settings:dalton.deploymentCredentials.showSecret')
                               }
                               data-testid="toggle-apns-private-key-visibility"
-                              className="tap-target h-6 gap-1 px-1.5 text-xs text-[var(--color-text-tertiary)]"
+                              className="gap-1 px-1.5 text-[var(--color-text-tertiary)]"
                             >
                               {apnsPrivateKeyRevealed ? (
                                 <EyeOff className="h-3.5 w-3.5" />
@@ -4730,11 +4725,10 @@ export default function DaltonDeploymentCredentialsPanel() {
                 className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
               >
                 <div className="flex items-center gap-2">
-                  {llmFallbackOpen ? (
-                    <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                  ) : (
-                    <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                  )}
+                  <FoldArrow
+                    open={llmFallbackOpen}
+                    className="size-4 text-[var(--color-text-tertiary)]"
+                  />
                   <span className="text-xs font-medium text-[var(--color-text-primary)]">
                     {t('settings:dalton.deploymentCredentials.llmFallbackSectionTitle')}
                   </span>
@@ -4797,11 +4791,10 @@ export default function DaltonDeploymentCredentialsPanel() {
                   className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
                 >
                   <div className="flex items-center gap-2">
-                    {embeddingSectionOpen ? (
-                      <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    )}
+                    <FoldArrow
+                      open={embeddingSectionOpen}
+                      className="size-4 text-[var(--color-text-tertiary)]"
+                    />
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">
                       {t('settings:dalton.deploymentCredentials.embeddingSectionTitle')}
                     </span>
@@ -4883,8 +4876,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                           <div className="flex items-center gap-1.5">
                             <Button
                               type="button"
-                              size="sm"
-                              className="tap-target h-7 text-xs"
+                              size="xs"
                               disabled={saveMutation.isPending}
                               onClick={() =>
                                 handleSaveCapDraft(DALTON_CAP_CONVERSATION_ARCHIVE_KEY)
@@ -4896,8 +4888,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                             <Button
                               type="button"
                               variant="outline"
-                              size="sm"
-                              className="tap-target h-7 text-xs"
+                              size="xs"
                               disabled={saveMutation.isPending}
                               onClick={() =>
                                 handleCancelCapDraft(DALTON_CAP_CONVERSATION_ARCHIVE_KEY)
@@ -5348,11 +5339,10 @@ export default function DaltonDeploymentCredentialsPanel() {
                   className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
                 >
                   <div className="flex items-center gap-2">
-                    {transcriptionSectionOpen ? (
-                      <ChevronDown className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4 text-[var(--color-text-tertiary)]" />
-                    )}
+                    <FoldArrow
+                      open={transcriptionSectionOpen}
+                      className="size-4 text-[var(--color-text-tertiary)]"
+                    />
                     <span className="text-xs font-medium text-[var(--color-text-primary)]">
                       {t('settings:dalton.deploymentCredentials.transcriptionSectionTitle')}
                     </span>
@@ -5450,8 +5440,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                           <div className="flex items-center gap-1.5">
                             <Button
                               type="button"
-                              size="sm"
-                              className="tap-target h-7 text-xs"
+                              size="xs"
                               disabled={saveMutation.isPending}
                               onClick={() => handleSaveCapDraft(DALTON_CAP_TRANSCRIPTION_KEY)}
                               data-testid={`save-switch-draft-${DALTON_CAP_TRANSCRIPTION_KEY}`}
@@ -5461,8 +5450,7 @@ export default function DaltonDeploymentCredentialsPanel() {
                             <Button
                               type="button"
                               variant="outline"
-                              size="sm"
-                              className="tap-target h-7 text-xs"
+                              size="xs"
                               disabled={saveMutation.isPending}
                               onClick={() => handleCancelCapDraft(DALTON_CAP_TRANSCRIPTION_KEY)}
                               data-testid={`cancel-switch-draft-${DALTON_CAP_TRANSCRIPTION_KEY}`}

@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { ChevronDown, FlaskConical, RotateCcw, X } from 'lucide-react';
+import { FlaskConical, RotateCcw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { OverlayPortal } from '@/components/ui/overlay-portal';
 import { Select } from '@/components/ui/select';
@@ -1787,8 +1788,7 @@ export function TeamModelEditSheet({
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="tap-target h-8 w-8 p-0"
+            size="icon-compact"
             disabled={busy}
             onClick={onClose}
             aria-label={t('common.close')}
@@ -2386,16 +2386,14 @@ export function TeamModelEditSheet({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="tap-target h-auto w-full justify-start gap-1.5 px-1.5 py-2 text-left"
+                  size="compact"
+                  className="w-full justify-start px-1.5 text-left"
                   onClick={() => setAdvancedOpen((v) => !v)}
                   aria-expanded={advancedOpen}
                   aria-controls={advancedId}
                   data-testid="edit-sheet-advanced-toggle"
                 >
-                  <ChevronDown
-                    className={cn('h-4 w-4 shrink-0 transition-transform', advancedOpen && 'rotate-180')}
-                  />
+                  <FoldArrow open={advancedOpen} className="size-4" />
                   <span className="text-xs font-semibold" style={{ color: 'var(--color-text-primary)' }}>
                     {t('settings:dalton.teamCatalog.advancedToggle')}
                   </span>

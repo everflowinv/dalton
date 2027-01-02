@@ -357,8 +357,8 @@ export function DaltonChannelBindingsCard() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs"
+                  size="compact"
+                  className="text-xs"
                   onClick={() => void bindingsQuery.refetch()}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -439,8 +439,8 @@ export function DaltonChannelBindingsCard() {
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-8 text-xs tap-target"
+                      size="compact"
+                      className="text-xs"
                       disabled={isGenerating || isUnbinding}
                       onClick={() => void handleGenerate(platform)}
                       data-testid={`dalton-channel-generate-${platform}`}
@@ -466,7 +466,6 @@ export function DaltonChannelBindingsCard() {
                         busy={isUnbinding}
                         disabled={isGenerating || unbindMutation.isPending}
                         onConfirm={() => handleUnbindConfirm(platform)}
-                        className="h-8 text-xs gap-1 tap-target"
                         testId={`dalton-channel-unbind-${platform}`}
                       />
                     )}
@@ -517,8 +516,8 @@ export function DaltonChannelBindingsCard() {
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
-                          className="h-8 gap-1.5 text-xs shrink-0"
+                          size="compact"
+                          className="shrink-0 text-xs"
                           onClick={() => void handleCopy(platform, generated.command)}
                           data-testid={`dalton-channel-copy-${platform}`}
                         >

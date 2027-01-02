@@ -34,7 +34,7 @@ export function ThreadNativeShareButton({
       size="sm"
       onClick={handleShare}
       disabled={disabled}
-      className="h-9 w-full gap-2 text-xs"
+      className="w-full gap-2 text-xs"
     >
       <Share2 className="h-3.5 w-3.5 shrink-0" />
       <span>{t('filePanel:share.nativeShare')}</span>

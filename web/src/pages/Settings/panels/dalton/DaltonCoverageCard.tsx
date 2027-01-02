@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import TimezonePicker from '@/components/TimezonePicker';
@@ -64,8 +65,8 @@ function OpenWorkspaceLink({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
-      className="h-8 md:h-7 tap-target gap-1 px-2 text-xs"
+      size="compact"
+      className="gap-1 px-2 text-xs"
       style={{ color: 'var(--color-accent-primary)' }}
       onClick={() => navigate(`/chat/${workspaceId}`)}
       data-testid={`dalton-coverage-open-ws-${workspaceId}`}
@@ -181,8 +182,8 @@ function UnitManageActions({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 text-xs"
+            size="compact"
+            className="text-xs"
             disabled={!selectedWs || busy}
             onClick={() => void onBind(unitId, selectedWs)}
             data-testid={`dalton-coverage-bind-btn-${unitId}`}
@@ -363,18 +364,13 @@ function SectorMemberRow({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-6 w-6 p-0 tap-target"
+              size="icon-xs"
               aria-expanded={expanded}
               aria-label={memberLabel}
               onClick={() => setExpanded((v) => !v)}
               data-testid={`dalton-coverage-expand-member-${companyUnitId}`}
             >
-              {expanded ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
+              <FoldArrow open={expanded} />
             </Button>
           )}
           <span className="font-medium" style={{ color: 'var(--color-text-primary)' }}>
@@ -841,18 +837,13 @@ export function DaltonCoverageCard() {
           <Button
             type="button"
             variant="ghost"
-            size="sm"
-            className="h-7 w-7 p-0 tap-target"
+            size="icon-xs"
             aria-expanded={isExpanded}
             aria-label={unitName}
             onClick={() => setExpandedUnitId(isExpanded ? null : unit.unit_id)}
             data-testid={`dalton-coverage-expand-${unit.unit_id}`}
           >
-            {isExpanded ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" />
-            )}
+            <FoldArrow open={isExpanded} />
           </Button>
         }
         title={
@@ -962,8 +953,8 @@ export function DaltonCoverageCard() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-9 md:h-8 text-xs"
+            size="compact"
+            className="text-xs"
             disabled={!canRegister || registerMutation.isPending}
             onClick={() => registerMutation.mutate()}
             data-testid="dalton-coverage-register-btn"

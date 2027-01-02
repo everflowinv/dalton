@@ -336,8 +336,7 @@ export function TeamModelAdvancedCard() {
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="tap-target h-7 text-xs"
+            size="xs"
             disabled={settingsQuery.isFetching}
             onClick={() => {
               void settingsQuery.refetch();
@@ -739,8 +738,7 @@ export function TeamModelAdvancedCard() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="tap-target h-7 text-xs"
+                  size="xs"
                   disabled={settingsQuery.isFetching}
                   onClick={() => {
                     void settingsQuery.refetch();
@@ -766,8 +764,7 @@ export function TeamModelAdvancedCard() {
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="tap-target h-7 text-xs"
+                    size="xs"
                     onClick={() =>
                       refreshAfterRevisionConflict({
                         clearNotice: () => setNotice(null),

@@ -60,8 +60,7 @@ export default function WatchlistOwnerSelect({ id, value, onChange }: WatchlistO
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="tap-target h-9 md:h-7 px-2.5 text-xs"
+                size="xs"
                 onClick={() => void membersQuery.refetch()}
               >
                 {t('common.retry')}

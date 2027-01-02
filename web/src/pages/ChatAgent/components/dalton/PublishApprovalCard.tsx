@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { motion } from '@/lib/framer';
-import { Check, ChevronDown, ChevronRight, FileCheck2, X } from 'lucide-react';
+import { Check, FileCheck2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
@@ -419,11 +420,7 @@ export function PublishApprovalCard({
             <span>
               {t('dalton:publish.incidentalHeader', { count: incidentalCount })}
             </span>
-            {incidentalExpanded ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-            )}
+            <FoldArrow open={incidentalExpanded} />
           </button>
           <Disclosure open={incidentalExpanded && incidentalItems.length > 0}>
             <div className="pt-1.5 space-y-0.5 text-[11px]" data-testid="publish-incidental-list">
@@ -563,11 +560,7 @@ export function PublishApprovalCard({
             style={{ color: 'var(--color-text-tertiary)' }}
             data-testid="publish-technical-toggle"
           >
-            {techExpanded ? (
-              <ChevronDown className="h-3 w-3 shrink-0" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0" />
-            )}
+            <FoldArrow open={techExpanded} className="size-3" />
             <span>{t('dalton:publish.moreInfoToggle')}</span>
           </button>
           <Disclosure open={techExpanded}>
@@ -672,7 +665,7 @@ export function PublishApprovalCard({
               onApprove?.();
             }}
             disabled={!onApprove}
-            className="gap-1.5 max-md:min-h-[44px]"
+            className="tap-target gap-1.5"
             style={{ backgroundColor: 'var(--color-btn-primary-bg)', color: 'var(--color-btn-primary-text)' }}
           >
             <Check className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -687,7 +680,7 @@ export function PublishApprovalCard({
               onReject?.(reason.trim() || undefined);
             }}
             disabled={!onReject}
-            className="gap-1.5 max-md:min-h-[44px]"
+            className="tap-target gap-1.5"
           >
             <X className="h-3.5 w-3.5" />
             {t('dalton:publish.rejectBtn')}

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, RefreshCw, RotateCcw, Save } from 'lucide-react';
+import { RefreshCw, RotateCcw, Save } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { apiErrorDetailMessage, apiErrorStatus } from '@/api/errors';
 import { Button } from '@/components/ui/button';
 import { CheckboxChoice } from '@/components/ui/choice';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import {
   Dialog,
   DialogContent,
@@ -460,13 +461,13 @@ export function DaltonTierPolicyCard(): React.ReactElement {
                   notice.tone === 'warning' ? (
                     <Button
                       type="button"
-                      size="sm"
+                      size="compact"
                       variant="outline"
                       disabled={retryingJob}
                       onClick={() => void handleRetryPartial()}
-                      className="h-9 md:h-8 text-xs"
+                      className="text-xs"
                     >
-                      <RefreshCw className="h-3 w-3 mr-1" />
+                      <RefreshCw className="h-3 w-3" />
                       {t('settings:dalton.tierPolicies.retryReconcile')}
                     </Button>
                   ) : undefined
@@ -483,7 +484,7 @@ export function DaltonTierPolicyCard(): React.ReactElement {
         ) : isError ? (
           <div className="flex items-center justify-between py-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             <span>{t('settings:dalton.tierPolicies.errors.loadFailed')}</span>
-            <Button type="button" size="sm" variant="outline" className="h-9 md:h-8 text-xs" onClick={() => void refetch()}>
+            <Button type="button" size="compact" variant="outline" className="text-xs" onClick={() => void refetch()}>
               {t('common.retry')}
             </Button>
           </div>
@@ -557,7 +558,7 @@ export function DaltonTierPolicyCard(): React.ReactElement {
                   className="tap-target inline-flex items-center gap-1 text-xs hover:underline"
                   style={{ color: 'var(--color-text-secondary)' }}
                 >
-                  {watchAdvancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  <FoldArrow open={watchAdvancedOpen} />
                   {t('settings:dalton.tierPolicies.advancedCron')}
                 </button>
               </div>
@@ -626,7 +627,7 @@ export function DaltonTierPolicyCard(): React.ReactElement {
                   className="tap-target inline-flex items-center gap-1 text-xs hover:underline"
                   style={{ color: 'var(--color-text-secondary)' }}
                 >
-                  {deltaAdvancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  <FoldArrow open={deltaAdvancedOpen} />
                   {t('settings:dalton.tierPolicies.advancedCron')}
                 </button>
               </div>
@@ -777,25 +778,25 @@ export function DaltonTierPolicyCard(): React.ReactElement {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Button
                 type="button"
-                size="sm"
+                size="compact"
                 variant="outline"
                 data-testid="tier-policy-reset-btn"
                 disabled={previewBusy}
                 onClick={() => void runPreview('reset_tier_policy', selectedTier, false)}
-                className="h-9 md:h-8 text-xs"
+                className="text-xs"
               >
-                <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                <RotateCcw className="h-3.5 w-3.5" />
                 {t('settings:dalton.tierPolicies.resetDefault')}
               </Button>
               <Button
                 type="button"
-                size="sm"
+                size="compact"
                 data-testid="tier-policy-save-btn"
                 disabled={!isDirty || previewBusy}
                 onClick={() => void runPreview('set_tier_policy', selectedTier, false)}
-                className="h-9 md:h-8 text-xs"
+                className="text-xs"
               >
-                <Save className="h-3.5 w-3.5 mr-1.5" />
+                <Save className="h-3.5 w-3.5" />
                 {previewBusy
                   ? t('settings:dalton.tierPolicies.previewing')
                   : t('settings:dalton.tierPolicies.saveChanges')}
@@ -933,24 +934,24 @@ export function DaltonTierPolicyCard(): React.ReactElement {
               <DialogFooter className="gap-2 pt-1">
                 <Button
                   type="button"
-                  size="sm"
+                  size="compact"
                   variant="outline"
                   disabled={commitBusy}
                   onClick={() => {
                     setPendingPreview(null);
                     setModalError(null);
                   }}
-                  className="h-9 md:h-8 text-xs"
+                  className="text-xs"
                 >
                   {t('common.cancel')}
                 </Button>
                 <Button
                   type="button"
-                  size="sm"
+                  size="compact"
                   data-testid="tier-policy-confirm-btn"
                   disabled={commitBusy || previewBusy}
                   onClick={() => void handleConfirmCommit()}
-                  className="h-9 md:h-8 text-xs"
+                  className="text-xs"
                 >
                   {commitBusy
                     ? t('settings:dalton.tierPolicies.saving')

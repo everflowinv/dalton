@@ -142,18 +142,18 @@ export default function ComputerArchiveModal({
           <Button
             type="button"
             variant="ghost"
+            size="sm"
             onClick={handleClose}
             disabled={submitting}
-            className="min-h-9"
           >
             {t('computers:computer.overview.archiveDialog.cancel')}
           </Button>
           <Button
             type="button"
+            size="sm"
             onClick={handleConfirm}
             disabled={submitting || previewLoading || !preview}
             aria-busy={submitting}
-            className="min-h-9"
           >
             {submitting
               ? t('computers:computer.overview.archiveDialog.archiving')
@@ -222,7 +222,7 @@ export default function ComputerArchiveModal({
               variant="outline"
               size="sm"
               onClick={() => void loadPreview()}
-              className="min-h-9 shrink-0"
+              className="shrink-0"
             >
               {t('common.retry')}
             </Button>

@@ -1,8 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 
 export interface DaltonAdvancedFoldProps {
   children: ReactNode;
@@ -39,17 +39,14 @@ export function DaltonAdvancedFold({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
-        className="h-9 md:h-7 gap-1 px-1.5 text-xs"
+        size="xs"
+        className="gap-1 px-1.5"
         aria-expanded={open}
         aria-controls={panelId}
         onClick={toggle}
         data-testid={testId ? `${testId}-toggle` : undefined}
       >
-        <ChevronDown
-          aria-hidden="true"
-          className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`}
-        />
+        <FoldArrow open={open} />
         <span>{label ?? t('dalton.common.advanced', { defaultValue: '高级' })}</span>
       </Button>
       <Disclosure open={open} id={panelId}>

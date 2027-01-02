@@ -99,8 +99,8 @@ export function DaltonFeishuGroupsCard() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
-                      className="h-8 gap-1 text-xs"
+                      size="compact"
+                      className="gap-1 text-xs"
                       disabled={test?.sending === true}
                       aria-label={`${t('dalton:notifyTargets.testButton')} ${group.name || group.chat_id}`}
                       onClick={() => void handleSendTest(group.chat_id)}

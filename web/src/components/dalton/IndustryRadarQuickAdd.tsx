@@ -107,7 +107,7 @@ export function IndustryRadarQuickAdd({ tickers }: IndustryRadarQuickAddProps): 
               type="button"
               disabled={added || busyKey !== null}
               onClick={() => void requestAdd([ticker], ticker)}
-              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 pointer-coarse:py-2 font-mono text-[11px] transition-colors disabled:opacity-60"
+              className="tap-target inline-flex h-7 items-center gap-1 rounded border px-1.5 font-mono text-[11px] transition-colors disabled:opacity-60"
               style={{
                 borderColor: added ? 'var(--color-accent-primary)' : 'var(--color-border-default)',
                 color: added ? 'var(--color-accent-primary)' : 'var(--color-text-primary)',
@@ -129,10 +129,10 @@ export function IndustryRadarQuickAdd({ tickers }: IndustryRadarQuickAddProps): 
         {remainingTickers.length > 1 && (
           <Button
             type="button"
-            size="sm"
+            size="xs"
             disabled={busyKey !== null}
             onClick={() => void requestAdd(remainingTickers, 'all')}
-            className="ml-auto h-auto gap-1 px-2 py-0.5 pointer-coarse:py-2 text-[11px]"
+            className="ml-auto gap-1 px-2 text-[11px]"
           >
             {t('automation:radarQuickAddAll', {
               count: remainingTickers.length,
@@ -152,21 +152,22 @@ export function IndustryRadarQuickAdd({ tickers }: IndustryRadarQuickAddProps): 
             {formatRadarConfirmMessage(pendingConfirm, t)}
           </span>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={busyKey !== null}
-              onClick={cancelPending}
-              className="rounded border px-2 py-0.5 pointer-coarse:py-2 text-[11px]"
-              style={{ borderColor: 'var(--color-border-default)' }}
-            >
-              {t('common.cancel', { defaultValue: '取消' })}
-            </button>
             <Button
               type="button"
-              size="sm"
+              variant="outline"
+              size="xs"
+              disabled={busyKey !== null}
+              onClick={cancelPending}
+              className="px-2 text-[11px]"
+            >
+              {t('common.cancel', { defaultValue: '取消' })}
+            </Button>
+            <Button
+              type="button"
+              size="xs"
               disabled={busyKey !== null}
               onClick={() => void confirmPending()}
-              className="h-auto px-2 py-0.5 pointer-coarse:py-2 text-[11px]"
+              className="px-2 text-[11px]"
             >
               {t('automation:radarQuickAddConfirmBtn', { defaultValue: '确认加入雷达' })}
             </Button>

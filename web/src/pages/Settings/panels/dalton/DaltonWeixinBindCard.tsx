@@ -828,7 +828,6 @@ export function DaltonWeixinBindCard() {
                   confirmLabel={t('dalton:weixinBind.unbind')}
                   busy={unbindMutation.isPending}
                   onConfirm={handleUnbindConfirm}
-                  className="h-8 text-xs gap-1 tap-target"
                   testId="dalton-weixin-unbind"
                 />
               </div>
@@ -877,8 +876,8 @@ export function DaltonWeixinBindCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs tap-target"
+              size="compact"
+              className="text-xs"
               disabled={startMutation.isPending || unbindMutation.isPending || displayStatus === 'paused'}
               onClick={handleStartQr}
               data-testid="dalton-weixin-start-qr"
@@ -910,8 +909,8 @@ export function DaltonWeixinBindCard() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-7 gap-1 text-xs tap-target"
+                  size="xs"
+                  className="gap-1"
                   disabled={startMutation.isPending || displayStatus === 'paused'}
                   onClick={handleStartQr}
                   data-testid="dalton-weixin-retry-qr"
@@ -954,8 +953,8 @@ export function DaltonWeixinBindCard() {
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-7 gap-1 text-xs tap-target"
+                      size="xs"
+                      className="gap-1"
                       disabled={startMutation.isPending || displayStatus === 'paused'}
                       onClick={handleStartQr}
                       data-testid="dalton-weixin-refresh-qr"
@@ -1020,8 +1019,8 @@ export function DaltonWeixinBindCard() {
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
-                        className="h-9 md:h-8 text-xs tap-target"
+                        size="compact"
+                        className="text-xs"
                         disabled={
                           !verifyCode.trim() ||
                           verifyMutation.isPending ||

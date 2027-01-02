@@ -118,8 +118,8 @@ export default function ReportProfileFields({ value, onChange }: ReportProfileFi
       <Button
         type="button"
         variant="ghost"
-        size="sm"
-        className="tap-target h-7 px-2 text-xs"
+        size="xs"
+        className="px-2"
         disabled={defaultsLoading}
         onClick={() => {
           setExpanded(true);
@@ -314,8 +314,8 @@ export default function ReportProfileFields({ value, onChange }: ReportProfileFi
         <Button
           type="button"
           variant="ghost"
-          size="sm"
-          className="tap-target h-7 px-2 text-xs"
+          size="xs"
+          className="px-2"
           onClick={() => {
             setExpanded(false);
             setTextMode('inherit');
