@@ -226,9 +226,9 @@ async def read_grok_usage(
 def antigravity_plan_reading(payload: Mapping[str, Any], now: datetime) -> PlanReading:
     """Parse Antigravity ``retrieveUserQuotaSummary`` JSON into a ``PlanReading``.
 
-    Each model group has an independent quota pool, so each window reports the
-    most-used group and its reset time; ``limits`` is always empty because one
-    exhausted group leaves the other usable.
+    Each model group has an independent quota pool; only the Gemini group is
+    reported. ``limits`` is always empty because an exhausted Gemini group leaves
+    the other models usable.
     """
     if not isinstance(payload, Mapping):
         return PlanReading(observed_at=now)
@@ -238,6 +238,8 @@ def antigravity_plan_reading(payload: Mapping[str, Any], now: datetime) -> PlanR
     windows: dict[str, PlanUse] = {}
     for group in groups:
         if not isinstance(group, Mapping):
+            continue
+        if "gemini" not in str(group.get("displayName") or "").lower():
             continue
         buckets = group.get("buckets")
         if not isinstance(buckets, list):
