@@ -388,8 +388,8 @@ export function TeamModelCatalogCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs gap-1.5"
+              size="compact"
+              className="text-xs"
               disabled={!isAdmin || catalogQuery.isLoading}
               onClick={() => setHistoryOpen(true)}
               data-testid="team-catalog-history-btn"
@@ -400,8 +400,8 @@ export function TeamModelCatalogCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs gap-1"
+              size="compact"
+              className="gap-1 text-xs"
               disabled={!isAdmin || catalogQuery.isLoading}
               onClick={() =>
                 setEditSheet({ open: true, mode: 'create_variant', revision, model: null, variant: null })
@@ -413,8 +413,8 @@ export function TeamModelCatalogCard() {
             </Button>
             <Button
               type="button"
-              size="sm"
-              className="h-8 text-xs gap-1"
+              size="compact"
+              className="gap-1 text-xs"
               disabled={!isAdmin || catalogQuery.isLoading}
               onClick={() =>
                 setEditSheet({ open: true, mode: 'create', revision, model: null, variant: null })
@@ -449,9 +449,8 @@ export function TeamModelCatalogCard() {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="outline"
-                      className="h-9 md:h-7 text-xs"
                       onClick={() => setLegacyDialogOpen(true)}
                       data-testid="team-catalog-open-legacy-repair-btn"
                     >
@@ -515,8 +514,8 @@ export function TeamModelCatalogCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="tap-target h-6 px-1.5 text-[11px]"
+                          size="xs"
+                          className="px-1.5 text-[11px]"
                           onClick={() =>
                             setEditSheet({ open: true, mode: 'edit_variant', revision, model: null, variant: v })
                           }
@@ -656,8 +655,8 @@ export function TeamModelCatalogCard() {
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
-                            className="h-8 text-xs gap-1"
+                            size="compact"
+                            className="gap-1 text-xs"
                             disabled={lockedByLegacy || restoreMutation.isPending}
                             title={
                               lockedByLegacy
@@ -719,8 +718,8 @@ export function TeamModelCatalogCard() {
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
-                            className="h-8 text-xs"
+                            size="compact"
+                            className="text-xs"
                             onClick={() => openEditForModel(model, 'edit')}
                             data-testid={`mobile-edit-${model.model_key}-btn`}
                           >
@@ -729,8 +728,7 @@ export function TeamModelCatalogCard() {
                           <Button
                             type="button"
                             variant="ghost"
-                            size="sm"
-                            className="tap-target h-8 w-8 p-0"
+                            size="icon-compact"
                             aria-label={t('settings:dalton.teamCatalog.moreActionsLabel')}
                             onClick={() => setMobileActionModel(model)}
                             data-testid={`mobile-more-${model.model_key}-btn`}
@@ -840,8 +838,8 @@ export function TeamModelCatalogCard() {
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
-                          className="tap-target h-7 px-2 text-xs gap-1"
+                          size="xs"
+                          className="gap-1 px-2"
                           onClick={() => openEditForModel(model, 'edit')}
                           data-testid={`edit-model-${model.model_key}-btn`}
                         >
@@ -851,8 +849,8 @@ export function TeamModelCatalogCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="tap-target h-7 px-2 text-xs gap-1"
+                          size="xs"
+                          className="gap-1 px-2"
                           onClick={() => openEditForModel(model, 'clone')}
                           data-testid={`clone-model-${model.model_key}-btn`}
                         >
@@ -862,8 +860,8 @@ export function TeamModelCatalogCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="tap-target h-7 px-2 text-xs gap-1"
+                          size="xs"
+                          className="gap-1 px-2"
                           disabled={visibilityMutation.isPending}
                           onClick={() => handleToggleVisibility(model)}
                           data-testid={`toggle-visibility-${model.model_key}-btn`}
@@ -883,8 +881,8 @@ export function TeamModelCatalogCard() {
                         <Button
                           type="button"
                           variant="ghost"
-                          size="sm"
-                          className="tap-target h-7 px-2 text-xs gap-1"
+                          size="xs"
+                          className="gap-1 px-2"
                           onClick={() => setRetireTarget(model)}
                           data-testid={`retire-model-${model.model_key}-btn`}
                         >
@@ -924,7 +922,8 @@ export function TeamModelCatalogCard() {
             <Button
               type="button"
               variant="ghost"
-              className="w-full justify-start gap-2 h-11 text-sm"
+              size="lg"
+              className="w-full justify-start gap-2 px-4"
               onClick={() => {
                 const target = mobileActionModel;
                 setMobileActionModel(null);
@@ -938,7 +937,8 @@ export function TeamModelCatalogCard() {
             <Button
               type="button"
               variant="ghost"
-              className="w-full justify-start gap-2 h-11 text-sm"
+              size="lg"
+              className="w-full justify-start gap-2 px-4"
               onClick={() => {
                 const target = mobileActionModel;
                 setMobileActionModel(null);
@@ -956,7 +956,8 @@ export function TeamModelCatalogCard() {
             <Button
               type="button"
               variant="ghost"
-              className="w-full justify-start gap-2 h-11 text-sm"
+              size="lg"
+              className="w-full justify-start gap-2 px-4"
               style={{ color: 'var(--color-loss)' }}
               onClick={() => {
                 const target = mobileActionModel;

@@ -467,8 +467,7 @@ export function WorkspaceSharingModal({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-9 md:h-7 text-xs"
+                      size="xs"
                       onClick={() => void identity.revalidate()}
                       data-testid="workspace-sharing-identity-retry"
                     >
@@ -498,8 +497,7 @@ export function WorkspaceSharingModal({
                     <Button
                       type="button"
                       variant="outline"
-                      size="sm"
-                      className="h-9 md:h-7 text-xs"
+                      size="xs"
                       onClick={() => void sharingQuery.refetch()}
                       disabled={sharingQuery.isFetching}
                       data-testid="workspace-sharing-load-retry"
@@ -573,8 +571,7 @@ export function WorkspaceSharingModal({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
-                        className="h-9 md:h-7 text-xs"
+                        size="xs"
                         onClick={() => void settingsQuery.refetch()}
                         disabled={settingsQuery.isFetching}
                         data-testid="workspace-team-memory-retry"

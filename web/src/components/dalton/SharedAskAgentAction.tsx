@@ -97,10 +97,10 @@ function SignedInAskAgentAction({
     <Button
       type="button"
       variant="outline"
-      size="sm"
+      size="xs"
       onClick={() => void handleClick()}
       disabled={busy}
-      className="h-9 md:h-7 gap-1.5 px-2.5 text-xs shrink-0"
+      className="shrink-0"
     >
       <Bot className="h-3.5 w-3.5" />
       <span>{label}</span>

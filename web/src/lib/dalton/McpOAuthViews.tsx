@@ -716,7 +716,7 @@ export function DaltonMcpGrantsCard() {
                 icon={<Unlink className="h-3.5 w-3.5" />}
                 busy={busy}
                 onConfirm={() => revokeMutation.mutate(grant.grant_id)}
-                className="h-8 gap-1.5 text-xs tap-target"
+                className="gap-1.5"
                 testId={`mcp-grant-revoke-${grant.grant_id}`}
               />
             }
@@ -910,8 +910,8 @@ export function DaltonMcpPatsCard() {
           <Button
             type="button"
             variant={formOpen ? 'outline' : 'default'}
-            size="sm"
-            className="h-8 gap-1.5 text-xs"
+            size="compact"
+            className="text-xs"
             onClick={() => {
               if (formOpen) {
                 setFormOpen(false);
@@ -961,8 +961,8 @@ export function DaltonMcpPatsCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
+              size="compact"
+              className="text-xs"
               onClick={() => void handleCopyToken()}
             >
               {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -975,8 +975,8 @@ export function DaltonMcpPatsCard() {
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-8 text-xs"
+              size="compact"
+              className="text-xs"
               onClick={() => {
                 setCreatedPat(null);
                 setCopied(false);
@@ -1086,8 +1086,8 @@ export function DaltonMcpPatsCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs"
+              size="compact"
+              className="text-xs"
               disabled={createMutation.isPending}
               onClick={() => {
                 setFormOpen(false);
@@ -1098,8 +1098,8 @@ export function DaltonMcpPatsCard() {
             </Button>
             <Button
               type="submit"
-              size="sm"
-              className="h-8 text-xs"
+              size="compact"
+              className="text-xs"
               disabled={createMutation.isPending}
             >
               {createMutation.isPending
@@ -1196,7 +1196,7 @@ export function DaltonMcpPatsCard() {
                 icon={<Trash2 className="h-3.5 w-3.5" />}
                 busy={busy}
                 onConfirm={() => revokeMutation.mutate(pat.id)}
-                className="h-8 gap-1.5 text-xs"
+                className="gap-1.5"
                 testId={`mcp-pat-revoke-${pat.id}`}
               />
             }

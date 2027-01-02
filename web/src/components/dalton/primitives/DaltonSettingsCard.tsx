@@ -90,12 +90,12 @@ export function DaltonRefreshButton({
     <Button
       type="button"
       variant="ghost"
-      size="sm"
+      size="compact"
       disabled={disabled || busy}
       onClick={onClick}
       title={title ?? resolvedLabel}
       data-testid={testId}
-      className="h-8 gap-1.5 text-xs"
+      className="text-xs"
     >
       {busy ? <Loader size={12} label={busyLabel ?? resolvedLabel} /> : <RefreshCw className="h-3.5 w-3.5 shrink-0" />}
       <span>{busy && busyLabel ? busyLabel : resolvedLabel}</span>
@@ -122,10 +122,10 @@ export function DaltonNavButton({
     <Button
       type="button"
       variant={variant}
-      size="sm"
+      size="compact"
       onClick={() => navigate(to)}
       data-testid={testId}
-      className="tap-target h-9 md:h-8 px-2.5 text-xs gap-1"
+      className="gap-1 px-2.5 text-xs"
     >
       <span>{label}</span>
       <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />

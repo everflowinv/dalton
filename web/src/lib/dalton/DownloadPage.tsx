@@ -98,7 +98,7 @@ function DownloadCard({ item }: { item: DownloadCardItem }) {
             className={buttonClass({
               variant: 'default',
               size: 'sm',
-              className: 'h-10 sm:h-9 gap-1.5 shrink-0 w-full sm:w-auto',
+              className: 'gap-1.5 shrink-0 w-full sm:w-auto',
             })}
           >
             <Download aria-hidden="true" className="h-4 w-4" />

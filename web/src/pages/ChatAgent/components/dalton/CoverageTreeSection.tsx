@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { Building2, ChevronRight, ChevronsDown, Folder, Layers } from 'lucide-react';
+import { Building2, ChevronsDown, Folder, Layers } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useAllWorkspaces } from '@/hooks/useAllWorkspaces';
 import { useCapabilities } from '@/hooks/useCapabilities';
 import { useLocale } from '@/hooks/useLocale';
@@ -224,11 +225,6 @@ function rowKeyDown(activate: () => void) {
 /** 折叠状态持久化键；缺省（无记录）为展开。 */
 const SECTION_COLLAPSED_KEY = 'sidebar.coverageTree.collapsed';
 
-// NavigationRows 的 CHEVRON_CLASS 同串：与工作区行的展开箭头同一套
-// 尺寸与折叠动画（h-4 w-4 + duration-fold motion token）。
-const CHEVRON_CLASS = 'h-4 w-4 transition-transform duration-fold';
-
-
 // 隐私模式下 localStorage 读写会抛错：失败即退回默认展开，不持久化。
 function readSectionCollapsed(): boolean {
   try {
@@ -426,8 +422,8 @@ export function CoverageTreeSection({
             aria-label={t('dalton.coverage.toggleSection')}
             title={t('dalton.coverage.toggleSection')}
           >
-            <ChevronRight
-              className={`h-3.5 w-3.5 transition-transform duration-fold${sectionExpanded ? ' rotate-90' : ''}`}
+            <FoldArrow
+              open={sectionExpanded}
               style={{ color: 'var(--color-text-tertiary)' }}
             />
           </button>
@@ -678,8 +674,9 @@ function SectorRow({
               aria-label={label}
               className="tap-target flex shrink-0 items-center justify-center p-0.5 rounded bg-transparent border-none cursor-pointer"
             >
-              <ChevronRight
-                className={`${CHEVRON_CLASS}${expanded ? ' rotate-90' : ''}`}
+              <FoldArrow
+                open={expanded}
+                className="size-4"
                 style={{ color: 'var(--color-text-tertiary)' }}
               />
             </button>

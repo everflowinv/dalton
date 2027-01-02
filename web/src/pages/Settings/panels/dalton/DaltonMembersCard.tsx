@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   apiErrorObject,
@@ -10,6 +9,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { isDaltonAuth } from '@/config/daltonAuth';
@@ -617,11 +617,11 @@ export function DaltonMembersCard({
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="compact"
               disabled={!canWrite || isMutating}
               onClick={() => void handleRestore(item)}
               data-testid={`dalton-member-restore-${item.user_id}`}
-              className="h-9 md:h-8 text-xs"
+              className="text-xs"
             >
               {isRestoringThis ? t('settings:dalton.members.restoringAction') : restoreLabel}
             </Button>
@@ -790,20 +790,16 @@ export function DaltonMembersCard({
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="compact"
                         aria-expanded={isLimitsExpanded}
                         aria-label={t('settings:dalton.members.limitsActionAria', {
                           name: displayName,
                         })}
                         data-testid={`dalton-member-limits-toggle-${member.user_id}`}
                         onClick={() => toggleMemberLimits(member)}
-                        className="h-9 md:h-8 text-xs gap-1"
+                        className="gap-1 text-xs"
                       >
-                        {isLimitsExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                        )}
+                        <FoldArrow open={isLimitsExpanded} />
                         <span>{t('settings:dalton.members.limitsAction')}</span>
                       </Button>
                       <Select
@@ -825,7 +821,7 @@ export function DaltonMembersCard({
                           type="button"
                           variant="outline"
                           tone="danger"
-                          size="sm"
+                          size="compact"
                           disabled={removeDisabled}
                           title={removeDisabledReason ?? undefined}
                           aria-label={t('settings:dalton.members.removeAria', { name: displayName })}
@@ -837,7 +833,7 @@ export function DaltonMembersCard({
                             setRemoveDialogSession((n) => n + 1);
                             setPendingRemove(member);
                           }}
-                          className="h-9 md:h-8 text-xs"
+                          className="text-xs"
                         >
                           {t('settings:dalton.members.removeAction')}
                         </Button>
@@ -971,8 +967,8 @@ export function DaltonMembersCard({
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
-                          className="h-9 md:h-8 text-xs"
+                          size="compact"
+                          className="text-xs"
                           disabled={!canWrite || isMutating}
                           data-testid={`dalton-member-limits-save-${member.user_id}`}
                           onClick={() => void handleSaveMemberLimits(member)}
@@ -999,11 +995,7 @@ export function DaltonMembersCard({
                 className="tap-target flex items-center gap-1.5 text-xs font-medium py-1 hover:opacity-80"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                {removedSectionOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0" />
-                )}
+                <FoldArrow open={removedSectionOpen} />
                 <span>
                   {t('settings:dalton.members.removedSectionTitle', {
                     count: removedMembers.length,

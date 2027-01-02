@@ -443,8 +443,9 @@ export default function DaltonTeamSkillsPanel() {
               <Button
                 type="button"
                 variant="outline"
+                size="sm"
                 onClick={closeDeleteDialog}
-                className="h-9 md:h-auto tap-target"
+                className="tap-target"
               >
                 {t('common.close')}
               </Button>
@@ -453,18 +454,20 @@ export default function DaltonTeamSkillsPanel() {
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
                   onClick={closeDeleteDialog}
                   disabled={deleteMutation.isPending}
-                  className="h-9 md:h-auto"
+                  className="tap-target"
                 >
                   {t('common.cancel')}
                 </Button>
                 <Button
                   type="button"
                   variant="destructive"
+                  size="sm"
                   onClick={confirmDelete}
                   disabled={deleteMutation.isPending || !canWrite}
-                  className="inline-flex items-center gap-1.5 h-9 md:h-auto"
+                  className="tap-target gap-1.5"
                 >
                   {deleteMutation.isPending && <Loader size={12} className="text-current" />}
                   {deleteError

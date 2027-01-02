@@ -38,8 +38,7 @@ export function DeploymentStaleDraftNotice({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="tap-target h-7 text-xs"
+            size="xs"
             data-testid={`${groupKey}-discard-draft-btn`}
             onClick={onDiscard}
           >
@@ -48,8 +47,7 @@ export function DeploymentStaleDraftNotice({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="tap-target h-7 text-xs"
+            size="xs"
             data-testid={`${groupKey}-rebase-draft-btn`}
             onClick={onRebase}
           >

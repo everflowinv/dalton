@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Check, ChevronDown, Copy, FileSearch, RefreshCw, RotateCcw, Square } from 'lucide-react';
+import { Check, Copy, FileSearch, RefreshCw, RotateCcw, Square } from 'lucide-react';
 import BreathingDot from '@/components/ui/breathing-dot';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { InPlaceSwap } from '@/components/ui/inPlaceSwap';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
@@ -537,8 +538,8 @@ export function FreshEyesCard({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="tap-target h-7 gap-1 px-2 text-xs max-md:h-9"
+                  size="xs"
+                  className="gap-1 px-2"
                   disabled={stopping}
                   aria-busy={stopping || undefined}
                   onClick={() => void handleStop()}
@@ -560,10 +561,7 @@ export function FreshEyesCard({
                 ? t('dalton:freshEyes.card.questionHide')
                 : t('dalton:freshEyes.card.questionShow')}
             </span>
-            <ChevronDown
-              className={cn('h-3 w-3 transition-transform', questionOpen && 'rotate-180')}
-              aria-hidden
-            />
+            <FoldArrow open={questionOpen} className="size-3" />
           </button>
         </div>
       </div>
@@ -592,8 +590,8 @@ export function FreshEyesCard({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="tap-target h-7 gap-1 px-2.5 text-xs max-md:h-9"
+              size="xs"
+              className="gap-1"
               onClick={triggerReconnect}
             >
               <RotateCcw className="h-3 w-3" aria-hidden />
@@ -622,10 +620,7 @@ export function FreshEyesCard({
             className="tap-target -ml-1.5 inline-flex w-fit items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-(--color-text-tertiary) transition-colors hover:bg-(--color-bg-hover) hover:text-(--color-text-secondary) max-md:min-h-8"
           >
             <span>{t('dalton:freshEyes.card.processCount', { count: processItems.length })}</span>
-            <ChevronDown
-              className={cn('h-3 w-3 transition-transform', processOpen && 'rotate-180')}
-              aria-hidden
-            />
+            <FoldArrow open={processOpen} className="size-3" />
           </button>
           <FoldPanel open={processOpen}>
             <div className="flex flex-col gap-1 pl-1">
@@ -706,8 +701,8 @@ export function FreshEyesCard({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="tap-target h-7 gap-1 px-2.5 text-xs max-md:h-9"
+              size="xs"
+              className="gap-1"
               disabled={retrying}
               onClick={() => void handleRetry()}
             >
@@ -727,8 +722,8 @@ export function FreshEyesCard({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="tap-target h-7 gap-1 px-2.5 text-xs max-md:h-9"
+                size="xs"
+                className="gap-1"
                 disabled={retrying}
                 onClick={() => void handleRetry()}
               >
@@ -815,8 +810,7 @@ export function FreshEyesCard({
           {!readOnly && onCompare && (
             <Button
               type="button"
-              size="sm"
-              className="tap-target h-7 px-2.5 text-xs max-md:h-9"
+              size="xs"
               disabled={mainTurnLive}
               onClick={handleCompare}
             >

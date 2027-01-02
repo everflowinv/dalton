@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
-import { ChevronDown, ChevronRight, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { ModalShell } from '@/components/ui/ModalShell';
@@ -436,11 +437,7 @@ export function TeamModelHistoryDialog({
                         onClick={() => setExpandedRev(isExpanded ? null : rev.revision)}
                         aria-expanded={isExpanded}
                       >
-                        {isExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        )}
+                        <FoldArrow open={isExpanded} />
                         <span>v{rev.revision}</span>
                       </button>
                       <DaltonStatusBadge
@@ -479,8 +476,8 @@ export function TeamModelHistoryDialog({
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
-                          className="tap-target h-7 text-xs gap-1"
+                          size="xs"
+                          className="gap-1"
                           disabled={rollbackMutation.isPending}
                           onClick={() => void executeRollback(rev.revision)}
                           data-testid={`rollback-to-v${rev.revision}-btn`}

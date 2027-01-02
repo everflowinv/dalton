@@ -148,8 +148,8 @@ describe('DaltonNavButton & DaltonRefreshButton', () => {
     expect(btn.className).toContain('inline-flex');
     expect(btn.className).toContain('border');
     expect(btn.className).toContain('rounded-md');
-    expect(btn.className).toContain('h-9');
-    expect(btn.className).toContain('md:h-8');
+    expect(btn.className).toContain('tap-target');
+    expect(btn.className).toContain('h-8');
   });
 
   it('marks DaltonRefreshButton icon shrink-0 so narrow headers cannot compress it', () => {

@@ -119,11 +119,11 @@ export function DaltonToolbarPill({
       role="tab"
       aria-selected={active}
       variant={active ? 'default' : 'outline'}
-      size="sm"
+      size="compact"
       disabled={disabled}
       onClick={onClick}
       data-testid={testId}
-      className={cn('h-8 gap-1.5 rounded-full px-3 text-xs font-medium', className)}
+      className={cn('rounded-full text-xs', className)}
     >
       <span>{label}</span>
       {count !== undefined && (

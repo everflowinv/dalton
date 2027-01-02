@@ -5,7 +5,8 @@
  */
 import React, { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowUp, Check, ChevronDown, Code2, Download, Eye, ExternalLink, FileDown, History, Link2, Link2Off, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Settings2 } from 'lucide-react';
+import { ArrowUp, Check, Code2, Download, Eye, ExternalLink, FileDown, History, Link2, Link2Off, MessageSquare, MessageSquarePlus, MoreHorizontal, Pencil, Pin, PinOff, RefreshCw, Settings2 } from 'lucide-react';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -407,10 +408,7 @@ export function MobileHtmlOverflowMenu({
                         {versionStatusNote ? ` · ${versionStatusNote}` : ''}
                       </span>
                     </span>
-                    <ChevronDown
-                      className={cn('h-3.5 w-3.5 shrink-0 transition-transform', versionsOpen && 'rotate-180')}
-                      aria-hidden="true"
-                    />
+                    <FoldArrow open={versionsOpen} />
                   </DropdownMenuItem>
                   {versionsOpen && (
                     <div
@@ -554,10 +552,7 @@ export function MobileHtmlOverflowMenu({
               >
                 <Settings2 className="h-3.5 w-3.5 shrink-0" />
                 <span className="flex-1">{t('filePanel:pdfOptions')}</span>
-                <ChevronDown
-                  className={cn('h-3.5 w-3.5 shrink-0 transition-transform', pdfOptionsOpen && 'rotate-180')}
-                  aria-hidden="true"
-                />
+                <FoldArrow open={pdfOptionsOpen} />
               </DropdownMenuItem>
               {pdfOptionsOpen && (
                 <div

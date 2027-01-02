@@ -723,8 +723,8 @@ export function DaltonDiscordChannelsCard() {
             <Button
               type="submit"
               variant="outline"
-              size="sm"
-              className="h-8 gap-1 text-xs"
+              size="compact"
+              className="gap-1 text-xs"
               disabled={submitting || !canWriteChannels || !channelInput.trim()}
               data-testid="dalton-discord-channel-add-btn"
             >
@@ -779,8 +779,8 @@ export function DaltonDiscordChannelsCard() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        className="h-8 gap-1 text-xs tap-target"
+                        size="compact"
+                        className="gap-1 text-xs"
                         disabled={test?.sending === true || !item.hasSharedBinding}
                         aria-label={`${t('dalton:notifyTargets.testButton')} ${displayTitle}`}
                         onClick={() => void handleSendTest(item.channelId)}
@@ -796,8 +796,8 @@ export function DaltonDiscordChannelsCard() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        className="h-8 gap-1 text-xs tap-target"
+                        size="compact"
+                        className="gap-1 text-xs"
                         disabled={submitting || removingChannelId !== null || !canWriteChannels}
                         onClick={() => {
                           setEditingAddr(item.chatAddress);
@@ -827,9 +827,7 @@ export function DaltonDiscordChannelsCard() {
                           confirmLabel={t('settings:dalton.discordChannelsRemoveButton')}
                           variant="ghost"
                           tone="danger"
-                          size="sm"
                           icon={<Trash2 className="h-3.5 w-3.5" />}
-                          className="h-8 gap-1 text-xs tap-target"
                           busy={isRemoving}
                           disabled={submitting || removingChannelId !== null || !canWriteChannels}
                           onConfirm={() => handleRemoveConfirm(item)}
@@ -875,8 +873,8 @@ export function DaltonDiscordChannelsCard() {
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
-                        className="h-8 text-xs"
+                        size="compact"
+                        className="text-xs"
                         disabled={submitting || !canWriteChannels}
                         onClick={() => void handleRenameSubmit(item)}
                         data-testid={`dalton-discord-channel-rename-save-${item.channelId}`}
@@ -886,8 +884,8 @@ export function DaltonDiscordChannelsCard() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
-                        className="h-8 text-xs"
+                        size="compact"
+                        className="text-xs"
                         disabled={submitting}
                         onClick={() => {
                           setEditingAddr(null);

@@ -8,10 +8,11 @@ import {
 } from '@tanstack/react-query';
 import { UNSAFE_LocationContext, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Folder, Send, Users } from 'lucide-react';
+import { Folder, Send, Users } from 'lucide-react';
 import { api } from '@/api/client';
 import { isForbiddenError, isNotFoundError } from '@/api/errors';
 import { Button } from '@/components/ui/button';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 // Direct module imports: the primitives barrel also re-exports the
 // confirm dialog, which would pull its animation library onto first load.
@@ -312,8 +313,6 @@ function formatShortTime(iso: string | null | undefined, locale: string): string
   return shortMonthDay(date, locale);
 }
 
-const CHEVRON_CLASS = 'h-3.5 w-3.5 transition-transform duration-fold';
-
 /**
  * Sidebar collapsible "团队" section below "我的工作区".
  * Grouped by colleague, each colleague group collapsed by default.
@@ -385,8 +384,8 @@ export function TeamWorkspacesSection({
             onClick={() => setSectionExpanded((v) => !v)}
             aria-label={t('dalton.sharing.teamSectionTitle')}
           >
-            <ChevronRight
-              className={cn(CHEVRON_CLASS, sectionExpanded && 'rotate-90')}
+            <FoldArrow
+              open={sectionExpanded}
               style={{ color: 'var(--color-text-tertiary)' }}
             />
           </button>
@@ -420,8 +419,8 @@ export function TeamWorkspacesSection({
                     className="nav-panel-row w-full text-left"
                     style={{ paddingLeft: 10 }}
                   >
-                    <ChevronRight
-                      className={cn(CHEVRON_CLASS, 'shrink-0', isExpanded && 'rotate-90')}
+                    <FoldArrow
+                      open={isExpanded}
                       style={{ color: 'var(--color-text-tertiary)' }}
                     />
                     <span

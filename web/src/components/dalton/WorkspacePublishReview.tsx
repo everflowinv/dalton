@@ -930,8 +930,8 @@ export function WorkspacePublishReview({
             <span>{t('monitors:dialog.identityFailed')}</span>
             <Button
               variant="outline"
-              size="sm"
-              className="h-9 md:h-6 px-2 text-xs"
+              size="xs"
+              className="px-2"
               onClick={() => void identity.revalidate()}
             >
               {t('common.retry')}
@@ -947,8 +947,8 @@ export function WorkspacePublishReview({
             <span>{t('monitors:loadFailed')}</span>
             <Button
               variant="outline"
-              size="sm"
-              className="h-9 md:h-6 px-2 text-xs"
+              size="xs"
+              className="px-2"
               onClick={() => {
                 if (existingSharedDocQuery.isError) void existingSharedDocQuery.refetch();
                 if (isHtmlPage && existingMonitorQuery.isError) void existingMonitorQuery.refetch();
@@ -1082,8 +1082,7 @@ export function WorkspacePublishReview({
                       <div>
                         <Button
                           variant="outline"
-                          size="sm"
-                          className="h-9 md:h-7 gap-1.5 px-2.5 text-xs"
+                          size="xs"
                           onClick={() => void downgradeToOwn()}
                           disabled={busy || isIdentityBlocked}
                         >
@@ -1144,8 +1143,8 @@ export function WorkspacePublishReview({
             {canStopDaltonShare({ shared, activeShare, existingSharedDoc }) && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-9 md:h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+                size="xs"
+                className="shrink-0"
                 onClick={stop}
                 disabled={busy || lockedOut}
               >

@@ -363,19 +363,17 @@ export function DaltonTeamConnectorModal({
       <Button
         type="button"
         variant="ghost"
-        size="sm"
+        size="compact"
         disabled={isPending}
         onClick={onClose}
-        className="h-9 md:h-8"
       >
         {t('common.cancel')}
       </Button>
       <Button
         type="submit"
         form={formId}
-        size="sm"
+        size="compact"
         disabled={isPending || !encryptionReady}
-        className="inline-flex h-9 md:h-8 items-center gap-1.5"
         data-testid="team-connector-modal-submit"
       >
         {isPending && <Loader size={12} className="text-current" />}
@@ -676,11 +674,11 @@ export function DaltonTeamConnectorModal({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon"
+                      size="icon-compact"
                       onClick={() => handleRemoveExtraRow(row.id)}
                       disabled={isPending}
                       aria-label={t('settings:dalton.teamConnectors.removeHeader')}
-                      className="tap-target h-9 w-9 justify-self-end md:h-8 md:w-8"
+                      className="justify-self-end"
                       data-testid={`team-connector-header-remove-${idx}`}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -690,10 +688,9 @@ export function DaltonTeamConnectorModal({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="compact"
                   onClick={handleAddHeaderRow}
                   disabled={isPending}
-                  className="tap-target h-9 gap-1.5 md:h-8"
                   data-testid="team-connector-add-header"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />

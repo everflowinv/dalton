@@ -617,9 +617,9 @@ export default function ChannelTargetPicker({
                   />
                   <Button
                     type="button"
-                    size="sm"
+                    size="xs"
                     variant="secondary"
-                    className="tap-target h-7 shrink-0 px-2.5 text-xs"
+                    className="shrink-0"
                     disabled={manualInput.trim().length === 0}
                     onClick={handleAddManual}
                   >

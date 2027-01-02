@@ -216,8 +216,8 @@ export function DaltonInvitesCard({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-9 md:h-8 gap-1.5 text-xs"
+            size="compact"
+            className="text-xs"
             disabled={createMutation.isPending || !canWriteInvites}
             onClick={handleCreate}
             data-testid="dalton-invites-generate"
@@ -255,8 +255,8 @@ export function DaltonInvitesCard({
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs shrink-0"
+              size="compact"
+              className="shrink-0 text-xs"
               onClick={() => void handleCopy(createdUrl.url)}
               data-testid="dalton-invites-copy"
             >

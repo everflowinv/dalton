@@ -2,8 +2,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowUpRight,
-  ChevronDown,
-  ChevronRight,
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
@@ -11,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { TagBadge } from '@/components/mcp/McpPrimitives';
 import {
@@ -250,16 +249,12 @@ export function DaltonFeedbackCard() {
                     <Button
                       type="button"
                       variant="ghost"
-                      size="sm"
-                      className="tap-target h-9 md:h-7 gap-1 px-2 text-xs"
+                      size="xs"
+                      className="gap-1 px-2"
                       onClick={() => toggleComment(item.feedback_id)}
                       data-testid={`dalton-feedback-toggle-comment-${item.feedback_id}`}
                     >
-                      {commentOpen ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
+                      <FoldArrow open={commentOpen} />
                       <span>
                         {commentOpen
                           ? t('dalton:feedback.hideComment')

@@ -142,7 +142,7 @@ export function LocalPasswordChangeSection() {
             {t('auth.changePassword.saved')}
           </div>
         )}
-        <Button type="submit" variant="outline" size="sm" className="h-8" disabled={isSubmitting}>
+        <Button type="submit" variant="outline" size="compact" disabled={isSubmitting}>
           {isSubmitting ? t('auth.updatingPassword') : t('auth.updatePassword')}
         </Button>
       </form>

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { ChevronDown, ChevronRight, Wifi } from 'lucide-react';
+import { Wifi } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { isDaltonAuth } from '@/config/daltonAuth';
 import { useLocale } from '@/hooks/useLocale';
 import { useTeamCredentials } from '@/hooks/useTeamCredentials';
@@ -193,8 +194,8 @@ export function ProviderRow({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-8 gap-1 text-xs"
+            size="compact"
+            className="gap-1 text-xs"
             disabled={!item.configured || isProbing}
             onClick={() => probe.mutate({ provider: item.provider })}
             data-testid={`dalton-provider-probe-${item.provider}`}
@@ -210,16 +211,11 @@ export function ProviderRow({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-8 px-2 text-xs"
+              size="icon-compact"
               onClick={() => setExpanded((v) => !v)}
               aria-expanded={expanded}
             >
-              {expanded ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
+              <FoldArrow open={expanded} />
             </Button>
           )}
         </div>

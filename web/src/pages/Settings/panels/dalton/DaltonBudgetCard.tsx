@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   diffDailyCapUpdates,
@@ -12,6 +11,7 @@ import {
 } from '@/lib/dalton/budgetSettings';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { isDaltonAuth } from '@/config/daltonAuth';
@@ -566,8 +566,8 @@ export function DaltonBudgetCard() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-8 text-xs"
+                size="compact"
+                className="text-xs"
                 disabled={updateBudget.isPending}
                 onClick={() => void handleSaveBudget()}
                 data-testid="dalton-budget-save"
@@ -628,8 +628,8 @@ export function DaltonBudgetCard() {
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8 text-xs"
+                  size="compact"
+                  className="text-xs"
                   disabled={upsertCap.isPending}
                   onClick={() => void handleUpsertCap()}
                   data-testid="dalton-budget-workspace-cap-save"
@@ -683,14 +683,12 @@ export function DaltonBudgetCard() {
             <Button
               type="button"
               variant="ghost"
-              size="sm"
-              className="h-8 px-1.5 text-xs gap-1"
+              size="compact"
+              className="gap-1 px-1.5 text-xs"
               onClick={() => setRunsOpen((v) => !v)}
               data-testid="dalton-budget-runs-toggle"
             >
-              <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${runsOpen ? 'rotate-180' : ''}`}
-              />
+              <FoldArrow open={runsOpen} />
               <span>{t('settings:dalton.budget.runsTitle', { count: runs.length })}</span>
             </Button>
 

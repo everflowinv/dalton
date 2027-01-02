@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/Disclosure';
+import { FoldArrow } from '@/components/ui/fold-arrow';
 import { useCallerIdentity } from '@/hooks/useCallerIdentity';
 import { useLocale } from '@/hooks/useLocale';
 import { formatTimestamp } from '@/lib/format';
@@ -156,8 +156,8 @@ export function NativeModelsCard() {
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                className="h-8 text-xs"
+                size="compact"
+                className="text-xs"
                 onClick={() => setDiffOpen(true)}
                 data-testid="native-models-view-diff"
               >
@@ -167,8 +167,8 @@ export function NativeModelsCard() {
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-8 text-xs"
+              size="compact"
+              className="text-xs"
               disabled={!isAdmin || checkMutation.isPending}
               title={!isAdmin ? t('dalton:nativeModels.pmOnly') : undefined}
               onClick={() => void handleCheck()}
@@ -264,15 +264,11 @@ export function NativeModelsCard() {
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
-                  className="h-8 px-1.5 text-xs gap-1"
+                  size="compact"
+                  className="px-1.5 text-xs gap-1"
                   onClick={() => setRetiredOpen((v) => !v)}
                 >
-                  {retiredOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  )}
+                  <FoldArrow open={retiredOpen} />
                   <span>
                     {t('dalton:nativeModels.previouslyRetired')} ({retired.length})
                   </span>
@@ -297,8 +293,8 @@ export function NativeModelsCard() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                size="sm"
-                                className="h-8 text-xs"
+                                size="compact"
+                                className="text-xs"
                                 disabled={restoreMutation.isPending}
                                 onClick={() => void handleRestore(r.key)}
                               >
