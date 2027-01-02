@@ -61,6 +61,13 @@ def record_mirror_outcome(*, total: int, mirrored: int) -> None:
     stats["mirrored"] = int(mirrored)
 
 
+def record_unchanged(count: int) -> None:
+    """Record workspaces a stop found unchanged since a good backup."""
+    stats = _mirror_stats_var.get()
+    if stats is not None:
+        stats["unchanged"] = int(count)
+
+
 def record_enumeration_failure(exc: BaseException) -> None:
     """Mark that enumerating workspaces on the computer failed during stop backup."""
     stats = _mirror_stats_var.get()
@@ -414,14 +421,13 @@ async def run_stop_backup(
                 kwargs: dict[str, Any] = {
                     "workspace_id": workspace_id,
                     "expected_sandbox_id": durable_sandbox_id,
-                    "routine": True,
                 }
                 if temp_session is not None:
                     kwargs["session"] = temp_session
                 try:
                     async with asyncio.timeout_at(deadline):
-                        folder_count = await manager._backup_machine_files_to_db(
-                            computer_id,
+                        folder_count = await manager._backup_at_stop(
+                            binding,
                             **kwargs,
                         )
                 except TimeoutError:
@@ -430,10 +436,11 @@ async def run_stop_backup(
         _mirror_stats_var.reset(token)
 
     duration_ms = round((time.monotonic() - started_mono) * 1000)
+    unchanged = int(stats.get("unchanged", 0))
     mirrored = (
         int(folder_count)
         if folder_count is not None
-        else int(stats.get("mirrored", 0))
+        else int(stats.get("mirrored", 0)) + unchanged
     )
     enumeration_failed = bool(stats.get("enumeration_failed"))
     enumeration_error = stats.get("enumeration_error")
@@ -442,7 +449,7 @@ async def run_stop_backup(
         total: int | None = None
         skipped: int | None = None
     else:
-        total = int(raw_total)
+        total = int(raw_total) + unchanged
         skipped = max(0, total - mirrored)
 
     outcome = StopBackupOutcome(

@@ -483,7 +483,7 @@ class TestWriteRoutingAndFallback:
                 stored_rows[r["file_path"]] = dict(r)
             return len(rows)
 
-        async def _fake_store_blob(_uid: str, sha: str, content: bytes) -> None:
+        async def _fake_store_blob(_uid: str, sha: str, content: bytes, *, conn: Any = None) -> None:
             stored_blobs[sha] = content
 
         async def _fake_pack_direct(
@@ -584,7 +584,7 @@ class TestWriteRoutingAndFallback:
             return len(rows)
 
         async def _fake_persist_blobs(
-            _uid: str, _ws: str, _sb: Any, blob_entries: list[ScanEntry], *, layout: Any
+            _uid: str, _ws: str, _sb: Any, blob_entries: list[ScanEntry], *, layout: Any, conn: Any = None
         ) -> tuple[list[dict[str, Any]], list[UnsavedFile]]:
             ok_rows = []
             unsaved = []
@@ -1635,9 +1635,10 @@ class TestStep2Round2Fixes:
         async def _fake_pull_direct(sb: _FakeSandbox, items: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
             out: dict[str, Any] = {}
             for item in items:
-                staged_abs = f"{layout.workspace}/{item['file']}"
-                sb.restored_files[item["path"]] = sb.uploaded_staged[staged_abs]
-                out[item["path"]] = {"status": "ok"}
+                staged = sb.uploaded_staged[f"{layout.workspace}/{item['file']}"]
+                for m in item["members"]:
+                    sb.restored_files[m["path"]] = staged[m["offset"] : m["offset"] + m["size"]]
+                    out[m["path"]] = {"status": "ok"}
             return out
 
         async def _fake_get_files(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
