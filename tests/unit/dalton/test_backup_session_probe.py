@@ -33,7 +33,7 @@ from harness.core.sandbox.providers.docker import DockerRuntime
 from harness.core.sandbox.runtime import RuntimeState, SandboxRuntime
 from harness.core.sandbox.sandbox import Sandbox
 from harness.core.session import Session
-from src.dalton.services import backup_session_probe
+from src.dalton.services import backup_session_probe, stop_backup
 from src.dalton.services.backup_session_probe import (
     backup_probe_target,
     probe_backup_session_alive,
@@ -54,6 +54,7 @@ from src.server.services.persistence.sync_result import (
     SyncResult,
     UnsavedFile,
 )
+from src.server.services.persistence.transfer import SweepResult
 
 COMPUTER_ID = "comp-probe"
 SANDBOX_ID = "sb-probe"
@@ -808,7 +809,7 @@ async def test_probe_without_runtime_returns_false_and_stop_helper_logs_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Missing session/sandbox/runtime stops cleanly; stop_remaining_backups
-    emits one English warning and appends remaining workspaces in strict mode."""
+    emits one English warning and takes the waiting workspaces out once."""
     no_runtime_session, _ = _make_session_with_runtime(with_runtime=False)
     no_sandbox_session = create_autospec(Session, instance=True)
     no_sandbox_session.sandbox = None
@@ -827,24 +828,12 @@ async def test_probe_without_runtime_returns_false_and_stop_helper_logs_once(
     )
 
     caplog.clear()
-    failures = ["ws-1: RuntimeError: boom"]
-    unsaved = [UnsavedFile(path="a.txt", reason="failed")]
+    waiting = ["ws-2", "ws-3"]
     with caplog.at_level(logging.WARNING, logger=backup_session_probe.__name__):
-        stopped = await stop_remaining_backups(
-            None,
-            COMPUTER_ID,
-            ["ws-0", "ws-1", "ws-2", "ws-3"],
-            1,
-            failed=True,
-            strict=True,
-            failures=failures,
-            unsaved=unsaved,
-        )
-    assert stopped is True
-    assert len(failures) == 3
-    assert failures[1].startswith("ws-2:")
-    assert failures[2].startswith("ws-3:")
-    assert unsaved == []
+        skipped = await stop_remaining_backups(None, COMPUTER_ID, waiting)
+        assert await stop_remaining_backups(None, COMPUTER_ID, waiting) == []
+    assert skipped == ["ws-2", "ws-3"]
+    assert waiting == []
     probe_warnings = [
         r.getMessage()
         for r in caplog.records
@@ -854,3 +843,119 @@ async def test_probe_without_runtime_returns_false_and_stop_helper_logs_once(
     assert COMPUTER_ID in probe_warnings[0]
     assert "no runtime attached" in probe_warnings[0]
     assert "skipping remaining 2 workspace(s)" in probe_warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_side_by_side_failures_skip_only_workspaces_not_started() -> None:
+    """Four run at once and two fail on a dead runtime: the two already running
+    finish and count, each waiting workspace is skipped and named once."""
+    probed = asyncio.Event()
+
+    def dead_probe(*_args, **_kwargs):
+        probed.set()
+        raise RuntimeError("Session is closed")
+
+    session, _ = _make_session_with_runtime(refresh_state_side_effect=dead_probe)
+    harness = _BackupHarness(cached_session=session)
+    attempted: list[str] = []
+
+    async def fake_backup(self, workspace_id: str, **_kwargs) -> bool:
+        attempted.append(workspace_id)
+        await asyncio.sleep(0)
+        if workspace_id in ("ws-0", "ws-1"):
+            raise RuntimeError("upload failed")
+        await probed.wait()
+        return True
+
+    backup_spy = create_autospec(
+        ProvisioningMixin.backup_project_files, side_effect=fake_backup
+    )
+    harness.backup_project_files = backup_spy.__get__(harness, _BackupHarness)
+
+    with (
+        patch.object(_machine_backup, "folders_at_once", autospec=True, return_value=4),
+        pytest.raises(BackupIncomplete) as exc_info,
+    ):
+        # Only reached when the probe never runs, so a lost probe fails fast.
+        async with asyncio.timeout(5):
+            await harness._mirror_projects(
+                COMPUTER_ID,
+                [f"ws-{i}" for i in range(7)],
+                expected_sandbox_id=SANDBOX_ID,
+                strict=True,
+                session=session,
+            )
+
+    assert attempted == ["ws-0", "ws-1", "ws-2", "ws-3"]
+    message = str(exc_info.value)
+    assert "5 of 7" in message
+    for ws_id in ("ws-4", "ws-5", "ws-6"):
+        assert message.count(f"{ws_id}: skipped") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("times_out", [False, True])
+async def test_sessionless_stop_mirrors_only_changed_and_counts_the_rest_as_saved(
+    monkeypatch: pytest.MonkeyPatch, times_out: bool
+) -> None:
+    """The temporary session is swept and used for the backup: of four
+    workspaces two changed and one of those is not saved, because its backup
+    fails or the stop's time runs out during it."""
+    temp_session, _ = _make_session_with_runtime()
+    harness = _BackupHarness(cached_session=None)
+    unchanged = ["ws-2", "ws-3"]
+    sweep = SweepResult(
+        changed=["ws-0", "ws-1"], unchanged=unchanged, missing=[], visited=4, walk_ms=1
+    )
+    harness._changed_projects = create_autospec(
+        harness._changed_projects, return_value=(["ws-0", "ws-1"], {}, sweep)
+    )
+    deadline = asyncio.timeout(None)
+
+    async def fake_backup(workspace_id: str, **_kwargs) -> bool:
+        if workspace_id == "ws-0":
+            return True
+        if times_out:
+            deadline.reschedule(asyncio.get_running_loop().time())
+            await asyncio.Event().wait()
+        return False
+
+    harness.backup_project_files = create_autospec(
+        harness.backup_project_files, side_effect=fake_backup
+    )
+
+    @asynccontextmanager
+    async def attach(*_args, **_kwargs):
+        yield temp_session
+
+    monkeypatch.setattr(
+        stop_backup,
+        "attach_stop_backup_session",
+        create_autospec(stop_backup.attach_stop_backup_session, side_effect=attach),
+    )
+    monkeypatch.setattr(
+        stop_backup.asyncio,
+        "timeout_at",
+        create_autospec(asyncio.timeout_at, return_value=deadline),
+    )
+    monkeypatch.setattr(
+        _machine_backup,
+        "mark_unchanged_backed_up",
+        create_autospec(_machine_backup.mark_unchanged_backed_up, return_value=unchanged),
+    )
+    monkeypatch.setattr(
+        _machine_backup,
+        "folders_at_once",
+        create_autospec(_machine_backup.folders_at_once, return_value=1),
+    )
+
+    outcome = await stop_backup.run_stop_backup(
+        harness, _make_binding("ws-0"), workspace_id="ws-0", durable_sandbox_id=SANDBOX_ID
+    )
+
+    assert harness._changed_projects.await_args.args[1] is temp_session
+    calls = harness.backup_project_files.await_args_list
+    assert [call.args[0] for call in calls] == ["ws-0", "ws-1"]
+    assert all(call.kwargs["session"] is temp_session for call in calls)
+    assert outcome.timed_out is times_out
+    assert (outcome.mirrored, outcome.total, outcome.skipped) == (3, 4, 1)

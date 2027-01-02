@@ -69,7 +69,7 @@ async def test_finish_claimed_stop_lets_dalton_stop_backup_handle_its_own_timeou
         def _session_sandbox_id(self, session):
             return None
 
-        async def _backup_machine_files_to_db(self, computer_id: str, **_kwargs):
+        async def _backup_at_stop(self, binding, **_kwargs):
             await asyncio.Event().wait()
 
         async def refresh_computer_disk(self, computer_id: str, *, sandbox_id: str):

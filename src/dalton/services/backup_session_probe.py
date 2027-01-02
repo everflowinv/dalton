@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -94,41 +93,29 @@ async def probe_backup_session_alive(
 async def stop_remaining_backups(
     probe_runtime: Any,
     computer_id: str,
-    ordered: Sequence[str],
-    index: int,
+    waiting: list[str],
     *,
-    failed: bool,
-    strict: bool = False,
-    failures: list[str] | None = None,
-    unsaved: list[Any] | None = None,
     timeout_s: float | None = None,
-) -> bool:
-    """Return ``True`` when the caller should stop mirroring remaining workspaces.
+) -> list[str]:
+    """After one workspace failed, empty ``waiting`` if the runtime is gone.
 
-    Only probes when ``failed`` is ``True`` and there are remaining workspaces
-    after ``index``. On probe failure, logs one warning summarizing the reason
-    and skipped count, and in strict mode appends the skipped workspaces to
-    ``failures`` while clearing ``unsaved`` so the caller reports no partial
-    file list.
+    ``waiting`` holds the workspaces whose backup has not started; siblings
+    running at the same time take theirs out as they start, so it is read again
+    after the probe. Returns the workspaces this call took out. Probes only
+    while some are waiting, and logs one warning with the reason and count.
     """
-    if not failed:
-        return False
-    remaining = ordered[index + 1 :]
-    if not remaining:
-        return False
+    if not waiting:
+        return []
     reason = await _probe_runtime_failure_reason(probe_runtime, timeout_s=timeout_s)
-    if reason is None:
-        return False
+    if reason is None or not waiting:
+        return []
+    skipped = list(waiting)
+    waiting.clear()
     logger.warning(
         "File backup runtime state probe failed on computer %s (%s); "
         "skipping remaining %d workspace(s) until the next backup",
         computer_id,
         reason,
-        len(remaining),
+        len(skipped),
     )
-    if strict and failures is not None:
-        for ws_id in remaining:
-            failures.append(f"{ws_id}: skipped after runtime state probe failed")
-        if unsaved is not None:
-            unsaved.clear()
-    return True
+    return skipped

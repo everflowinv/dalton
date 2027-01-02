@@ -12,8 +12,9 @@ projects a machine holds (a no-change pass over four projects of 100k entries
 measured 5.7 s, most of it shipping manifests both ways). A single exec that
 compares change times against each project's scan mark finds the changed
 projects instead (0.63 s for the same 100k entries), and the rest are
-skipped. A pass before a teardown still mirrors every project: a shortcut is
-not worth taking on the last chance to save a file.
+skipped. A stop goes the same way, since its disk is there when the computer
+starts again. A pass before a teardown still mirrors every project: a shortcut
+is not worth taking on the last chance to save a file.
 
 One file of the ComputerManager split; see the package __init__."""
 
@@ -21,13 +22,17 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from typing import Optional
 
 from harness.core.paths import WorkspaceLayout
 from harness.core.session import Session
 
 from src.server.database.workspace import get_live_workspace_ids_for_computer
-from src.server.database.workspace_file import get_scan_marks_for_computer
+from src.server.database.workspace_file import (
+    get_scan_marks_for_computer,
+    mark_unchanged_backed_up,
+)
 from src.server.models.computer import ComputerStatus
 from src.server.services.persistence.sync_result import BackupIncomplete, UnsavedFile
 from src.server.services.persistence.transfer import (
@@ -35,11 +40,13 @@ from src.server.services.persistence.transfer import (
     ScanRules,
     SweepResult,
     SweepTarget,
+    folders_at_once,
     history_cap_bytes,
     scan_cap_bytes,
     sweep_projects,
 )
 from src.server.ports.workspace_layout import WorkspaceLayoutUnavailable
+from src.server.utils.bounded import AT_ONCE, gather_bounded
 from src.utils.storage import is_storage_enabled
 
 from src.server.services.computer_manager._types import ComputerBinding
@@ -102,37 +109,42 @@ class MachineBackupMixin:
         layouts: Optional[dict[str, WorkspaceLayout]] = None,
         routine: bool = False,
     ) -> int:
-        """Mirror ``ordered`` in turn; returns how many were actually mirrored.
+        """Mirror ``ordered``, a few at a time where they can be; returns how many were actually mirrored.
 
         Each project is fenced by the machine's durable ref rather than by its own
         shadow column: the session belongs to the computer, so a project row that
         lags behind it must not be able to skip its own mirror. One project's
         failure continues to its siblings while the runtime still answers its
-        state probe; when the probe fails, the remaining projects are skipped
-        until the next pass (and counted as unmirrored in strict mode). The
-        caller's contract is unchanged per project - best effort logs, strict
+        state probe; when the probe fails, the projects not yet started are
+        skipped until the next pass (and counted as unmirrored in strict mode).
+        The caller's contract is unchanged per project - best effort logs, strict
         refuses the teardown.
-        ``failures`` carries what already went wrong before the loop."""
-        failures = list(failures or ())
+        ``failures`` carries what already went wrong before the pass."""
         layouts = layouts or {}
-        mirrored = 0
-        unsaved: list[UnsavedFile] = []
-        unnamed_failure = bool(failures)
         # DALTON-HOOK(stop-backup-attach): publish incremental progress so stop-backup timeout sees partial counts
         from src.dalton.services.stop_backup import record_mirror_outcome
-        # DALTON-HOOK(backup-session-probe): probe runtime after a failed item and stop remaining workspaces if dead
+        # DALTON-HOOK(backup-session-probe): probe runtime after a failed item and stop the workspaces not yet started if dead
         from src.dalton.services.backup_session_probe import (
             backup_probe_target,
             stop_remaining_backups,
         )
 
+        mirrored = 0
+        waiting = list(ordered)
+        skipped: list[str] = []
         record_mirror_outcome(total=len(ordered), mirrored=0)
-        for idx, ws_id in enumerate(ordered):
+
+        async def mirror(ws_id: str) -> bool:
+            nonlocal mirrored
+            if ws_id not in waiting:
+                return False
+            waiting.remove(ws_id)
             # DALTON-HOOK(backup-session-probe): pin session and runtime before backup so the post-failure probe checks the same handle
             item_session = session or self._cached_session(computer_id)
-            probe_runtime, before = backup_probe_target(item_session), mirrored
+            probe_runtime = backup_probe_target(item_session)
+            done, error = False, None
             try:
-                if await self.backup_project_files(
+                done = await self.backup_project_files(
                     ws_id,
                     computer_id=computer_id,
                     strict=strict,
@@ -140,27 +152,47 @@ class MachineBackupMixin:
                     session=item_session,
                     layout=layouts.get(ws_id),
                     routine=routine,
-                ):
-                    mirrored += 1
-                    # DALTON-HOOK(stop-backup-attach): update mirrored count after each workspace completes
-                    record_mirror_outcome(total=len(ordered), mirrored=mirrored)
+                )
             except Exception as e:
                 logger.error(
                     f"File backup failed for {ws_id} on computer {computer_id}: "
                     f"{type(e).__name__}: {e}"
                 )
-                failures.append(f"{ws_id}: {type(e).__name__}: {e}")
-                named = e.unsaved if isinstance(e, BackupIncomplete) else []
-                unsaved.extend(named)
-                # A project that failed outright has no file list, and naming
-                # only the others' files would read as the whole problem.
-                unnamed_failure = unnamed_failure or not named
-            # DALTON-HOOK(backup-session-probe): stop remaining workspaces when runtime state probe fails
-            if await stop_remaining_backups(
-                probe_runtime or item_session, computer_id, ordered, idx,
-                failed=mirrored == before, strict=strict, failures=failures, unsaved=unsaved,
-            ):
-                break
+                error = e
+            if done:
+                mirrored += 1
+                # DALTON-HOOK(stop-backup-attach): update mirrored count after each workspace completes
+                record_mirror_outcome(total=len(ordered), mirrored=mirrored)
+                return True
+            # DALTON-HOOK(backup-session-probe): stop workspaces not yet started when runtime state probe fails
+            skipped.extend(
+                await stop_remaining_backups(probe_runtime or item_session, computer_id, waiting)
+            )
+            if error is not None:
+                raise error
+            return False
+
+        failures = list(failures or ())
+        unsaved: list[UnsavedFile] = []
+        unnamed_failure = bool(failures)
+        sandbox = getattr(session or self._cached_session(computer_id), "sandbox", None)
+        outcomes = await gather_bounded(
+            mirror, ordered, at_once=folders_at_once(sandbox, AT_ONCE), return_exceptions=True
+        )
+        for ws_id, outcome in zip(ordered, outcomes, strict=True):
+            if not isinstance(outcome, BaseException):
+                continue
+            if not isinstance(outcome, Exception):
+                raise outcome
+            failures.append(f"{ws_id}: {type(outcome).__name__}: {outcome}")
+            named = outcome.unsaved if isinstance(outcome, BackupIncomplete) else []
+            unsaved.extend(named)
+            # A project that failed outright has no file list, and naming
+            # only the others' files would read as the whole problem.
+            unnamed_failure = unnamed_failure or not named
+        # DALTON-HOOK(backup-session-probe): a skipped workspace is an unmirrored one with no file list
+        failures += [f"{ws_id}: skipped after runtime state probe failed" for ws_id in skipped]
+        unnamed_failure = unnamed_failure or bool(skipped)
 
         if strict and failures:
             raise BackupIncomplete(
@@ -174,6 +206,64 @@ class MachineBackupMixin:
                 f"on computer {computer_id}; the rest keep their last mirror"
             )
         return mirrored
+
+    async def _backup_at_stop(
+        self,
+        binding: ComputerBinding,
+        *,
+        workspace_id: Optional[str],
+        expected_sandbox_id: Optional[str],
+        session: Optional[Session] = None,
+    ) -> int:
+        """Mirror what changed on a computer about to stop, ``workspace_id`` first.
+
+        Most of its projects did not since their last backup, and one sweep
+        says which in the time one of their backups takes. The disk may be gone
+        before the next pass, so anything short of unchanged since a good backup
+        is mirrored: a folder not found, a backup that failed since. Without the
+        session of the sandbox being stopped, or if the sweep fails, that is
+        every project. Returns how many were mirrored or needed no mirror."""
+        # DALTON-HOOK(stop-backup-attach): a worker without the session sweeps through its temporary one
+        attached = {} if session is None else {"session": session}
+        session = session or self._cached_session(binding.computer_id)
+        if expected_sandbox_id and self._session_sandbox_id(session) == expected_sandbox_id:
+            try:
+                await session.sandbox.ensure_sandbox_ready()
+                ordered, layouts, sweep = await self._changed_projects(
+                    replace(binding, workspace_id=workspace_id or ""), session, git_roots=True
+                )
+                current = set(await mark_unchanged_backed_up(sweep.unchanged))
+                ordered += [
+                    ws_id
+                    for ws_id in sweep.missing + sweep.unchanged
+                    if ws_id not in current and ws_id not in ordered
+                ]
+            except Exception as e:
+                logger.warning(
+                    f"[backup-sweep] computer {binding.computer_id}: sweep before its stop "
+                    f"failed ({type(e).__name__}: {e}); mirroring every project"
+                )
+            else:
+                # DALTON-HOOK(stop-backup-attach): count the workspaces that needed no mirror as saved
+                from src.dalton.services.stop_backup import record_unchanged
+
+                record_unchanged(len(current))
+                return len(current) + await self._mirror_projects(
+                    binding.computer_id,
+                    ordered,
+                    expected_sandbox_id=expected_sandbox_id,
+                    session=session,
+                    layouts=layouts,
+                    routine=True,
+                )
+        return await self._backup_machine_files_to_db(
+            binding.computer_id,
+            workspace_id=workspace_id,
+            expected_sandbox_id=expected_sandbox_id,
+            routine=True,
+            # DALTON-HOOK(stop-backup-attach): hand the temporary session to the full pass too
+            **attached,
+        )
 
     async def backup_changed_projects(
         self, workspace_id: str, *, session: Optional[Session] = None
@@ -270,7 +360,7 @@ class MachineBackupMixin:
         return mirrored == len(ordered)
 
     async def _changed_projects(
-        self, binding: ComputerBinding, session: Session
+        self, binding: ComputerBinding, session: Session, *, git_roots: bool = False
     ) -> tuple[list[str], dict[str, WorkspaceLayout], SweepResult]:
         """The projects to mirror, in order, with the folders already resolved.
 
@@ -307,7 +397,7 @@ class MachineBackupMixin:
                     ScanMark.trusted(row["files_scan_mark"], sandbox_id, rules),
                 )
             )
-        sweep = await sweep_projects(session.sandbox, targets)
+        sweep = await sweep_projects(session.sandbox, targets, git_roots=git_roots)
         moved: list[str] = []
         if sweep.missing:
             # The run is over, so a settle on any worker may move a folder

@@ -81,12 +81,22 @@ async def test_stage_relayed_file_ignores_ambient_project_context_path_folding(
             {"file_path": "notes.md", "content_text": "hello-world"},
             target_layout,
         )
+        chunk = await restore_mod._stage_inline_run(
+            "u-1",
+            "ws-b-id",
+            sandbox,
+            [{"file_path": "notes.md", "content_text": "hello-world"}],
+            target_layout,
+        )
 
     assert staged is not None
     staged_name, _digest, size = staged
     assert size == len(b"hello-world")
-    assert uploaded_normalized_paths == [f"/home/workspace/ws-b/{staged_name}"]
-    assert "/Home/" not in uploaded_normalized_paths[0]
+    assert chunk is not None
+    assert uploaded_normalized_paths == [
+        f"/home/workspace/ws-b/{staged_name}",
+        f"/home/workspace/ws-b/{chunk['file']}",
+    ]
 
 
 @pytest.mark.asyncio
